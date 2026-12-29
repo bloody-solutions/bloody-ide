@@ -315,7 +315,7 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
       locals.append(row);
     }
     inspector.append(stack, locals);
-    navigate(session.selected.path, session.selected.line);
+    navigate(session.selected.path, session.selected.line, undefined, { record: false });
     mark();
   }
   function finish(code, stopped = false) {

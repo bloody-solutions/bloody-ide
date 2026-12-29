@@ -254,10 +254,16 @@ body[data-colour='blood dracula'] {
   & .doc-link {
     border-top-color: #472932;
   }
-  & :is(.tools, .term-bar, .sideTitle, .section, footer) svg:has(> .inlay) > :not(.inlay) {
+  & #tabTools .history button:enabled {
+    color: var(--bone);
+  }
+  & #tabTools .history button:enabled:hover {
+    background: var(--redwash);
+  }
+  & :is(.tools, .history, .term-bar, .sideTitle, .section, footer) svg:has(> .inlay) > :not(.inlay) {
     display: none;
   }
-  & :is(.tools, .term-bar, .sideTitle, .section, footer) .inlay {
+  & :is(.tools, .history, .term-bar, .sideTitle, .section, footer) .inlay {
     display: inline;
   }
   & .inlay .ruby {

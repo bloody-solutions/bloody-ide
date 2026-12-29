@@ -35,6 +35,8 @@ export function installSigils(rail, welcome, shortcut) {
 // Both sets of paths live in the same 24-unit viewBox. Switching themes
 // leaves hit areas, keyboard focus and the responsive icon sizes unchanged.
 const ornaments = {
+  ArrowLeft: `<path d="M5 12h15M10 5l-8 7 8 7-3-7z" fill="currentColor"/><path class="ruby" d="M19 8l3 4-3 4-3-4z"/>`,
+  ArrowRight: `<path d="M19 12H4M14 5l8 7-8 7 3-7z" fill="currentColor"/><path class="ruby" d="M5 8l3 4-3 4-3-4z"/>`,
   PanelLeftClose: `<path d="M2 5l3-3h14l3 3v14l-3 3H5l-3-3zM9 2v20M17 8l-4 4 4 4"/><path class="ruby" d="M5.5 8l2 4-2 4-2-4z"/>`,
   PanelLeftOpen: `<path d="M2 5l3-3h14l3 3v14l-3 3H5l-3-3zM9 2v20M13 8l4 4-4 4"/><path class="ruby" d="M5.5 8l2 4-2 4-2-4z"/>`,
   HardDrive: `<path d="M2 12V8l3-3h14l3 3v4zM2 12H22v6l-2 2H4l-2-2zM5 10V7m14 3V7"/><path class="ruby" d="M12 9l2.5 4-2.5 4-2.5-4z"/>`,

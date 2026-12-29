@@ -687,6 +687,20 @@ main {
   gap: 4px;
   padding: 0 12px;
 }
+#tabTools .history {
+  display: flex;
+  padding-right: 6px;
+  margin-right: 2px;
+  border-right: 1px solid var(--rule);
+}
+#tabTools .history button:enabled {
+  color: var(--text);
+}
+#tabTools .history button:disabled {
+  background: transparent;
+  cursor: default;
+  opacity: 0.48;
+}
 #crumbs {
   height: 37px;
   flex: none;
@@ -1216,6 +1230,10 @@ input[type='checkbox'] {
   #tabTools {
     gap: 1px;
     padding: 0 5px;
+  }
+  #tabTools .history {
+    padding-right: 2px;
+    margin-right: 0;
   }
 }
 @media (max-width: 740px) {

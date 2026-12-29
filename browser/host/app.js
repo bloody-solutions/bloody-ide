@@ -9,6 +9,7 @@ import { installMinimap } from './minimap.js';
 import { installPulse } from './pulse.js';
 import { installRunner } from './runner.js';
 import { formatEdits } from './format.js';
+import { EditorSelection } from '@codemirror/state';
 import { isolateHistory } from '@codemirror/commands';
 import { points } from './breakpoints.js';
 import { installTabs } from './tabs.js';
@@ -751,12 +752,15 @@ function renderTabs(reveal = true) {
     });
   updateHTML(
     $('#tabTools'),
-    (recent.length ? btn('back', 'ArrowLeft', 'Go back (Alt+Left)', 17) : '') +
-      (ahead.length ? btn('forward', 'ArrowRight', 'Go forward (Alt+Right)', 17) : '') +
+    '<div class="history" role="group" aria-label="Navigation history">' +
+      btn('back', 'ArrowLeft', 'Go back (Alt+Left)', 19) +
+      btn('forward', 'ArrowRight', 'Go forward (Alt+Right)', 19) +
+      '</div>' +
       btn('find', 'Search', 'Find and replace', 17) +
       btn('zen', zen ? 'Minimize' : 'Maximize', zen ? 'Leave focus mode' : 'Focus mode', 17) +
       btn('more', 'Ellipsis', 'Editor actions', 18),
   );
+  refreshNavigation();
   const title = (current ? base(current.path) + ' | ' : '') + 'Bloide';
   if (document.title !== title) document.title = title;
 }
@@ -897,6 +901,7 @@ function onUpdate(u) {
     later();
   }
   if (u.docChanged) {
+    mapHistory(current, u.changes);
     invalidateProblems();
     usage = null;
     current.text = currentAnalysis()?.src ?? u.state.doc.toString();
@@ -912,6 +917,7 @@ function onUpdate(u) {
   }
   if (u.selectionSet || u.docChanged) {
     current.caret = u.state.selection.main.head;
+    if (recent.at(-1)?.file === current || ahead.at(-1)?.file === current) refreshNavigation();
     locationBar();
   }
   if (u.docChanged) paintMap.edited(u.startState.doc);
@@ -946,10 +952,9 @@ const refactor = projectEdits({
       if (side === 'search') showMatches();
       later();
     }
-    for (const point of [...recent, ...ahead]) {
-      const tr = pending.get(point.file);
-      if (tr) point.pos = tr.changes.mapPos(Math.min(point.pos, tr.startState.doc.length));
-    }
+    // The active view already mapped its locations in onUpdate.
+    for (const [file, tr] of pending)
+      if (file !== current && tr.docChanged) mapHistory(file, tr.changes);
     renderTabs(false);
     checkNow();
   },
@@ -1029,7 +1034,48 @@ function activate(f, focus = true) {
 }
 const recent = [],
   ahead = [];
-const position = () => ({ file: current, pos: view.state.selection.main.head });
+function position(pos) {
+  if (!current) return;
+  return {
+    file: current,
+    range: pos == null ? view.state.selection.main : EditorSelection.cursor(pos),
+  };
+}
+function samePlace(a, b) {
+  return a && b && a.file === b.file && a.range.eq(b.range);
+}
+function mapHistory(file, changes) {
+  for (const stack of [recent, ahead])
+    for (const point of stack) if (point.file === file) point.range = point.range.map(changes);
+}
+function refreshNavigation() {
+  const here = position();
+  // Closing a tab or moving the caret can bring us to a saved location.
+  $('#tabTools [data-act="back"]').toggleAttribute(
+    'disabled',
+    recent.every((p) => samePlace(here, p)),
+  );
+  $('#tabTools [data-act="forward"]').toggleAttribute(
+    'disabled',
+    ahead.every((p) => samePlace(here, p)),
+  );
+}
+function pushPlace(stack, point) {
+  if (!point || samePlace(point, stack.at(-1))) return;
+  stack.push(point);
+  if (stack.length > 100) stack.shift();
+}
+// Only deliberate jumps start a new branch. Restoring a tab, stepping the
+// debugger and replaying history can still use activate and jump directly.
+function visit(file, from, to = from, origin = position()) {
+  if (!file || !files.includes(file)) return;
+  if (file !== current || from == null) activate(file);
+  if (from != null) jump(from, to);
+  if (samePlace(origin, position())) return;
+  pushPlace(recent, origin);
+  ahead.length = 0;
+  refreshNavigation();
+}
 function openDefinition(item, origin) {
   if (item.library && item.path) {
     dialog(
@@ -1048,25 +1094,19 @@ function openDefinition(item, origin) {
     );
     return;
   }
-  if (!item.file || !files.includes(item.file)) return;
-  recent.push(origin == null ? position() : { file: current, pos: origin });
-  if (recent.length > 100) recent.shift();
-  ahead.length = 0;
-  if (item.file !== current) activate(item.file);
-  jump(item.pos);
-  renderTabs();
+  visit(item.file, item.pos, item.pos, position(origin));
 }
 function navigate(stack, back) {
+  const here = position();
   while (stack.length) {
     const place = stack.pop();
-    if (!files.includes(place.file)) continue;
-    if (current) back.push(position());
+    if (samePlace(here, place)) continue;
+    pushPlace(back, here);
     if (place.file !== current) activate(place.file);
-    jump(place.pos);
-    renderTabs();
-    return;
+    jump(place.range.anchor, place.range.head);
+    break;
   }
-  renderTabs();
+  refreshNavigation();
 }
 function closeTab(i) {
   const [p] = tabs.splice(i, 1);
@@ -1298,13 +1338,13 @@ function picker(mode) {
           name: o.name,
           right: 'Line ' + o.line,
           icon: sIcon(o.kind),
-          select: () => jump(o.pos),
+          select: () => visit(current, o.pos),
         }))
       : files.map((f) => ({
           name: base(f.path),
           right: f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '',
           icon: fileIcon(f.path),
-          select: () => activate(f),
+          select: () => visit(f),
         }));
   dialog(
     mode === 'symbols' ? 'Go to symbol' : 'Go to file',
@@ -1482,7 +1522,7 @@ function changeFile(f, dir, duplicate) {
       }
       expandPath(parentDir(p));
       treeState = null;
-      activate(f);
+      visit(f);
       showMatches();
     },
   );
@@ -1561,6 +1601,9 @@ function removeItem(file, dir) {
     const parent = parentDir(path);
     if (parent) folders.add(parent);
     files = files.filter((f) => !removed.has(f));
+    for (const stack of [recent, ahead])
+      for (let i = stack.length - 1; i >= 0; i--)
+        if (removed.has(stack[i].file)) stack.splice(i, 1);
     tabs = tabs.filter((p) => !paths.has(p));
     if (removed.has(current)) activate(fileBy(tabs.at(-1)));
     else {
@@ -1738,7 +1781,9 @@ async function loadFiles(input, folder) {
       project = chosen[0].webkitRelativePath.split('/')[0] || 'Workspace';
       collapsed.clear();
     } else files.push(...added);
-    activate(added.find((f) => base(f.path) === 'main.blood') || added[0]);
+    const first = added.find((f) => base(f.path) === 'main.blood') || added[0];
+    if (folder) activate(first);
+    else visit(first);
     showMatches();
     persist();
     if (skipped) toast('Skipped ' + skipped + ' unsupported or oversized files');
@@ -1919,12 +1964,16 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     persist();
   };
 }
-function revealSource(path, line, from) {
+function revealSource(path, line, from, { record = true } = {}) {
   const file = fileBy(path);
   if (!file) return;
+  const origin = position();
   if (file !== current) activate(file);
   const target = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, line || 1)));
-  jump(from >= target.from && from <= target.to ? from : target.from + target.text.search(/\S|$/));
+  const pos =
+    from >= target.from && from <= target.to ? from : target.from + target.text.search(/\S|$/);
+  if (record) visit(file, pos, pos, origin);
+  else jump(pos);
 }
 const runner = installRunner({
   icon,
@@ -2022,7 +2071,7 @@ const actions = {
     ask('Go to line', 'Line number (1 to ' + view.state.doc.lines + ')', '', 'Go', (s) => {
       const n = Number(s);
       if (!Number.isInteger(n) || n < 1 || n > view.state.doc.lines) return 'Line outside the file';
-      jump(view.state.doc.line(n).from);
+      visit(current, view.state.doc.line(n).from);
     }),
   spaces: (b) =>
     popup(
@@ -2111,7 +2160,7 @@ function workspaceMenu(target) {
       separator();
       add('reveal', 'Reveal in Explorer', 'FolderOpen', () => revealFile(f));
     } else {
-      add('openOne', 'Open', 'FileText', () => activate(f));
+      add('openOne', 'Open', 'FileText', () => visit(f));
       add('duplicate', 'Duplicate', 'Files', () => changeFile(null, parentDir(path), f));
     }
     add('renameOne', 'Rename', 'Pencil', () => changeFile(f, parentDir(path)));
@@ -2201,24 +2250,23 @@ document.addEventListener('click', (e) => {
     else collapsed.add(d.dir);
     tree();
   }
-  if ('file' in d) activate(files[d.file]);
+  if ('file' in d) visit(files[d.file]);
   if ('close' in d) closeTab(Number(d.close));
   if ('more' in d) openRowMenu(b);
   if ('hit' in d) {
     const m = results[d.hit];
-    activate(m.file);
-    jump(m.from, m.to);
+    visit(m.file, m.from, m.to);
   }
   if ('symbol' in d) {
     const target = symbols()[Number(d.symbol)];
-    if (target) jump(target.pos);
+    if (target) visit(current, target.pos);
   }
   if ('issue' in d) {
     const problem = result.list[Number(d.issue)];
     if (problem?.path) revealSource(problem.path, problem.line, problem.from);
-    else if (problem) jump(problem.from);
+    else if (problem) visit(current, problem.from);
   }
-  if ('pos' in d) jump(Number(d.pos));
+  if ('pos' in d) visit(current, Number(d.pos));
   if ('snippet' in d) {
     if (!current) {
       toast('Open a file to insert a snippet');
@@ -2313,7 +2361,7 @@ installTabs($('#tabs'), {
     later();
   },
   close: closeTab,
-  activate: (index) => activate(fileBy(tabs[index])),
+  activate: (index) => visit(fileBy(tabs[index])),
 });
 $('#quick kbd').textContent = shortcut('Ctrl P');
 $('#empty .brand').innerHTML = $('header .brand').innerHTML;

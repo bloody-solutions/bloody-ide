@@ -23,6 +23,7 @@ from test_format import exercise as check_format
 from test_format_scope import exercise as check_format_scope
 from test_editor_zoom import exercise as check_zoom
 from test_mismatch import exercise as check_mismatch
+from test_navigation import exercise as check_navigation
 from test_rename import exercise as check_rename
 
 
@@ -169,7 +170,10 @@ def main():
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM") or None)
         try:
             exercise(browser, url)
-            for check in (check_zoom, check_auto, check_mismatch, check_rename, check_format, check_format_scope):
+            for check in (
+                check_zoom, check_navigation, check_auto, check_mismatch,
+                check_rename, check_format, check_format_scope,
+            ):
                 page = browser.new_page(viewport={"width": 1360, "height": 900})
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
