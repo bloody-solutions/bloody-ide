@@ -8,6 +8,12 @@ const parameter = 8,
   field = 15;
 export const colourCount = field + 1;
 
+// The lexer sees a variable or member before '<'. Require an adjacent type
+// list followed by a call so ordinary comparisons keep their normal colours.
+function genericCall(src, end) {
+  return src[end] === '<' && /^<[\w.,<>; \t\[\]]+>[ \t]*\(/.test(src.slice(end, end + 500));
+}
+
 // Keep the lexer's original interpolation span for navigation and edits.
 // Only its visible colours need the tokens inside $name or ${expression}.
 function expressionColours(src, a, b, params, cache) {
@@ -26,7 +32,8 @@ function expressionColours(src, a, b, params, cache) {
     if (tag >= colourCount) continue;
     const start = tokens[i + 1],
       end = tokens[i + 2];
-    if (tag === variable && params.has(text.slice(start, end))) tag = parameter;
+    if ((tag === variable || tag === 7) && genericCall(text, end)) tag = 3;
+    else if (tag === variable && params.has(text.slice(start, end))) tag = parameter;
     parts.push(tag, from + start, from + end);
   }
   if (braces) parts.push(interpolation, to, b);
@@ -93,6 +100,9 @@ export function colourBindings(src, data, patch) {
         patch.last = i + 3;
         patch.end = Math.max(patch.end, b);
       }
+      keyword = '';
+    } else if ((tag === variable || tag === 7) && genericCall(src, b)) {
+      data[i] = 3;
       keyword = '';
     } else if (tag === variable || tag === parameter || tag === field) {
       const name = src.slice(a, b);

@@ -53,3 +53,53 @@ pub fn parse_source(bytes: [u8], mut out: [u8]) -> u32 {
 pub fn parse_manifest_value(bytes: [u8], mut out: [u8]) -> u32 {
     emit_issues(bytes, mut out, true)
 }
+
+@derive(std.Json)
+priv struct CallSite { start: u32, end: u32 }
+
+/// Return only unqualified callees. Patterns live in a separate arena and
+/// implicit variants, field accesses and method calls have distinct nodes.
+@export("parse_calls")
+pub fn parse_calls(bytes: [u8], target: [u8], mut out: [u8]) -> u32 {
+    let src = std.text.from_utf8_slice(bytes) ?? { return 0 }
+    let name = std.text.from_utf8_slice(target) ?? { return 0 }
+    let tree = parse(src) catch { Rejected { .. } => return 0 }
+    let excluded: Vec<TextSpan> = []
+    for expr in tree.exprs {
+        match expr.kind {
+            .Quote { .. } => excluded.push(expr.span)
+            .Closure { params, body, .. } => {
+                for param in params {
+                    if param.name == name {
+                        excluded.push(tree.exprs[body.index()].span)
+                        break
+                    }
+                }
+            }
+            _ => ()
+        }
+    }
+    let calls: Vec<CallSite> = []
+    for expr in tree.exprs {
+        let head = match expr.kind {
+            .Call { callee, .. } => callee
+            .Construct { head, .. } => head
+            _ => continue
+        }
+        let node = tree.exprs[head.index()]
+        if node.kind is .Path { name: word } && word == name {
+            let hidden = for span in excluded {
+                if span.lo <= node.span.lo && node.span.hi <= span.hi { break true }
+            } else { false }
+            if hidden { continue }
+            calls.push(CallSite { start: node.span.lo, end: node.span.hi })
+            if calls.len() == 1024 { break }
+        }
+    }
+    let report = std.json.encode(calls)
+    if report.len() > out.len() { return 0 }
+    for i in 0..report.len() {
+        out[i] = report.byte(i)
+    }
+    report.len().to_u32()
+}

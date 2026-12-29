@@ -103,6 +103,7 @@ onmessage = async ({ data }) => {
       from: e?.from,
       to: e?.to,
       missingEntry: e?.missingEntry,
+      unbound: e?.unbound,
       mismatch: e?.mismatch,
     });
   }

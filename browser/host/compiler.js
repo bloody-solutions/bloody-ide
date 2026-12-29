@@ -37,7 +37,8 @@ export async function loadCompiler(url) {
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
     wasm = await WebAssembly.compile(await new Response(stream).arrayBuffer());
   } else wasm = await WebAssembly.compile(bytes);
-  if (WebAssembly.Module.imports(wasm).length) throw Error('This compiler requires external services.');
+  if (WebAssembly.Module.imports(wasm).length)
+    throw Error('This compiler requires external services.');
   return wasm;
 }
 
@@ -78,7 +79,12 @@ export function readsInput(units) {
 
 // The worker lexer records UTF-16 offsets, matching CodeMirror positions.
 function span(first, last = first) {
-  return { path: first.path, line: first.line, from: first.from, to: last.from + last.value.length };
+  return {
+    path: first.path,
+    line: first.line,
+    from: first.from,
+    to: last.from + last.value.length,
+  };
 }
 function qualified(ts, start) {
   let end = start;
@@ -110,7 +116,9 @@ function functionEnd(ts, start) {
 function locateError(msg, units) {
   const owner = msg.match(/^([\w.]+): /)?.[1];
   const detail = owner ? msg.slice(owner.length + 2) : msg;
-  const named = detail.match(/^(unbound_name|dot_call|unknown_field|extra_struct_field) \(([\w.]+)\)$/);
+  const named = detail.match(
+    /^(unbound_name|dot_call|unknown_field|extra_struct_field) \(([\w.]+)\)$/,
+  );
   const literal = detail.match(/^invalid_operator .*?\x60([^\x60\n]{1,70})\x60/)?.[1];
   if (!owner && !named && !literal) return {};
   try {
@@ -127,7 +135,12 @@ function locateError(msg, units) {
       const word = named[2];
       if (node.kind === 'name' && named[1] === 'unbound_name' && node.value === word)
         hits.push(span(node));
-      if (node.kind === 'field' && member && node.key === word && text.startsWith(word, node.from + 1))
+      if (
+        node.kind === 'field' &&
+        member &&
+        node.key === word &&
+        text.startsWith(word, node.from + 1)
+      )
         hits.push(span({ ...node, from: node.from + 1, value: word }));
       for (const child of Object.values(node)) interpolation(child, text);
     }
@@ -136,6 +149,7 @@ function locateError(msg, units) {
       for (let i = start; i + pattern.length <= end && hits.length < 2; i++) {
         if (named && ts[i].parts) interpolation(ts[i].parts, text);
         if (ts[i].value !== pattern[0]) continue;
+        if (named?.[1] === 'unbound_name' && ts[i - 1]?.value === '.') continue;
         if (member && ts[i - 1]?.value !== '.') continue;
         if (named?.[1] === 'extra_struct_field' && ts[i + 1]?.value !== ':') continue;
         // Blood reports division by zero as `/ 0` even for a typed zero.
@@ -317,7 +331,11 @@ export function printReply(raw, host, units = []) {
   if (raw === 'ok:') return 0;
   if (raw.startsWith('error:')) {
     const msg = raw.slice(6);
-    throw mismatchError(msg, units) || Object.assign(Error('Blood · ' + msg), locateError(msg, units));
+    const unbound = msg.match(/^(?:[\w.]+: )?unbound_name \((\w+)\)$/)?.[1];
+    throw (
+      mismatchError(msg, units) ||
+      Object.assign(Error('Blood · ' + msg), locateError(msg, units), { unbound })
+    );
   }
   if (raw.startsWith('trap:')) throw Error('Blood VM trap · ' + raw.slice(5));
   const missingEntry = raw.match(/^gap:entry ([\w.]+) not found$/)?.[1];

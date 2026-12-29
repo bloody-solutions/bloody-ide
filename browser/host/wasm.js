@@ -68,18 +68,33 @@ function explainItem(source, issue) {
 }
 
 export function parse(source, manifest) {
+  return readRanges(source, manifest, '');
+}
+
+export function namedCalls(source, name) {
+  return readRanges(source, false, name);
+}
+
+function readRanges(source, manifest, name) {
   if (!PARSE_WASM) return null;
   try {
+    // Pack the two read-only strings into one allocation. Blood receives
+    // separate slices, so all source offsets still start at zero.
     const p = (parser ??= instantiate(PARSE_WASM)),
-      bytes = encoder.encode(source);
+      bytes = encoder.encode(source + name),
+      nameLength = name ? encoder.encode(name).length : 0,
+      size = bytes.length - nameLength;
     return withBuffers(p, bytes, 65536, (a, b) => {
-      const n = (manifest ? p.parse_manifest : p.parse)(a, bytes.length, b, 65536) >>> 0;
+      const n = name
+        ? p.parse_calls(a, size, a + size, nameLength, b, 65536) >>> 0
+        : (manifest ? p.parse_manifest : p.parse)(a, size, b, 65536) >>> 0;
+      if (name && !n) return [];
       if (!n || n > 65536) throw Error('Parser returned no result');
       const list = JSON.parse(decoder.decode(new Uint8Array(p.memory.buffer, b, n)));
       // Offsets already match for ASCII. For UTF-8 decode each span at
       // most once, even with many diagnostics near the end of the file.
       const offsets = new Map();
-      if (source.length !== bytes.length && list.length) {
+      if (source.length !== size && list.length) {
         let start = 0,
           chars = 0;
         for (const end of list.flatMap((d) => [d.start, d.end]).sort((a, b) => a - b)) {
@@ -90,7 +105,10 @@ export function parse(source, manifest) {
       }
       const byteToChar = (n) => offsets.get(n) ?? Math.min(n, source.length);
       return list.map(({ start, end, message }) => {
-        const issue = { from: byteToChar(start), to: byteToChar(end), message, severity: 'error' };
+        const from = byteToChar(start),
+          to = byteToChar(end);
+        if (name) return { from, to };
+        const issue = { from, to, message, severity: 'error' };
         if (!manifest && message === 'unsupported item') explainItem(source, issue);
         return issue;
       });

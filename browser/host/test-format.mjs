@@ -21,6 +21,10 @@ function check(source, expected, indent = 4, manifest = false) {
 check('fn main(){let x=1+2}', 'fn main() {\n    let x = 1 + 2\n}\n');
 check('fn next(n:u64)->u64{n+1}', 'fn next(n: u64) -> u64 {\n  n + 1\n}\n', 2);
 check(
+  'fn take<T>(move x:Option<T>,move alt:T)->T{match x{.Some(v)=>v\n.None=>alt}}',
+  'fn take<T>(move x: Option<T>, move alt: T) -> T {\n    match x {\n        .Some(v) => v\n        .None => alt\n    }\n}\n',
+);
+check(
   'Package {name:"demo"\nentry:"demo.main"}',
   'Package {\n    name: "demo"\n    entry: "demo.main"\n}\n',
   4,

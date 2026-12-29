@@ -98,8 +98,8 @@ export const reference = {
   Set: 'Stores unique values. Use contains to check membership.',
   Option:
     'Represents a value that may be absent. Match .Some(value) and .None, or use ?? for a fallback.',
-  Some: 'The Option variant that carries a value. Write .Some(value) when the type is known.',
-  None: 'The Option variant for an absent value. Write .None when the type is known.',
+  Some: 'Use `Option.Some(value)` to wrap a value. Use `.Some(x)` to match it or `.Some(value)` when the expected type is known.',
+  None: 'Use `Option.None` for an absent value, or `.None` when the expected type is known.',
   Result: 'Represents either a successful value of type T or an error of type E as Result<T, E>.',
   Ok: 'The successful Result variant. Use .Ok(value) to construct or match it.',
   Err: 'The failed Result variant. Use .Err(error) to construct or match it.',

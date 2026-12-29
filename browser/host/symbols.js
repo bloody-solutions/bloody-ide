@@ -108,6 +108,28 @@ function endOfType(text, start) {
   }
   return text.length;
 }
+// Keep nested types together, including constraints such as T: Into<Pair<A, B>>.
+function typeArgs(text, start) {
+  if (text[start] !== '<') return;
+  const args = [];
+  let from = start + 1,
+    depth = 0;
+  for (let i = from; i < text.length && i < start + 500; i++) {
+    const c = text[i];
+    if (c === '{' || c === '}') return;
+    if (c === '>' && text[i - 1] === '-') continue;
+    if (!depth && (c === ',' || c === '>')) {
+      const piece = text.slice(from, i);
+      if (piece.trim()) args.push({ pos: from + piece.search(/\S/), text: norm(piece) });
+      if (c === '>') return { args, end: i + 1 };
+      from = i + 1;
+    } else if ('(<['.includes(c)) depth++;
+    else if (')>]'.includes(c)) depth--;
+  }
+}
+function substitute(type, params, args) {
+  return type.replace(/\b[A-Za-z_]\w*\b/g, (name) => args[params.indexOf(name)]?.text || name);
+}
 export function argNames(signature, instance) {
   const first = signature.indexOf('(');
   if (first < 0) return [];
@@ -226,6 +248,8 @@ export function sourceIndex(file, src, tokens, local = false) {
     const head = access ? m.index - access.length - 1 : m.index;
     const owner = qualified.includes('.') ? qualified.split('.').slice(0, -1).join('.') : '';
     const extra = { private: access === 'priv', qualified, owner };
+    const generic = typeArgs(code, after);
+    let scopeEnd;
     let end = lineEnd(code, after),
       kind = k;
     if (k === 'namespace') {
@@ -235,7 +259,7 @@ export function sourceIndex(file, src, tokens, local = false) {
     }
     if (k === 'fn') {
       kind = owner ? 'method' : 'function';
-      const open = code.indexOf('(', after);
+      const open = code.indexOf('(', generic?.end ?? after);
       if (open < 0 || open > after + 500 || code.slice(after, open).includes('{')) continue;
       const close = closing.get(open);
       if (close == null || close >= src.length) continue;
@@ -252,13 +276,14 @@ export function sourceIndex(file, src, tokens, local = false) {
       }
       end = body >= 0 ? body : lineEnd(code, close);
       extra.returns = resultType(norm(src.slice(head, end)));
-      if (local && body >= 0)
-        collectFields(open + 1, close, qualified, [open + 1, closing.get(body) ?? src.length]);
+      scopeEnd = body >= 0 ? (closing.get(body) ?? src.length) : end;
+      if (local) collectFields(open + 1, close, qualified, [open + 1, scopeEnd]);
     } else if (k === 'struct' || k === 'enum') {
       const open = code.indexOf('{', after);
       if (open >= after && open < after + 400) {
         end = open;
         const close = closing.get(open) ?? lineEnd(code, open);
+        scopeEnd = close;
         if (k === 'struct') collectFields(open + 1, close, name);
         else {
           const body = code.slice(open + 1, close);
@@ -284,6 +309,22 @@ export function sourceIndex(file, src, tokens, local = false) {
       kind = 'constant';
       extra.type = norm(code.slice(after, end).match(/:\s*([^=]+)/)?.[1]);
     } else if (k !== 'type') end = after;
+    if (generic && scopeEnd != null) {
+      extra.typeParams = [];
+      for (const arg of generic.args) {
+        const param = arg.text.match(/^([A-Za-z_]\w*)\s*(?::|$)/)?.[1];
+        if (!param) continue;
+        extra.typeParams.push(param);
+        if (local)
+          out.locals.push(
+            symbol(param, 'type', arg.pos, arg.text, 'Type parameter of ' + qualified + '.', {
+              typeParameter: true,
+              from: after,
+              to: scopeEnd,
+            }),
+          );
+      }
+    }
     const item = symbol(
       name,
       kind,
@@ -353,6 +394,8 @@ const nsDescriptions = {
 const docFor = (name) => (Object.hasOwn(reference, name) ? reference[name] : '');
 const libKey = (s) => (defaults.has(s) || children.has(s) ? s : 'std.' + s);
 const libItem = (s) => defaults.get(libKey(s));
+const optionVariant = (name) =>
+  name === 'Some' || name === 'None' ? defaults.get('std.Option.' + name) : null;
 const tags = new Set(['type', 'struct', 'enum', 'trait', 'service', 'layer']);
 const fnKinds = new Set(['function', 'method']);
 const commonTypes = new Set(
@@ -475,8 +518,26 @@ export function context(file, files, src, tokens, pos, analysis) {
     if (!first) return '';
     const symbol = resolve(first, depth + 1);
     let type = resolveType(symbol, depth + 1);
-    const generic = v.slice(first.length).match(/^<([^()]+?)>\s*\(/);
-    if (generic && first.endsWith('.new')) type = first.slice(0, -4) + '<' + generic[1] + '>';
+    const generic = typeArgs(v, first.length);
+    if (generic) {
+      if (first.endsWith('.new')) type = first.slice(0, -4) + v.slice(first.length, generic.end);
+      else if (symbol?.typeParams?.length && symbol.returns)
+        type = substitute(symbol.returns, symbol.typeParams, generic.args);
+      else if (tags.has(symbol?.kind)) type = v.slice(0, generic.end);
+    } else if (symbol?.qualified === 'std.Option.Some' || symbol?.typeParams?.length) {
+      // Infer the type of simple identity/wrapper calls. Avoid guessing the
+      // result of an arbitrary expression or treating an outer T as concrete.
+      const arg = v.slice(first.length).match(/^\(\s*([\w.]+|"[^"]*")\s*\)/)?.[1];
+      const actual = arg && resolveType({ value: arg }, depth + 1);
+      if (actual && symbol.qualified === 'std.Option.Some') type = 'Option<' + actual + '>';
+      else if (actual && symbol.returns && symbol.typeParams.length === 1) {
+        const param = symbol.signature.match(
+          /\(\s*(?:(?:view|move|mut)\s+)?\w+\s*:\s*(\w+)\s*\)/,
+        )?.[1];
+        if (param === symbol.typeParams[0])
+          type = substitute(type, symbol.typeParams, [{ text: actual }]);
+      }
+    }
     if (/^(?:\([^()]*\))?\s*\[/.test(v.slice(first.length)))
       type = type.match(/^\[([\w.]+)/)?.[1] || type.match(/^Vec<([\w.]+)/)?.[1] || type;
     if (s.isLoop) type = type.match(/^\[([\w.]+)/)?.[1] || type.match(/^Vec<([\w.]+)/)?.[1] || '';
@@ -510,9 +571,18 @@ export function context(file, files, src, tokens, pos, analysis) {
         }
       }
     }
+    const params = global(type)?.typeParams;
+    const args = params && typeArgs(fullType, fullType.indexOf('<'))?.args;
     for (const m of combine('members', type)?.values() || []) {
       if (m.kind === 'method') items.set(m.name, { ...m, instance: path !== type });
-      else items.set(m.name, m);
+      else if (args && m.kind === 'property') {
+        const actual = substitute(m.type, params, args);
+        items.set(m.name, {
+          ...m,
+          type: actual,
+          signature: m.owner + '.' + m.name + ': ' + actual,
+        });
+      } else items.set(m.name, m);
     }
     return [...items.values()];
   }
@@ -522,15 +592,26 @@ export function context(file, files, src, tokens, pos, analysis) {
     if (dot >= 0) {
       const group = path.slice(0, dot),
         label = path.slice(dot + 1);
-      if (!locals.has(group) && libItem(path)) return libItem(path);
+      if (!locals.has(group) && !global(group) && libItem(path)) return libItem(path);
       return membersFor(group, depth + 1).find((x) => x.name === label);
     }
     return locals.get(path) || global(path) || bare.get(path) || libItem(path);
   }
   function receiver(at) {
     if (src[at - 1] !== '.') return null;
-    const left = src.slice(Math.max(0, at - 300), at - 1);
+    let left = src.slice(Math.max(0, at - 500), at - 1);
     if (left.endsWith('"')) return '"';
+    // A qualified variant can follow explicit arguments, e.g. Option<Vec<T>>.Some.
+    if (left.endsWith('>')) {
+      let depth = 0;
+      for (let i = left.length - 1; i >= 0; i--) {
+        if (left[i] === '>' && left[i - 1] !== '-') depth++;
+        if (left[i] === '<' && !--depth) {
+          left = left.slice(0, i);
+          break;
+        }
+      }
+    }
     const chain = left.match(/([A-Za-z_]\w*(?:\.\w+)*(?:\([^()]*\))?)$/)?.[1] || '';
     return chain.replace(/\(.*$/, '');
   }
@@ -592,7 +673,10 @@ export function context(file, files, src, tokens, pos, analysis) {
         const candidate = combine('members', owner)?.get(token);
         if (candidate?.kind === 'enum') variants.push(candidate);
       }
-      const variant = variants.length === 1 ? variants[0] : builtins.find((x) => x.name === token);
+      const variant =
+        variants.length === 1
+          ? variants[0]
+          : optionVariant(token) || builtins.find((x) => x.name === token);
       return variant ? { from: a, to: b, item: details ? describe(variant) : variant } : null;
     }
     const bare = !span && !group;
@@ -639,7 +723,9 @@ export function context(file, files, src, tokens, pos, analysis) {
     init();
     if (group === '') {
       if (/\.\.$/.test(previous)) return [];
-      const variants = builtins.filter((e) => ['Some', 'None', 'Ok', 'Err'].includes(e.name));
+      const variants = builtins
+        .filter((e) => ['Some', 'None', 'Ok', 'Err'].includes(e.name))
+        .map((e) => optionVariant(e.name) || e);
       const owners = new Set([...own.members.keys(), ...others().members.keys()]);
       for (const name of owners)
         for (const item of combine('members', name).values())
@@ -664,7 +750,8 @@ export function context(file, files, src, tokens, pos, analysis) {
       )
         continue;
       if (b.name.startsWith('@') !== prefix.startsWith('@')) continue;
-      options.set(b.name, b);
+      const variant = optionVariant(b.name);
+      options.set(b.name, variant ? { ...variant, insertName: 'Option.' + b.name } : b);
     }
     if (!prefix.startsWith('@')) {
       for (const name of [...own.namespaces.keys(), ...others().namespaces.keys()])

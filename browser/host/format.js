@@ -156,15 +156,15 @@ function layout(src, ts, width, manifest) {
       const blank = /\n[ \t]*\n/.test(raw);
       const extra =
         effects.has(s) ||
-        s === '.' ||
+        (s === '.' && !enclosing?.match) ||
         s === '->' ||
         (left.tag === 10 && !left.tightEnd && a !== '?' && !closing && enclosing?.expand);
       gap(t.from, (blank ? '\n\n' : '\n') + indent.repeat(stack.length + Number(extra)));
     } else gap(t.from, space(left, t));
-    if (clauses.has(s)) pending = true;
+    if (clauses.has(s)) pending = s;
     if (opens.has(s)) {
       const block = s === '{' && pending && !effects.has(a);
-      stack.push({ expand: block && next?.text !== '}', pending });
+      stack.push({ expand: block && next?.text !== '}', pending, match: block && pending === 'match' });
       pending = false;
     } else if (closing) pending = closing.pending && s !== '}';
     if (s === '{' && effects.has(a)) stack.at(-1).effect = true;

@@ -36,6 +36,26 @@ Use **Edit** or right-click the code to format the **selection** (Ctrl+Alt+F), *
 
 Saving the active Blood file formats it by default. Turn off **Format on save** in Editor settings for manual formatting only. Background autosave never reformats your work.
 
+### Generic functions and Option
+
+Hover a type parameter to see its declaration. Ctrl+click jumps to it and F2 renames it within its scope. When you write an unbound `Some(x)`, Bloide underlines the call in the current file, even inside a function that nobody calls. Hover or right-click **Some** and choose **Qualify as Option.Some**. Patterns such as `.Some(x) => x` stay intact.
+
+The browser interpreter supports inferred and explicit type arguments, generic structs and matching on `Option` in tests and debugging. It handles a subset of Blood. Use **Check with Blood WASM** for compiler diagnostics on the entry point and the functions it calls.
+
+```blood
+fn proot<T>(move tata: Option<T>, move fallback: T) -> T {
+    match tata {
+        .Some(x) => x
+        .None => fallback
+    }
+}
+
+test "fallback" {
+    assert proot(Option.Some(42i32), 0i32) == 42i32
+    assert proot<i32>(Option.None, 7i32) == 7i32
+}
+```
+
 ## Running Blood
 
 **Run** or Ctrl+F5 invokes the port of the Blood 0.0.26 compiler. The first check or run fetches its compressed module beside the editor. Subsequent checks and runs reuse the compiled module with fresh linear memory and a fresh simulated disk. Files and terminal output stay in the tab. Stop discards the worker.

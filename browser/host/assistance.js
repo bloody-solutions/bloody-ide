@@ -167,13 +167,16 @@ function hoverCard(view, hit, action, currentFrame) {
 function completion(item, model, addCall) {
   const type = item.type || (item.kind === 'variable' ? model.resolveType(item) : '');
   const call = ['method', 'function'].includes(item.kind);
+  const some = item.qualified === 'std.Option.Some';
   const c = {
     label: item.name,
+    displayLabel: item.insertName,
     type:
       {
         struct: 'class',
         trait: 'interface',
         parameter: 'variable',
+        variant: 'enum',
         field: 'property',
         attribute: 'keyword',
         service: 'class',
@@ -189,17 +192,18 @@ function completion(item, model, addCall) {
             : 0,
     info: () => docCard(model.describe(item)),
   };
-  if (call && addCall)
+  if ((call || some) && addCall)
     c.apply = (view, choice, from, to) => {
-      const params = argNames(item.signature, item.instance);
+      const params = some ? ['value'] : argNames(item.signature, item.instance);
       const template =
-        item.name +
+        (item.insertName || item.name) +
         '(' +
         params.map((x) => '$' + '{' + x + '}').join(', ') +
         ')' +
         (params.length ? '$' + '{}' : '');
       snippet(template)(view, choice, from, to);
     };
+  else if (item.insertName) c.apply = item.insertName;
   return c;
 }
 function mouseSelect(view) {

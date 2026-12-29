@@ -1,6 +1,6 @@
 import { directories, planRename, remap, valid, validatePath } from './workspace-paths.js';
 import { installContextMenu, copyText } from './context-menu.js';
-import { entryProblem } from './diagnostics.js';
+import { entryProblem, optionProblems } from './diagnostics.js';
 import { occurrence, planSymbolRename } from './rename.js';
 import { projectEdits } from './project-edit.js';
 import { symbolActions } from './assistance.js';
@@ -859,8 +859,15 @@ function checkNow(edit = false) {
   clearTimeout(lintTimer);
   if (!current) return;
   const previous = result;
-  const entry = !reported.length && entryProblem(files, currentAnalysis());
-  result = E.check(view, current.path, reported, entry || null);
+  const analysis = currentAnalysis();
+  const local = optionProblems(current, files, analysis);
+  const issues = local.length
+    ? local.concat(
+        reported.filter((d) => d.path !== current.path || !local.some((l) => l.from === d.from)),
+      )
+    : reported;
+  const entry = !issues.length && entryProblem(files, analysis);
+  result = E.check(view, current.path, issues, entry || null);
   markProblemTabs();
 
   if (!edit || previous.kind !== result.kind || previous.list.length !== result.list.length)

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
+import { failureProblem, optionProblems } from './diagnostics.js';
 import { printReply } from './compiler.js';
 import { applicationSource } from './source-path.js';
 
@@ -105,14 +108,18 @@ assert.equal(
   undefined,
 );
 assert.equal(
-  failure('error:unbound_name (banana)', [{ path: 'x.blood', text: 'fn main() { "banana" }' }]).path,
+  failure('error:unbound_name (banana)', [{ path: 'x.blood', text: 'fn main() { "banana" }' }])
+    .path,
   undefined,
 );
 console.log(
   'Compiler diagnostics passed for missing entry points, scoped UTF-16 ranges and ambiguous names.',
 );
 
-const typed = { path: 'src/real.blood', text: 'namespace demo\n// 🩸\nfn value() -> u64 { false }' };
+const typed = {
+  path: 'src/real.blood',
+  text: 'namespace demo\n// 🩸\nfn value() -> u64 { false }',
+};
 const byteAt = Buffer.byteLength(typed.text.split('false')[0]);
 const evidence = {
   expected: 'u64',
@@ -161,3 +168,73 @@ const extent = {
 const array = failure('error:bloide.planets: type_mismatch ' + JSON.stringify(extent), [planets]);
 assert.equal(planets.text.slice(array.from, array.to), '1');
 assert.deepEqual(array.mismatch.correction, { before: '1', after: '2' });
+
+// Option calls are resolved independently of the entry point, including in
+// tests. Reuse Blood's parser for the distinction between calls and patterns.
+const pack = (path) => gzipSync(readFileSync(new URL(path, import.meta.url))).toString('base64');
+globalThis.BLOOD_WASM = pack('../bloide.wasm');
+globalThis.PARSE_WASM = pack('../../parser/parse.wasm');
+const sample = {
+  path: 'src/math.blood',
+  text: `namespace app
+// 🩸 Some(tata)
+fn proot<T>(tata: T) -> i32 {
+  match Some(tata) {
+    .Some(x) => x
+    .None => 0
+  }
+}`,
+};
+const [issue, ...rest] = optionProblems(sample, [caller, sample]);
+assert.equal(rest.length, 0);
+assert.equal(issue.line, 4);
+assert.equal(issue.from, sample.text.indexOf('Some(tata) {'));
+assert.equal(sample.text.slice(issue.from, issue.to), 'Some');
+assert.match(issue.actions[0].name, /Option\.Some/);
+const err = failure('error:unbound_name (Some)', [caller, sample]);
+assert.equal(err.from, issue.from);
+assert.equal(err.unbound, 'Some');
+const reported = failureProblem({ unbound: err.unbound }, [caller, sample]);
+assert.equal(reported.path, sample.path);
+assert.equal(reported.from, issue.from);
+assert.equal(reported.actions[0].name, issue.actions[0].name);
+issue.actions[0].apply(
+  {
+    state: { doc: sample.text + ' ' },
+    dispatch: () => assert.fail('A stale fix must not edit the document'),
+  },
+  issue.from,
+  issue.to,
+);
+
+function checkOptions(text) {
+  const file = { path: 'tests/examples.blood', text };
+  return optionProblems(file, [file]);
+}
+for (const source of [
+  'fn f(x: Option<i32>) -> i32 { match x { Some(y) => y, None => 0 } }',
+  'fn f() { let x: Option<i32> = .Some(1) }',
+  'fn f() { let x = std.Option<i32>.Some(1) }',
+  'fn f() { other.Some(1) }',
+  'fn f() { let s = "Some(1)" } // Some(2)',
+  'fn f(Some: fn(i32) -> i32) { Some(2) }',
+  'fn f() { let Some = make(); Some(2) }',
+  'fn f() { let f = |Some| Some(2) }',
+  'fn Some(x: i32) -> i32 { x } fn main() { Some(1) }',
+  'fn f() { Some(',
+])
+  assert.deepEqual(checkOptions(source), [], source);
+
+const nested = checkOptions('test "repeated" { Some(Some(1))\n"🩸 ${Some(2)}" }');
+assert.deepEqual(
+  nested.map((d) => d.line),
+  [1, 1, 2],
+);
+assert.ok(nested[0].from < nested[1].from);
+const custom = { path: 'src/own.blood', text: 'namespace app\nfn Some(x: i32) -> i32 { x }' };
+assert.deepEqual(optionProblems(sample, [custom, sample]), []);
+custom.text = custom.text.replace('namespace app', 'namespace elsewhere');
+assert.equal(optionProblems(sample, [custom, sample]).length, 1);
+sample.text = sample.text.replace('match Some', 'match Option.Some');
+assert.deepEqual(optionProblems(sample, [custom, sample]), []);
+console.log('Scoped Option fixes, patterns, interpolation, UTF-16 and stale revisions passed.');

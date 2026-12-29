@@ -23,6 +23,7 @@ from test_format import exercise as check_format
 from test_format_scope import exercise as check_format_scope
 from test_editor_zoom import exercise as check_zoom
 from test_mismatch import exercise as check_mismatch
+from test_generics import exercise as check_generics
 from test_navigation import exercise as check_navigation
 from test_rename import exercise as check_rename
 from test_tabs import check_touch_icons
@@ -174,7 +175,7 @@ def main():
             check_touch_icons(browser, url)
             for check in (
                 check_zoom, check_navigation, check_auto, check_mismatch,
-                check_rename, check_format, check_format_scope,
+                check_rename, check_format, check_format_scope, check_generics,
             ):
                 page = browser.new_page(viewport={"width": 1360, "height": 900})
                 errors = []

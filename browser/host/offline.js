@@ -132,6 +132,7 @@ export function tokens(src, path) {
 }
 
 const paired = { '(': ')', '{': '}', '[': ']' };
+const someConstructor = /^(?:std\.)?Option\.Some$/;
 class Parser {
   constructor(ts) {
     this.ts = ts;
@@ -180,23 +181,71 @@ class Parser {
       else this.take();
     }
   }
+  parameters() {
+    const names = [];
+    if (!this.eat('<')) return names;
+    do {
+      const t = this.t;
+      const name = this.ident();
+      if (names.length >= 128) unsupported(t, 'more than 128 type parameters');
+      if (names.includes(name)) throw errorAt(t, 'Duplicate type parameter ' + name);
+      names.push(name);
+      if (this.eat(':')) {
+        this.eat('?');
+        const bound = this.name().replace(/^std\./, '');
+        if (!['Discard', 'Copy', 'Clone', 'Eq', 'Ord', 'Show'].includes(bound))
+          unsupported(t, 'user-defined trait bounds');
+      }
+    } while (this.eat(',') && this.v !== '>');
+    this.take('>');
+    return names;
+  }
+  // Read nested angle lists without changing the lexer's >> shift token.
+  // In an expression, commit only when followed by a call or constructor.
+  typeArgs(optional = false) {
+    const start = this.t;
+    const args = [];
+    let arg = '',
+      depth = 1;
+    for (let i = this.pos + 1; i < this.ts.length; i++) {
+      const v = this.ts[i].value;
+      if (v === ',' && depth === 1) {
+        if (!arg) break;
+        args.push(arg);
+        arg = '';
+        continue;
+      }
+      if (v === '<') {
+        if (++depth > 64) throw errorAt(start, 'Type nesting is too deep.');
+      } else if (!optional && depth === 1 && v === '>=' && arg) {
+        // In a declaration such as let n: Option<i32>=… the '=' starts the initializer.
+        this.ts[i] = { ...this.ts[i], value: '=', from: this.ts[i].from + 1 };
+        this.pos = i;
+        return [...args, arg];
+      } else if (v === '>' || v === '>>') {
+        depth -= v.length;
+        if (depth < 0) break;
+        if (depth === 0) {
+          if (optional && !['(', '.', '{'].includes(this.ts[i + 1]?.value)) return;
+          if (v === '>>') arg += '>';
+          if (arg) args.push(arg);
+          if (!args.length) break;
+          this.pos = i + 1;
+          return args;
+        }
+      } else if (!/^(?:[\w#]+|[.,;\[\]])$/.test(v)) break;
+      arg += v;
+    }
+    if (!optional) throw errorAt(start, 'Expected a type argument list');
+  }
   annotation() {
+    this.eat('view');
     if (this.v === '[' || this.v === '(') {
       this.skipGroup();
       return '';
     }
-    this.eat('view');
     const name = this.name();
-    if (this.eat('<')) {
-      let deep = 1;
-      while (deep > 0) {
-        const ch = this.take().value;
-        if (ch === '<') deep++;
-        if (ch === '>') deep--;
-        if (ch === '>>') deep -= 2;
-      }
-    }
-    return name;
+    return this.v === '<' ? name + '<' + this.typeArgs().join(',') + '>' : name;
   }
   parse(db) {
     let ns = '';
@@ -219,6 +268,7 @@ class Parser {
       }
       if (t.value === 'struct') {
         const name = this.ident();
+        const params = this.parameters();
         this.take('{');
         const fields = [];
         while (!this.eat('}')) {
@@ -231,6 +281,7 @@ class Parser {
           this.eat(',');
         }
         db.types.set(qualify(name), fields);
+        if (params.length) db.typeParams.set(qualify(name), params);
         continue;
       }
       if (t.value === 'const') {
@@ -243,10 +294,10 @@ class Parser {
       const test = t.value === 'test';
       if (!test && t.value !== 'fn') unsupported(t, 'the declaration ' + t.value);
       const name = test ? this.take('<text>').parts.join('') : this.name();
+      const params = test ? [] : this.parameters();
       const args = [];
       if (!test || this.v === '(') {
         if (test) unsupported(t, 'parameterised tests');
-        if (this.v === '<') unsupported(t, 'generic functions');
         this.take('(');
         while (!this.eat(')')) {
           if (this.v === 'mut') unsupported(this.t, 'mutable user function parameters');
@@ -268,7 +319,7 @@ class Parser {
         else if (this.eat('needs') || this.eat('fails')) this.skipGroup();
         else unsupported(this.t, 'this function signature');
       }
-      const f = { ...t, ns, name, args, result, requirements, body: this.block(), skip };
+      const f = { ...t, ns, name, params, args, result, requirements, body: this.block(), skip };
       if (test) db.tests.push(f);
       else {
         const key = qualify(name);
@@ -300,6 +351,42 @@ class Parser {
       }
     }
     return args;
+  }
+  optionMatch(t) {
+    const subject = this.expr(0, false);
+    this.take('{');
+    const arms = [];
+    const covered = new Set();
+    while (!this.eat('}')) {
+      const at = this.t;
+      const pattern = this.eat('.') ? this.ident() : this.name().replace(/^(?:std\.)?Option\./, '');
+      if (!['Some', 'None', '_'].includes(pattern)) unsupported(at, 'this match pattern');
+      let binding;
+      if (pattern === 'Some' && (this.v === '(' || this.v === '{')) {
+        const open = this.take().value;
+        binding = this.t;
+        const name = this.ident();
+        if (open === '{') {
+          if (name !== 'value') throw errorAt(binding, 'Expected the Option field value');
+          if (this.eat(':')) {
+            binding = this.t;
+            this.ident();
+          }
+          this.eat(',');
+        }
+        this.take(paired[open]);
+      }
+      const guard = this.eat('if') ? this.expr() : null;
+      this.take('=>');
+      const body = this.expr();
+      arms.push({ ...at, pattern, binding, guard, body });
+      if (!guard) covered.add(pattern);
+      if (!this.eat(',') && this.same && this.v !== '}')
+        throw errorAt(this.t, 'Expected a comma or a new line between match arms');
+    }
+    if (!covered.has('_') && (!covered.has('Some') || !covered.has('None')))
+      throw errorAt(t, 'Match must cover both .Some and .None');
+    return { ...t, kind: 'match', subject, arms };
   }
   prefix(construct) {
     const t = this.take(),
@@ -342,6 +429,9 @@ class Parser {
       const no = this.eat('else') ? (this.v === 'if' ? this.prefix(true) : this.block()) : null;
       return node('if', { cond, yes, no });
     }
+    if (op === 'match') return this.optionMatch(t);
+    if (op === '.' && (this.v === 'Some' || this.v === 'None'))
+      return node('name', { name: 'Option.' + this.ident() });
     if (op === 'for') {
       const binding = this.t;
       const name = this.ident();
@@ -367,40 +457,45 @@ class Parser {
       return this.block();
     }
     if (
-      [
-        'match',
-        'defer',
-        'errdefer',
-        'try',
-        'scope',
-        'fork',
-        'quote',
-        'all',
-        'race',
-        'race_ok',
-      ].includes(op)
+      ['defer', 'errdefer', 'try', 'scope', 'fork', 'quote', 'all', 'race', 'race_ok'].includes(op)
     )
       unsupported(t, op);
     if (!/^(?:r#)?[A-Za-z_]\w*$/.test(op)) throw errorAt(t, 'Expected an expression, found ' + op);
-    const name = op.replace(/^r#/, '');
-    if (construct && /^[A-Z]/.test(name) && this.eat('{')) {
-      const fields = [];
-      while (!this.eat('}')) {
-        const key = this.ident();
-        const val = this.eat(':') ? this.expr() : node('name', { name: key });
-        fields.push({ key, val });
-        this.eat(',');
-      }
-      return node('struct', { name, fields });
-    }
-    return node('name', { name });
+    return node('name', { name: op.replace(/^r#/, '') });
   }
   expr(min = 0, construct = true) {
     let a = this.prefix(construct);
     while (true) {
       const t = this.t;
+      // A variant on the next line starts the next arm, not a field access.
+      if (!this.same && this.v === '.' && ['Some', 'None'].includes(this.ts[this.pos + 1]?.value))
+        break;
+      if (this.v === '<' && this.same && ['name', 'field'].includes(a.kind)) {
+        const types = this.typeArgs(true);
+        if (types) {
+          a.types = types;
+          continue;
+        }
+      }
       if (this.same && this.eat('(')) {
         a = { ...t, kind: 'call', callee: a, args: this.items(')') };
+      } else if (construct && this.v === '{' && someConstructor.test(pathOf(a))) {
+        this.take('{');
+        const key = this.take('value');
+        const value = this.eat(':') ? this.expr() : { ...key, kind: 'name', name: 'value' };
+        this.eat(',');
+        this.take('}');
+        a = { ...t, kind: 'call', callee: a, args: [value] };
+      } else if (construct && a.kind === 'name' && /^[A-Z]/.test(a.name) && this.eat('{')) {
+        const fields = [];
+        while (!this.eat('}')) {
+          const field = this.t;
+          const key = this.ident();
+          const val = this.eat(':') ? this.expr() : { ...field, kind: 'name', name: key };
+          fields.push({ key, val });
+          this.eat(',');
+        }
+        a = { ...a, kind: 'struct', fields };
       } else if (this.same && this.eat('[')) {
         const key = this.expr();
         this.take(']');
@@ -449,6 +544,14 @@ class RecordValue {
     this.fields = new Map();
   }
 }
+class OptionValue extends RecordValue {
+  constructor(variant, item, type) {
+    super('Option.' + variant);
+    this.variant = variant;
+    this.type = type;
+    if (variant === 'Some') this.fields.set('value', item);
+  }
+}
 function show(v, inspect = false, depth = 0) {
   if (v === null || v === undefined) return '()';
   if (depth > 4) return '…';
@@ -492,7 +595,75 @@ function snapshot(name, v, budget, depth = 0) {
       : '[' + parts.join(', ') + ']';
   return { name, value: preview.slice(0, 800), children, ...(truncated ? { truncated } : {}) };
 }
+const optionItem = (type) => type?.match(/^(?:std\.)?Option<(.+)>$/)?.[1];
+const noBindings = new Map();
+const maxTypeSize = 8192;
+// Keep the parser's string type names for the standalone exporter. Only the
+// interpreter needs to compare type arguments, including nested applications.
+function appliedType(type) {
+  const open = type?.indexOf('<') ?? -1;
+  if (open < 0 || !type.endsWith('>')) return;
+  const args = [];
+  let start = open + 1,
+    depth = 0;
+  for (let i = start; i < type.length - 1; i++) {
+    if (type[i] === '<') depth++;
+    if (type[i] === '>') depth--;
+    if (type[i] === ',' && !depth) {
+      args.push(type.slice(start, i));
+      start = i + 1;
+    }
+  }
+  args.push(type.slice(start, -1));
+  return { name: type.slice(0, open).replace(/^std\./, ''), args };
+}
+function typeBindings(node, name, params, outer) {
+  if (node?.types && node.types.length !== params.length)
+    throw errorAt(node, 'Expected ' + params.length + ' type arguments for ' + name);
+  if (!params.length) return noBindings;
+  return new Map(params.map((key, i) => [key, substitute(node?.types?.[i], outer)]));
+}
+function substitute(type, types) {
+  if (type?.length > maxTypeSize) throw new Error('Offline type expansion limit reached.');
+  if (!type || !types?.size) return type;
+  let budget = maxTypeSize;
+  return type.replace(/[A-Za-z_]\w*/g, (key) => {
+    const value = types.get(key) || key;
+    budget -= value.length;
+    if (budget < 0) throw new Error('Offline type expansion limit reached.');
+    return value;
+  });
+}
+function valueType(x, node) {
+  if (x instanceof OptionValue) return x.type ? 'Option<' + x.type + '>' : 'Option';
+  if (x instanceof RecordValue) return x.specialisation || x.name;
+  if (Array.isArray(x)) return 'Vec';
+  const literal = node?.kind === 'literal' ? node.value : '';
+  if (typeof x === 'bigint') return literal.match(/[ui](?:8|16|32|64)$/)?.[0] || 'integer';
+  if (typeof x === 'number') return literal.match(/f(?:32|64)$/)?.[0] || 'float';
+  if (typeof x === 'string') return 'str';
+  if (typeof x === 'boolean') return 'bool';
+  return '';
+}
 function typed(t, x, type) {
+  if (!type) return x;
+  const item = optionItem(type);
+  if (item && x instanceof OptionValue && x.variant === 'Some')
+    typed(t, x.fields.get('value'), item);
+  if (
+    (type.includes('<') &&
+      !item &&
+      !/^(?:std\.)?Vec</.test(type) &&
+      (!(x instanceof RecordValue) ||
+        !x.specialisation ||
+        (!specialises(type, x.specialisation) && !specialises(x.specialisation, type)))) ||
+    ((item || type === 'Option') && !(x instanceof OptionValue)) ||
+    (type === 'str' && typeof x !== 'string') ||
+    (type === 'bool' && typeof x !== 'boolean') ||
+    (type === 'integer' && typeof x !== 'bigint') ||
+    (type === 'float' && typeof x !== 'number')
+  )
+    throw errorAt(t, 'Expected ' + type + ', found ' + valueType(x));
   if (/^f(32|64)$/.test(type)) return Number(x);
   if (/^[iu](8|16|32|64)$/.test(type)) {
     const width = BigInt(type.slice(1)),
@@ -502,6 +673,41 @@ function typed(t, x, type) {
       throw errorAt(t, 'Value outside ' + type + ' range');
   }
   return x;
+}
+
+function specialises(actual, general) {
+  if (actual === general) return true;
+  if (general === 'integer') return /^[iu]\d+$/.test(actual);
+  if (general === 'float') return /^f\d+$/.test(actual);
+  if (general === 'Vec') return /^(?:std\.)?Vec<.+>$/.test(actual);
+  if (general === 'Option') return !!optionItem(actual);
+  const a = appliedType(actual),
+    b = appliedType(general);
+  return (
+    a &&
+    b &&
+    a.name === b.name &&
+    a.args.length === b.args.length &&
+    a.args.every((arg, i) => specialises(arg, b.args[i]))
+  );
+}
+
+// Each invocation has its own substitutions. A None without an explicit
+// payload type leaves the parameter free for a later argument to determine.
+function bindType(t, type, actual, types) {
+  if (!actual) return;
+  const formal = appliedType(type);
+  if (formal) {
+    const concrete = appliedType(actual);
+    if (concrete && concrete.name === formal.name && concrete.args.length === formal.args.length)
+      formal.args.forEach((arg, i) => bindType(t, arg, concrete.args[i], types));
+    return;
+  }
+  if (!types.has(type)) return;
+  const previous = types.get(type);
+  if (!previous || specialises(actual, previous)) types.set(type, actual);
+  else if (!specialises(previous, actual))
+    throw errorAt(t, 'Expected ' + previous + ' for ' + type + ', found ' + actual);
 }
 function calculate(t, op, a, b) {
   if (
@@ -612,7 +818,10 @@ class Machine {
   async point(t, f) {
     f.line = t.line;
     if (++this.steps > 500000)
-      throw errorAt(t, 'Offline step limit reached. Use the native Blood compiler for longer runs.');
+      throw errorAt(
+        t,
+        'Offline step limit reached. Use the native Blood compiler for longer runs.',
+      );
     if (!this.debug) return;
     const depth = this.stack.length;
     const stop =
@@ -648,13 +857,35 @@ class Machine {
     if (this.stack.length >= 160) throw errorAt(caller, 'Offline call depth limit reached.');
     if (fn.args.length !== args.length)
       throw errorAt(caller, 'Expected ' + fn.args.length + ' arguments for ' + fn.name);
-    const locals = new Map(
-      fn.args.map(({ key, binding, type }, i) => [
-        key,
-        { value: typed(caller, args[i], type), type, binding },
-      ]),
-    );
-    const f = { name: fn.name, path: fn.path, ns: fn.ns, line: fn.line, scopes: [locals] };
+    const outer = this.stack.at(-1);
+    const types = typeBindings(caller.callee, fn.name, fn.params, outer?.types);
+    if (types.size) {
+      for (const [i, arg] of fn.args.entries()) {
+        // A dot call prepends the receiver to its source arguments.
+        const node =
+          caller.args.length === args.length
+            ? caller.args[i]
+            : i
+              ? caller.args[i - 1]
+              : caller.callee.base;
+        const actual = node?.kind === 'name' && this.local(outer, node.name)?.type;
+        bindType(node || caller, arg.type, actual || valueType(args[i], node), types);
+      }
+    }
+    const locals = new Map();
+    for (const [i, { key, binding, type: declared }] of fn.args.entries()) {
+      const type = substitute(declared, types);
+      locals.set(key, { value: typed(caller, args[i], type), type, declared, binding });
+    }
+    const f = {
+      name: fn.name,
+      path: fn.path,
+      ns: fn.ns,
+      line: fn.line,
+      scopes: [locals],
+      types,
+      result: fn.result,
+    };
     this.stack.push(f);
     try {
       // Honour explicit stops on the function header without adding an
@@ -668,13 +899,13 @@ class Machine {
       }
       let result;
       try {
-        result = await this.block(fn.body, f);
+        result = await this.block(fn.body, f, new Map(), true);
       } catch (e) {
         if (!(e instanceof Flow)) throw e;
         if (e.kind !== 'return') throw errorAt(f, e.kind + ' outside loop');
         result = e.value;
       }
-      return typed(f, result, fn.result);
+      return typed(f, result, substitute(fn.result, types));
     } catch (e) {
       if (e.path !== undefined) throw e;
       throw errorAt(f, e.message || 'Offline runtime error');
@@ -688,7 +919,7 @@ class Machine {
       if (slot) return slot;
     }
   }
-  async block(a, f, scope = new Map()) {
+  async block(a, f, scope = new Map(), tail = false) {
     f.scopes.push(scope);
     let result = null,
       previous = 0;
@@ -696,7 +927,7 @@ class Machine {
       for (const t of a.statements) {
         if (t.line !== previous) await this.point(t, f);
         previous = t.line;
-        result = await this.visit(t, f);
+        result = await this.visit(t, f, tail && t === a.statements.at(-1));
       }
       return result;
     } finally {
@@ -716,7 +947,10 @@ class Machine {
     }
     const base = await this.visit(t.base, f);
     if (t.kind === 'field' && base instanceof RecordValue && base.fields.has(t.key)) {
-      return { read: () => base.fields.get(t.key), write: (v) => base.fields.set(t.key, v) };
+      return {
+        read: () => base.fields.get(t.key),
+        write: (v) => base.fields.set(t.key, typed(t, v, base.fieldTypes?.get(t.key))),
+      };
     }
     if (t.kind === 'index' && Array.isArray(base)) {
       const key = Number(await this.visit(t.key, f));
@@ -731,7 +965,7 @@ class Machine {
     }
     unsupported(t, 'this field or index');
   }
-  async visit(a, f) {
+  async visit(a, f, tail = false) {
     if (!a) return null;
     const run = (x) => this.visit(x, f);
     switch (a.kind) {
@@ -747,8 +981,13 @@ class Machine {
         return a.flavour === 'b"' ? Array.from(encoder.encode(text), BigInt) : text;
       }
       case 'name': {
+        if (a.name === 'Option.None') return this.option(a, f, 'None', []);
         const slot = this.local(f, a.name);
-        if (slot) return slot.value;
+        if (slot) {
+          if (tail && f.result && slot.declared !== f.result && f.types.has(slot.declared))
+            throw errorAt(a, 'Expected ' + f.result + ', found type parameter ' + slot.declared);
+          return slot.value;
+        }
         const c = lookup(this.db.constants, f.ns, a.name);
         if (!c) throw errorAt(a, 'Unknown name ' + a.name);
         if (c.busy) throw errorAt(a, 'Circular constant ' + a.name);
@@ -767,8 +1006,10 @@ class Machine {
         return c.cached;
       }
       case 'let': {
-        const value = typed(a, await run(a.expr), a.type);
-        if (a.name !== '_') f.scopes.at(-1).set(a.name, { value, type: a.type, binding: a.binding });
+        const type = substitute(a.type, f.types);
+        const value = typed(a, await run(a.expr), type);
+        if (a.name !== '_')
+          f.scopes.at(-1).set(a.name, { value, type, declared: a.type, binding: a.binding });
         return null;
       }
       case 'unary': {
@@ -788,9 +1029,41 @@ class Machine {
         return calculate(a, a.op, left, await run(a.b));
       }
       case 'if':
-        return (await run(a.cond)) ? run(a.yes) : run(a.no);
+        return this.visit((await run(a.cond)) ? a.yes : a.no, f, tail);
       case 'block':
-        return this.block(a, f);
+        return this.block(a, f, new Map(), tail);
+      case 'match': {
+        const subject = await run(a.subject);
+        if (!(subject instanceof OptionValue)) unsupported(a, 'matching values other than Option');
+        const arg = a.subject.kind === 'call' && a.subject.args[0];
+        const declared =
+          a.subject.kind === 'name'
+            ? optionItem(this.local(f, a.subject.name)?.declared)
+            : arg?.kind === 'name' && someConstructor.test(pathOf(a.subject.callee))
+              ? this.local(f, arg.name)?.declared
+              : '';
+        for (const arm of a.arms) {
+          if (arm.pattern !== '_' && arm.pattern !== subject.variant) continue;
+          const scope = new Map();
+          const binding = arm.binding;
+          if (binding && binding.value !== '_')
+            scope.set(binding.value, {
+              binding,
+              value: subject.fields.get('value'),
+              type: subject.type,
+              declared,
+            });
+          f.scopes.push(scope);
+          try {
+            if (arm.guard && !(await run(arm.guard))) continue;
+            if (arm.line !== a.line) await this.point(arm, f);
+            return await this.visit(arm.body, f, tail);
+          } finally {
+            f.scopes.pop();
+          }
+        }
+        throw errorAt(a, 'No matching Option arm');
+      }
       case 'for':
       case 'while': {
         const values = a.kind === 'for' ? await run(a.iter) : null;
@@ -824,7 +1097,7 @@ class Machine {
       case 'return':
       case 'break':
       case 'continue':
-        throw new Flow(a.kind, await run(a.arg));
+        throw new Flow(a.kind, await this.visit(a.arg, f, a.kind === 'return'));
       case 'array': {
         const values = [];
         for (const x of a.args) values.push(await run(x));
@@ -833,22 +1106,44 @@ class Machine {
       case 'struct': {
         const fields = lookup(this.db.types, f.ns, a.name);
         if (!fields) throw errorAt(a, 'Unknown struct ' + a.name);
+        const params = lookup(this.db.typeParams, f.ns, a.name) || [];
+        const types = typeBindings(a, a.name, params, f.types);
         const r = new RecordValue(a.name);
         for (const { key, val } of a.fields) {
-          if (!fields.some((field) => field.key === key)) throw errorAt(a, 'Unknown field ' + key);
-          r.fields.set(key, await run(val));
+          const field = fields.find((field) => field.key === key);
+          if (!field) throw errorAt(a, 'Unknown field ' + key);
+          const value = await run(val);
+          if (types.size) {
+            const actual = val.kind === 'name' && this.local(f, val.name)?.type;
+            bindType(val, field.type, actual || valueType(value, val), types);
+          }
+          r.fields.set(key, value);
         }
         for (const field of fields) {
           if (!r.fields.has(field.key)) {
             if (!field.value) throw errorAt(a, 'Missing field ' + field.key);
-            r.fields.set(field.key, await run(field.value));
+            const value = await run(field.value);
+            if (types.size) bindType(field.value, field.type, valueType(value, field.value), types);
+            r.fields.set(field.key, value);
           }
-          r.fields.set(field.key, typed(a, r.fields.get(field.key), field.type));
+        }
+        if (types.size) {
+          r.specialisation = a.name + '<' + [...types.values()].join(',') + '>';
+          if (r.specialisation.length > maxTypeSize)
+            throw errorAt(a, 'Offline type expansion limit reached.');
+          r.fieldTypes = new Map();
+        }
+        for (const field of fields) {
+          const type = substitute(field.type, types);
+          r.fieldTypes?.set(field.key, type);
+          r.fields.set(field.key, typed(a, r.fields.get(field.key), type));
         }
         return r;
       }
       case 'index':
       case 'field':
+        if (a.key === 'None' && /^(?:std\.)?Option$/.test(pathOf(a.base)))
+          return this.option(a.base, f, 'None', []);
         return (await this.place(a, f)).read();
       case 'call': {
         const args = [];
@@ -856,6 +1151,13 @@ class Machine {
         const name = pathOf(a.callee);
         const fn = lookup(this.db.fns, f.ns, name);
         if (fn) return this.invoke(fn, args, a);
+        if (someConstructor.test(name))
+          return this.option(a.callee.base || a.callee, f, 'Some', args, a.args[0]);
+        if (name === 'Some')
+          throw errorAt(
+            a.callee,
+            'Unbound name Some. Use Option.Some(...) to construct an Option.',
+          );
         if (a.callee.kind === 'field' && (!name || this.local(f, name.split('.')[0]))) {
           const value = await run(a.callee.base),
             method = a.callee.key;
@@ -870,6 +1172,18 @@ class Machine {
       default:
         unsupported(a, a.kind);
     }
+  }
+
+  option(t, f, variant, args, node) {
+    if (t.types && t.types.length !== 1) throw errorAt(t, 'Expected one type argument for Option');
+    if (args.length !== (variant === 'Some' ? 1 : 0))
+      throw errorAt(t, 'Option.Some expects one argument');
+    const explicit = substitute(t.types?.[0], f.types);
+    if (variant === 'None') return new OptionValue(variant, undefined, explicit);
+    const actual = node.kind === 'name' && this.local(f, node.name)?.type;
+    const type = explicit || actual || valueType(args[0], node);
+    if (type.length > maxTypeSize) throw errorAt(t, 'Offline type expansion limit reached.');
+    return new OptionValue(variant, typed(t, args[0], type), type);
   }
 
   async method(t, f, value, method, args) {
@@ -953,7 +1267,11 @@ class Machine {
     }
     if (typeof value === 'bigint' || typeof value === 'number') {
       if (/^to_[ui](8|16|32|64)$/.test(method))
-        return typed(t, typeof value === 'bigint' ? value : BigInt(Math.trunc(value)), method.slice(3));
+        return typed(
+          t,
+          typeof value === 'bigint' ? value : BigInt(Math.trunc(value)),
+          method.slice(3),
+        );
       if (/^to_f(32|64)$/.test(method)) return Number(value);
     }
     if (method === 'clone' && (typeof value !== 'object' || Array.isArray(value)))
@@ -986,7 +1304,10 @@ class Machine {
           const s = await this.host.input();
           if (s == null || s === '') break;
           const line = encoder.encode(s);
-          if (bytes.length + line.length > maxBytes || (all && bytes.length + line.length > Number(x)))
+          if (
+            bytes.length + line.length > maxBytes ||
+            (all && bytes.length + line.length > Number(x))
+          )
             throw errorAt(t, 'Input too long');
           for (const b of line) bytes.push(b);
         } while (all);
@@ -1029,7 +1350,13 @@ class Machine {
 }
 
 export function parseProject(files, mode = 'run') {
-  const db = { tests: [], constants: new Map(), types: new Map(), fns: new Map() };
+  const db = {
+    tests: [],
+    constants: new Map(),
+    types: new Map(),
+    typeParams: new Map(),
+    fns: new Map(),
+  };
   for (const { path, text } of files) {
     if (!/\.blood$/i.test(path) || /(^|\/)(package|workspace)\.blood$/i.test(path)) continue;
     if (

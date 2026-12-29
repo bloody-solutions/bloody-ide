@@ -1,5 +1,7 @@
-import { applicationSource } from './source-path.js';
-import { records } from './wasm.js';
+import { isolateHistory } from '@codemirror/commands';
+import { applicationSource, isSource } from './source-path.js';
+import { sourceIndex } from './symbols.js';
+import { namedCalls, records } from './wasm.js';
 
 // Reuse Blood's lexer so names in comments, text and nested declarations
 // never count as entry points. Cache only the small index for closed tabs.
@@ -36,7 +38,11 @@ function index(file, analysis) {
       if (kind === 29) namespace = name + '.';
       else {
         const to = start + name.length;
-        info.functions.push({ target: namespace + name, from: to - name.split('.').at(-1).length, to });
+        info.functions.push({
+          target: namespace + name,
+          from: to - name.split('.').at(-1).length,
+          to,
+        });
       }
     }
   }
@@ -64,6 +70,73 @@ function near(a, b) {
 }
 
 const lineNumber = (text, from) => text.slice(0, from).split('\n').length;
+const callSites = new WeakMap();
+
+// Use the surface tree, not text matches. In "match Some(a) { .Some(x) => x }"
+// only the first Some is a call. A pattern can even omit its leading dot.
+export function optionProblems(file, files, analysis) {
+  const { text, path } = file;
+  if (!isSource(path) || text.length > 1500000 || !/(?:^|[^.#\w])Some\b/.test(text)) return [];
+  let cached = callSites.get(file);
+  if (cached?.text !== text) {
+    const calls = namedCalls(text, 'Some') || [];
+    calls.sort((a, b) => a.from - b.from);
+    callSites.set(file, (cached = { text, calls }));
+  }
+  if (!cached.calls.length) return [];
+  const here = sourceIndex(file, text, analysis?.data, true);
+  const application = applicationSource(path);
+  let ownsOption = false;
+  for (const other of files) {
+    if (!isSource(other.path) || (application && !applicationSource(other.path))) continue;
+    if (!/\b(?:Some|Option)\b/.test(other.text)) continue;
+    const index = other === file ? here : sourceIndex(other, other.text);
+    if (index.namespace && here.namespace && index.namespace !== here.namespace) continue;
+    for (const item of index.globals) {
+      if (item.private && other !== file) continue;
+      if (item.name === 'Some') return [];
+      if (item.name === 'Option') ownsOption = true;
+    }
+  }
+  const locals = here.locals.filter((s) => s.name === 'Some' || s.name === 'Option');
+  const issues = [];
+  let line = 1,
+    start = 0;
+  for (const { from, to } of cached.calls) {
+    if (text.slice(from, to) !== 'Some') continue;
+    const bound = (name) => locals.some((s) => s.name === name && s.from <= from && from <= s.to);
+    if (bound('Some')) continue;
+    const replacement = ownsOption || bound('Option') ? 'std.Option.Some' : 'Option.Some';
+    line += text.slice(start, from).split('\n').length - 1;
+    start = from;
+    issues.push({
+      path,
+      line,
+      from,
+      to,
+      severity: 'error',
+      source: 'Blood',
+      message: 'Unbound name Some. Use ' + replacement + ' to construct an Option.',
+      actions: [
+        {
+          name: 'Qualify as ' + replacement,
+          apply(view, a, b) {
+            if (a !== from || b !== to || view.state.doc.toString() !== text) return;
+            view.dispatch({
+              changes: { from, to, insert: replacement },
+              selection: { anchor: from + replacement.length },
+              annotations: isolateHistory.of('full'),
+              userEvent: 'input.complete',
+            });
+            view.focus();
+          },
+        },
+      ],
+    });
+  }
+  return issues;
+}
+
 export function entryProblem(files, analysis, missing = '') {
   const declared = declaredEntry(files);
   const target = missing || declared?.target;
@@ -133,11 +206,25 @@ export function entryProblem(files, analysis, missing = '') {
 // only have a line (e.g. the interpreter), mark its non-whitespace content.
 export function failureProblem(data, files) {
   if (data.missingEntry) return entryProblem(files, null, data.missingEntry);
+  if (data.unbound === 'Some') {
+    // The compiler sometimes supplies only a name, without a source unit.
+    for (const source of files) {
+      if (!applicationSource(source.path)) continue;
+      const problem = optionProblems(source, files)[0];
+      if (problem) return problem;
+    }
+  }
   const file = files.find((f) => f.path === data.path);
   if (!file || !Number.isInteger(data.line) || data.line < 1) return;
   const { text } = file;
   let { from, to } = data;
-  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to <= from || to > text.length) {
+  if (
+    !Number.isInteger(from) ||
+    !Number.isInteger(to) ||
+    from < 0 ||
+    to <= from ||
+    to > text.length
+  ) {
     let start = 0;
     for (let i = 1; i < data.line; i++) {
       start = text.indexOf('\n', start) + 1;
@@ -148,7 +235,14 @@ export function failureProblem(data, files) {
     from = start + line.search(/\S|$/);
     to = Math.max(from, start + line.trimEnd().length);
   }
-  const issue = { path: file.path, line: data.line, from, to, severity: 'error', message: data.text };
+  const issue = {
+    path: file.path,
+    line: data.line,
+    from,
+    to,
+    severity: 'error',
+    message: data.text,
+  };
   if (data.mismatch) {
     issue.renderMessage = () => mismatchCard(data.mismatch);
     const fix = data.mismatch.correction;

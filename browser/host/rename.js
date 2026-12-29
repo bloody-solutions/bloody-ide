@@ -3,7 +3,7 @@ import { applicationSource, isSource } from './source-path.js';
 import { declaredEntry } from './diagnostics.js';
 import { parse, records } from './wasm.js';
 
-const local = (item) => item.kind === 'parameter' || item.kind === 'variable';
+const local = (item) => item.typeParameter || item.kind === 'parameter' || item.kind === 'variable';
 function matches(item, target) {
   if (!item) return false;
   return target.file
