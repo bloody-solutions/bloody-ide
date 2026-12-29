@@ -1,0 +1,14 @@
+namespace bloide
+
+// The host supplies UTF-8 bytes and a scratch slice of words. Each record is
+// (kind, from, to), where [from, to) is expressed in UTF-16 code units.
+// Returning the required word count lets a host retry with a larger buffer.
+@export("bloide_analyse")
+pub fn analyse(bytes: [u8], mut output: [u32]) -> u32 {
+    let source = std.text.from_utf8_slice(bytes) ?? ""
+    let records = scan(source)
+    if output.len() >= records.len() {
+        for i in 0..records.len() { output[i] = records[i] }
+    }
+    records.len().to_u32()
+}

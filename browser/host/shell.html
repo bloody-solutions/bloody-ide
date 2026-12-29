@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en-IE">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0a0a">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 32'%3E%3Cpath fill='%23ff193a' d='M10.9 1.4a1.27 1.27 0 0 1 2.2 0L22 16.3a11.5 11.5 0 1 1-20 0Z'/%3E%3C/svg%3E">
+<title>Bloide | Blood editor</title>
+<style>/*STYLES*/</style>
+</head>
+<body>
+<header>
+  <span class="rivulet" aria-hidden="true"></span>
+  <div class="brand" title="Bloide | Blood editor"><svg viewBox="0 0 24 32" width="21" height="28" aria-hidden="true"><path fill="currentColor" d="M10.9 1.4a1.27 1.27 0 0 1 2.2 0L22 16.3a11.5 11.5 0 1 1-20 0Z"/></svg>Bloide</div>
+  <div id="menubar"></div>
+  <button id="quick" data-act="quick"><i data-i="Search"></i><span>Go to file...</span><kbd>Ctrl P</kbd></button>
+  <div class="tools"><button class="open" data-act="open"><i data-i="FolderOpen"></i><span>Open</span></button><div class="savegroup"><button data-act="save" title="Save file (Ctrl+S)"><i data-i="Save"></i>Save</button><button data-act="saveOptions" title="More save options" aria-label="More save options"><i data-i="ChevronDown"></i></button></div>
+    <div class="run-group"><button id="run-now" data-act="run" title="Run project (Ctrl+F5)"><i data-i="Play"></i><span>Run</span></button><button data-act="runMenu" aria-label="Run options" title="Run options"><i data-i="ChevronDown"></i></button></div>
+    <button id="debug-now" data-act="debug" title="Start debugging (F5)" aria-label="Debug"><i data-i="Bug"></i><span>Debug</span></button>
+  </div>
+</header>
+<div id="space">
+  <nav aria-label="Activity" id="rail"></nav>
+  <aside>
+    <div id="side"></div>
+    <div id="outline"></div>
+    <div id="resize"></div>
+  </aside>
+  <main>
+    <div id="tabrow"><div id="tabs"></div><div id="tabTools"></div></div>
+    <div id="crumbs"></div>
+    <section id="surface"><div id="flight" aria-hidden="true"><i></i><i></i></div><div id="editor"></div><div id="minimap"><canvas></canvas><div id="window"></div></div></section>
+    <div id="problems" hidden></div>
+    <section id="terminal" hidden aria-label="Terminal and debugger">
+      <div id="split-output" role="separator" aria-label="Resize terminal" aria-orientation="horizontal"></div>
+      <div class="term-bar">
+        <span class="term-title"><i data-i="SquareTerminal"></i>Terminal</span>
+        <span id="run-state" role="status">Ready</span>
+        <div class="grow"></div>
+        <div id="debug-commands"></div>
+        <div id="console-tools"></div>
+      </div>
+      <div class="term-body">
+        <div id="console-stream">
+          <div id="output" role="log" tabindex="0" aria-label="Program output"></div>
+          <form id="console-entry" hidden><span>❯</span><input id="stdin" placeholder="Send input to program" aria-label="Program input" autocomplete="off" spellcheck="false"><button aria-label="Send input" title="Send input" type="submit"><i data-i="SendHorizontal"></i></button></form>
+        </div>
+        <div id="inspector" hidden></div>
+      </div>
+    </section>
+    <div id="empty" hidden><div class="brand"></div><button data-act="new">New file</button><button data-act="open">Open file</button><button data-act="quick">Go to file</button></div>
+  </main>
+</div>
+<footer><div id="status"></div><div id="location"></div></footer>
+<div id="pop" hidden></div>
+<dialog id="modal"></dialog>
+<div id="toast" role="status" hidden></div>
+<input type="file" id="openfiles" multiple hidden>
+<input type="file" id="openfolder" webkitdirectory multiple hidden>
+<script type="text/plain" id="notices">/*LICENCES*/</script>
+<script>/*BLOIDE*/</script>
+</body></html>

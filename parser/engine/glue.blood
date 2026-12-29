@@ -1,0 +1,15 @@
+namespace blood
+
+@derive(Copy, Eq)
+pub enum Binder { View, Mut, Move }
+@derive(Copy, Eq)
+pub enum DeclOwnership { Affine, Copy, Linear }
+@derive(Copy, Eq)
+pub enum DeferKind { Always, OnFail }
+@derive(Copy, Eq)
+pub enum Code { OldSyntax, Syntax, UnboundName, UnclosedDelimiter, UnterminatedString }
+@derive(Copy)
+pub enum Site { Text { lo: u32, hi: u32 }, Whole }
+pub enum DiagArg { Word { text: str } }
+pub struct Diag { code: Code, site: Site, args: Vec<DiagArg> }
+pub struct Rejected { diags: Vec<Diag> }

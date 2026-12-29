@@ -1,0 +1,58 @@
+namespace bloide
+
+priv fn contains(records: Vec<u32>, kind: u32, start: u32, end: u32) -> bool {
+    let i: u64 = 0
+    while i + 2 < records.len() {
+        if records[i] == kind && records[i + 1] == start && records[i + 2] == end {
+            return true
+        }
+        i += 3
+    }
+    false
+}
+
+test "ignore delimiters in strings and comments" {
+    let r = scan("fn go() {\n    \"}\" // (\n}")
+    assert contains(r, 20, 3, 5)
+    assert contains(r, 30, 5, 7)
+    assert contains(r, 31, 8, 24)
+    assert contains(r, 4, 14, 17)
+    assert contains(r, 6, 18, 22)
+}
+
+test "keep DOM positions after astral code points" {
+    let r = scan("// 🌍é\nlet a = 1")
+    assert contains(r, 6, 0, 6)
+    assert contains(r, 1, 7, 10)
+    assert contains(r, 14, 11, 12)
+    assert contains(r, 5, 15, 16)
+}
+
+test "keep variable tokens separate from properties and quoted text" {
+    let r = scan("let x: u64 = y.x + x // x")
+    assert contains(r, 14, 4, 5)
+    assert contains(r, 14, 13, 14)
+    assert contains(r, 7, 15, 16)
+    assert contains(r, 14, 19, 20)
+    assert contains(r, 6, 21, 25)
+}
+
+test "unbalanced brackets" {
+    let r = scan("](}")
+    assert contains(r, 40, 0, 1)
+    assert contains(r, 41, 2, 3)
+    assert contains(r, 42, 1, 2)
+}
+
+test "distinguish interpolation, escapes and raw text" {
+    let r = scan(r#""hi $name\n" r"$name""#)
+    assert contains(r, 13, 4, 9)
+    assert contains(r, 12, 9, 11)
+    assert contains(r, 4, 13, 21)
+}
+
+test "recognise a type definition after an attribute" {
+    let r = scan("@derive(Copy)\nstruct Sky {}")
+    assert contains(r, 21, 21, 24)
+    assert contains(r, 2, 21, 24)
+}

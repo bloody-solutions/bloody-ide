@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -eu
+if [[ "$*" == *"version"* || $# == 0 ]]; then exec wasm-ld "$@"; fi
+exec wasm-ld "${@/stack-size=1048576/stack-size=16777216}" "$BLOIDE_NO_FDS"

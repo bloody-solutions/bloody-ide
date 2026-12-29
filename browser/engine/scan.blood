@@ -1,0 +1,178 @@
+namespace bloide
+
+// Tags 1..14 are colours, 20..29 are symbols, 30 and 31 are matched
+// delimiters (single line and multiline), and 40..42 are diagnostics.
+priv fn colour(t: syntax.Tone) -> u32 {
+    match t {
+        .Keyword => 1
+        .Type => 2
+        .Function => 3
+        .StringLit => 4
+        .Number => 5
+        .Comment => 6
+        .Property => 7
+        .Parameter => 8
+        .Constant => 9
+        .Operator => 10
+        .Punctuation => 11
+        .Variable => 14
+        _ => 0
+    }
+}
+
+priv fn declaration(word: str) -> u32 {
+    match word {
+        "fn" => 20
+        "struct" => 21
+        "enum" => 22
+        "const" => 23
+        "test" | "prop" => 24
+        "service" => 25
+        "trait" => 26
+        "type" => 27
+        "layer" | "bundle" => 28
+        "namespace" => 29
+        _ => 0
+    }
+}
+
+priv fn emit(mut result: Vec<u32>, kind: u32, start: u32, end: u32) {
+    if kind == 0 || start >= end { return }
+    result.push(kind)
+    result.push(start)
+    result.push(end)
+}
+
+priv fn units(word: str) -> u32 {
+    let size: u32 = 0
+    let i: u64 = 0
+    while i < word.len() {
+        let n = std.text.scalar_len(word.byte(i))
+        size += if n == 4 { 2 } else { 1 }
+        i += n
+    }
+    size
+}
+
+@derive(Copy)
+priv struct Opening { close: u8, pos: u32, row: u64 }
+
+priv fn bracket(mut stack: Vec<Opening>, mut result: Vec<u32>, b: u8, pos: u32, row: u64) {
+    let close: u8 = match b {
+        '(' => ')'
+        '[' => ']'
+        '{' => '}'
+        _ => 0
+    }
+    if close != 0 {
+        stack.push(Opening { close, pos, row })
+    } else if b == ')' || b == ']' || b == '}' {
+        if stack.is_empty() {
+            emit(mut result, 40, pos, pos + 1)
+        } else {
+            let item = stack[stack.len() - 1]
+            if item.close == b {
+                let _ = stack.pop() ?? item
+                emit(mut result, if item.row == row { 30 } else { 31 }, item.pos, pos + 1)
+            } else {
+                emit(mut result, 41, pos, pos + 1)
+            }
+        }
+    }
+}
+
+// Inside a regular string, separate escaped characters, $$, $name and
+// ${expression} from the surrounding text. Raw strings have no interpolation.
+priv fn string_marks(mut result: Vec<u32>, text: str, pos: u32) {
+    let n = text.len()
+    if n < 2 || text.byte(0) != '"' || text.starts_with("\"\"\"") {
+        emit(mut result, 4, pos, pos + units(text))
+        return
+    }
+    let i: u64 = 1
+    let start: u64 = 0
+    let cur = pos
+    while i + 1 < n {
+        let b = text.byte(i)
+        if b != '$' && b != '\\' {
+            i += std.text.scalar_len(b)
+            continue
+        }
+        let j = i + 1
+        let k: u32 = 12
+        if b == '\\' || text.byte(j) == '$' {
+            j += std.text.scalar_len(text.byte(j))
+        } else if text.byte(j) == '{' {
+            let end = std.text.find_byte_in(text, j + 1, n, '}')
+            if end == n { i += 1; continue }
+            j = end + 1
+            k = 13
+        } else {
+            while j < n {
+                let c = text.byte(j)
+                if !(c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) { break }
+                j += 1
+            }
+            if j == i + 1 { i += 1; continue }
+            k = 13
+        }
+        let lo = cur + units(text[start..i])
+        let hi = lo + units(text[i..j])
+        emit(mut result, 4, cur, lo)
+        emit(mut result, k, lo, hi)
+        cur = hi
+        start = j
+        i = j
+    }
+    emit(mut result, 4, cur, cur + units(text[start..n]))
+}
+
+priv fn scan(source: str) -> Vec<u32> {
+    let lexer = syntax.start("blood")
+    let spans: Vec<syntax.Span> = []
+    let stack: Vec<Opening> = []
+    let result: Vec<u32> = []
+    let first: u64 = 0
+    let pos: u32 = 0
+    let row: u64 = 0
+    while first < source.len() {
+        let last = std.text.find_byte_in(source, first, source.len(), '\n')
+        let line = source[first..last]
+        syntax.lex_line(mut lexer, line, mut spans)
+        let pending: u32 = 0
+        for token in spans {
+            let word = line[token.start..token.end]
+            let begin = pos
+            pos += units(word)
+            if token.tone is .Space { continue }
+            let tone = colour(token.tone)
+            if word.starts_with("@") && word.len() > 1 {
+                tone = 12
+            }
+            if pending != 0 {
+                if !(token.tone is .Punctuation) && !(token.tone is .Operator) && !(token.tone is .Comment) {
+                    if pending == 20 { tone = 3 }
+                    if pending == 29 { tone = 2 }
+                    emit(mut result, pending, begin, pos)
+                }
+                pending = 0
+            }
+            if token.tone is .Keyword { pending = declaration(word) }
+            if token.tone is .StringLit {
+                string_marks(mut result, word, begin)
+            } else {
+                emit(mut result, tone, begin, pos)
+            }
+            if token.tone is .Punctuation {
+                for j in 0..word.len() {
+                    bracket(mut stack, mut result, word.byte(j), begin + j.to_u32(), row)
+                }
+            }
+        }
+        first = last + 1
+        pos += 1
+        row += 1
+    }
+    for item in stack { emit(mut result, 42, item.pos, item.pos + 1) }
+    move result
+}

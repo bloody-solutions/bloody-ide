@@ -1,0 +1,13 @@
+namespace bloide
+
+// Round to the nearest second without adding to the distance.
+fn nearest_second(km: u64, speed: u64) -> u64
+    requires speed > 0
+{
+    let seconds = km / speed
+    let remainder = km % speed
+    if remainder >= speed - remainder {
+        return seconds + 1
+    }
+    seconds
+}

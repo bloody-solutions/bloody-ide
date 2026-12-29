@@ -1,0 +1,671 @@
+/* Only the Dracula skin replaces the utility icons and empty editor. */
+.inlay,
+.sigil,
+#empty kbd {
+  display: none;
+}
+body[data-colour='blood dracula'] {
+  --bone: #f0dfc7;
+  --brass: #caa67c;
+  --bevel: linear-gradient(180deg, #211117, #110b11 24%, #0a080c 78%, #150c11);
+  --divider: %DIVIDER%;
+  --wing: %WING%;
+  --shrine: %SHRINE%;
+  --blade: %BLADE%;
+  --ruby: #e72a48;
+  --corners:
+    linear-gradient(#ac7551 0 0) top left / 8px 1px no-repeat,
+    linear-gradient(#ac7551 0 0) top left / 1px 8px no-repeat,
+    linear-gradient(#ac7551 0 0) bottom right / 8px 1px no-repeat,
+    linear-gradient(#ac7551 0 0) bottom right / 1px 8px no-repeat,
+    linear-gradient(#ac7551 0 0) bottom left / 8px 1px no-repeat,
+    linear-gradient(#ac7551 0 0) bottom left / 1px 8px no-repeat,
+    linear-gradient(#ac7551 0 0) top right / 8px 1px no-repeat,
+    linear-gradient(#ac7551 0 0) top right / 1px 8px no-repeat;
+  & .sigil {
+    display: block;
+    width: 22px;
+    height: 22px;
+    pointer-events: none;
+  }
+  & .sigil .ruby {
+    fill: var(--ruby);
+    stroke: none;
+  }
+
+  /* Activity bar with seven hand-drawn glyphs and an inset sword. */
+  & #rail {
+    background:
+      linear-gradient(90deg, #050307, transparent 17%, transparent 83%, #050307),
+      linear-gradient(#140911, #0d080e 48%, #0b080e);
+    box-shadow:
+      inset 1px 0 #200e17,
+      inset -2px 0 #060406;
+    border-color: #3c2129;
+    gap: 6px;
+  }
+  & #rail button > svg:not(.sigil) {
+    display: none;
+  }
+  & #rail button {
+    height: 45px;
+    width: 42px;
+    color: #bda89e;
+    border-radius: 0;
+  }
+  & #rail button:hover {
+    color: var(--bone);
+    background: radial-gradient(ellipse, #432030, #21081700 74%);
+  }
+  & #rail button.selected {
+    color: #ff4863;
+    background: var(--shrine) center / contain no-repeat;
+    --ruby: #ffb470;
+  }
+  & #rail button.selected::before {
+    display: none;
+  }
+  & #rail .grow {
+    align-self: center;
+    width: 28px;
+    margin: 10px 0;
+    background: var(--blade) center / contain no-repeat;
+    opacity: 0.53;
+    min-height: 0;
+  }
+
+  /* The menu bar uses the wordmark's typeface. Commands retain simpler forms. */
+  & header {
+    border-bottom: 1px solid #5a3134;
+    background: linear-gradient(#10080d, #0b070b 36%, #09070b 80%, #150910);
+    box-shadow:
+      inset 0 1px #351019,
+      inset 0 -2px #060305;
+  }
+  & #menubar button {
+    position: relative;
+    height: 34px;
+    font:
+      700 19px/1 Unifraktur,
+      serif;
+    color: var(--bone);
+    letter-spacing: 0.3px;
+    border-radius: 0;
+  }
+  & #menubar button + button::before {
+    content: '';
+    position: absolute;
+    top: calc(50% - 1.5px);
+    left: -1.5px;
+    width: 3px;
+    height: 3px;
+    background: #815143;
+    transform: rotate(45deg);
+  }
+  & #menubar button:hover {
+    background: linear-gradient(transparent, #32101b);
+    color: #fff0cc;
+  }
+  & #menubar button[aria-expanded='true'] {
+    color: #fff2d6;
+    background: linear-gradient(#290912, #5c0c20);
+    box-shadow:
+      inset 0 -2px #dca578,
+      inset 0 1px #6d2d3e;
+  }
+  & #quick,
+  & #quick:not(:hover) {
+    background: var(--corners), linear-gradient(#060407, #0c080d);
+    box-shadow: inset 0 0 0 1px #422932;
+    border: 0;
+    border-radius: 0;
+    color: #baaaa8;
+  }
+  & #quick:hover {
+    box-shadow: inset 0 0 0 1px #a86550;
+    color: var(--bone);
+  }
+  & #quick kbd {
+    color: #b79977;
+    border-color: #422930;
+    border-radius: 2px;
+  }
+  & #quick svg,
+  & .tools :is(.open, .savegroup) svg {
+    color: var(--brass);
+  }
+  & .tools :is(.open, .savegroup, #debug-now) {
+    color: var(--bone);
+  }
+  & .tools .savegroup {
+    background: var(--corners), var(--bevel);
+    border-radius: 1px;
+    box-shadow: inset 0 0 0 1px #4f3030;
+  }
+  & .tools .savegroup button:last-child {
+    border-color: #482831;
+  }
+  & .tools .savegroup button:hover {
+    background: #70283a55;
+  }
+  & .tools .run-group {
+    color: #fff2d8;
+    border-radius: 1px;
+    background: var(--corners), linear-gradient(#c9233e 0%, #a70727 54%, #71061e);
+    box-shadow:
+      inset 0 0 0 1px #ee4360,
+      inset 0 0 0 3px #69061a;
+    text-shadow: 0 1px #590515;
+  }
+  & .tools .run-group button + button {
+    border-color: #5e001984;
+  }
+  & .tools :is(.open, .savegroup, .run-group, #debug-now) {
+    font:
+      700 19px/1 Unifraktur,
+      serif;
+    letter-spacing: 0.3px;
+  }
+  & #debug-now svg {
+    color: #ed3856;
+  }
+
+  /* Reusable gilt trim across File, Edit, View, Help, Save, Run and file menus. */
+  & #pop,
+  & dialog {
+    border: 1px solid #73453b;
+    border-radius: 2px;
+    background: var(--corners), linear-gradient(112deg, #190e16, #100b12 40%, #0d090e);
+    box-shadow:
+      inset 0 0 0 3px #0a060a,
+      inset 0 0 0 4px #39222a,
+      0 9px 27px #000b;
+  }
+  & #pop {
+    min-width: 230px;
+    padding: 10px;
+  }
+  & #pop button,
+  & #choices button {
+    color: #ecded3;
+    border-radius: 0;
+    font:
+      15px/1 Georgia,
+      'Liberation Serif',
+      serif;
+  }
+  & #pop button svg {
+    color: var(--brass);
+  }
+  & #pop kbd {
+    color: #b79d93;
+    font: 11px var(--code);
+  }
+  & #pop button:hover,
+  & #pop button:focus-visible,
+  & #choices .selected {
+    background: linear-gradient(90deg, #690c21, #410b1a 72%, #230c17);
+    box-shadow:
+      inset 2px 0 #ff3553,
+      inset 0 1px #a1383d69,
+      inset 0 -1px #a1383d69;
+    color: #fff3da;
+  }
+  & #pop button:hover :is(svg, kbd) {
+    color: #ffdb9d;
+  }
+  & #pop hr {
+    height: 12px;
+    border: 0;
+    margin: 3px 4px;
+    background: var(--divider) center / 88% 12px no-repeat;
+  }
+  & dialog .topline h2 {
+    color: var(--bone);
+    font:
+      700 24px/1.1 Unifraktur,
+      serif;
+    letter-spacing: 0.3px;
+  }
+  & dialog .topline {
+    border-bottom: 1px solid #442730;
+    padding-bottom: 9px;
+  }
+  & dialog .actions .primary {
+    color: var(--bone);
+    background: #960f28;
+    border: 1px solid #c5494c;
+  }
+  & dialog .actions .primary:hover {
+    background: #b10a28;
+  }
+  & #editor .cm-tooltip:has(.symbol-doc),
+  & #editor .cm-tooltip-autocomplete {
+    border-radius: 2px;
+    border-color: #573139;
+    background: var(--corners), linear-gradient(128deg, #180e16, #0d0b10);
+  }
+  & .doc-origin {
+    color: #ba9c8b;
+  }
+  & .doc-signature {
+    font-size: 14px;
+  }
+  & .doc-link {
+    border-top-color: #472932;
+  }
+  & :is(.tools, .term-bar, .sideTitle, .section, footer) svg:has(> .inlay) > :not(.inlay) {
+    display: none;
+  }
+  & :is(.tools, .term-bar, .sideTitle, .section, footer) .inlay {
+    display: inline;
+  }
+  & .inlay .ruby {
+    fill: var(--ruby);
+    stroke: none;
+  }
+  & :is(.sideTitle, .section, .term-title) {
+    font:
+      700 18px/1.15 Unifraktur,
+      serif;
+    text-transform: none;
+    color: var(--bone);
+    letter-spacing: 0.35px;
+  }
+  & .section .count {
+    font: 12px var(--code);
+    color: var(--brass);
+  }
+  & .sideTitle {
+    padding-inline: 14px 8px;
+  }
+  & .sideTitle button,
+  & #console-tools .ico:not([data-act='stop']),
+  & #debug-commands .ico {
+    color: var(--brass);
+    border-radius: 0;
+  }
+  & .sideTitle button:hover,
+  & #console-tools .ico:hover,
+  & #debug-commands .ico:hover {
+    color: var(--bone);
+    background: var(--corners), var(--bevel);
+  }
+  & .sideTitle button svg {
+    width: 17px;
+    height: 17px;
+  }
+  & #terminal {
+    container-type: inline-size;
+  }
+  & .term-bar {
+    background: linear-gradient(#190c12, #0d090d 23%, #0a070b);
+    box-shadow:
+      inset 0 1px #633238,
+      inset 0 3px #090609;
+    border-color: #3e222b;
+  }
+  & .term-title {
+    border: 0;
+    position: relative;
+  }
+  & .term-title::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: linear-gradient(90deg, #ab0723, #fa3649 50%, #ab0723);
+  }
+  & #debug-commands {
+    gap: 0;
+    padding-right: 0;
+    border: 0;
+    background: var(--corners), var(--bevel);
+    box-shadow: inset 0 0 0 1px #543035;
+  }
+  & #debug-commands button:first-child {
+    height: 28px;
+    gap: 6px;
+    color: #fff2d8;
+    font:
+      700 17px/1 Unifraktur,
+      serif;
+    letter-spacing: 0.3px;
+    background: var(--corners), linear-gradient(#ac1832, #75091f 70%, #54081b);
+    box-shadow:
+      inset 0 0 0 1px #d13d50,
+      inset 0 0 0 3px #63091b;
+    border-radius: 0;
+  }
+  & #debug-commands button:first-child:hover {
+    background: var(--corners), linear-gradient(#cf253e, #a70727 54%, #71061e);
+  }
+  & #debug-commands .ico + .ico {
+    border-left: 1px solid #472731;
+  }
+  & #debug-commands .ico svg {
+    width: 18px;
+    height: 18px;
+  }
+  & #console-tools .ico[data-act='stop'] {
+    border-radius: 0;
+  }
+  & #console-tools .ico[data-act='stop']:hover {
+    color: #ff6d7f;
+  }
+  & .runtime-badge {
+    color: var(--brass);
+    font:
+      600 13px Georgia,
+      'Liberation Serif',
+      serif;
+    padding: 3px 9px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: inset 0 0 0 1px #422932;
+    background: var(--corners), var(--bevel);
+  }
+
+  & .runtime-badge:hover {
+    color: var(--bone);
+    box-shadow: inset 0 0 0 1px var(--brass);
+  }
+  & #run-state:not([data-state='paused']) {
+    font:
+      700 16px/1.1 Unifraktur,
+      serif;
+  }
+  & #run-state::before {
+    content: '';
+    display: inline-block;
+    width: 4px;
+    height: 4px;
+    transform: rotate(45deg);
+    background: currentColor;
+    vertical-align: middle;
+    margin-right: 8px;
+  }
+  & footer {
+    background: linear-gradient(#170b12, #0b080c 28%, #09060a 88%, #1d0b14);
+    border-top: 1px solid #633238;
+    box-shadow:
+      inset 0 1px #080507,
+      inset 0 -1px #360c16;
+    color: #d5bba4;
+    font-variant-numeric: tabular-nums;
+  }
+  & footer :is(#diagnostics, #local, .lang) {
+    font:
+      700 16px/1.05 Unifraktur,
+      serif;
+    letter-spacing: 0.3px;
+    color: var(--bone);
+  }
+  & footer #local {
+    color: #c6a889;
+    border-color: #4b2c2d;
+  }
+  & footer .ico {
+    color: var(--brass);
+  }
+  & footer button:hover {
+    color: var(--bone);
+    background: #4d1424;
+    border-radius: 1px;
+  }
+  & footer #location > :not(.lang):not(#position) {
+    font:
+      14px Georgia,
+      'Liberation Serif',
+      serif;
+  }
+  & #position {
+    color: var(--bone);
+  }
+  & #location > :not(:first-child)::before {
+    content: '';
+    display: inline-block;
+    width: 3px;
+    height: 3px;
+    transform: rotate(45deg);
+    background: #865540;
+    margin-right: 5px;
+  }
+  & #location .lang::before {
+    display: none;
+  }
+
+  /* Welcome scene. Scale from the actual free editor area, including with
+     the terminal open. Only panel artwork uses the large embedded texture. */
+  & #empty {
+    container-type: size;
+    overflow: auto;
+    position: relative;
+    background: black;
+    gap: 0;
+    justify-content: safe center;
+  }
+  & #empty::before {
+    content: '';
+    flex: none;
+    width: min(1120px, 100cqw, 145cqh);
+    aspect-ratio: 1942 / 809;
+    margin-bottom: max(-104px, -9cqw, -13cqh);
+    background: url('data:image/webp;base64,%CITADEL%') center / contain no-repeat;
+    pointer-events: none;
+  }
+  & #empty .brand {
+    position: relative;
+    flex: none;
+    font-size: clamp(42px, min(9.5cqw, 11cqh), 82px);
+    line-height: 1.15;
+    gap: 0.16em;
+    margin-bottom: clamp(10px, 2.4cqh, 24px);
+    color: transparent;
+    background: linear-gradient(#ffdcc3 8%, #ff6472 33%, #ff183f 59%, #980221 89%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    filter: drop-shadow(0 3px 0 #350411) drop-shadow(0 0 15px #8f00136b);
+  }
+  & #empty .brand svg {
+    display: none;
+  }
+  & #empty .brand::before,
+  & #empty .brand::after {
+    content: '';
+    width: min(20cqw, 1.8em);
+    aspect-ratio: 139 / 42;
+    background: var(--wing) center / contain no-repeat;
+  }
+  & #empty .brand::after {
+    transform: scaleX(-1);
+  }
+  & #empty button {
+    flex: none;
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    text-align: left;
+    width: min(88cqw, 284px);
+    padding: 0 16px;
+    height: clamp(34px, 6.1cqh, 44px);
+    color: var(--bone);
+    font:
+      18px/1 Georgia,
+      'Liberation Serif',
+      serif;
+    border-radius: 0;
+  }
+  & #empty button:hover,
+  & #empty button:focus-visible {
+    color: #ffecd0;
+    background: linear-gradient(90deg, transparent, #390b17 9%, #520d20 50%, #390b17 91%, transparent);
+  }
+  & #empty .sigil {
+    width: 18px;
+    height: 18px;
+    color: var(--brass);
+  }
+  & #empty kbd {
+    display: inline;
+    font: 12px var(--code);
+    color: #b29c97;
+  }
+  & #empty::after {
+    content: '';
+    flex: none;
+    background: var(--divider) center / contain no-repeat;
+    width: min(248px, 75cqw);
+    height: 18px;
+    margin: clamp(7px, 2cqh, 15px) 0;
+  }
+}
+/* Keep the paused location readable when the Explorer narrows the terminal. */
+@container (width < 680px) {
+  body[data-colour='blood dracula'] .term-bar:has(#debug-commands:not([hidden])) .runtime-badge {
+    display: none;
+  }
+}
+@container (width < 565px) {
+  body[data-colour='blood dracula'] #debug-commands span {
+    display: none;
+  }
+}
+@container (width < 405px) {
+  body[data-colour='blood dracula'] .term-bar:has(#debug-commands:not([hidden])) {
+    height: auto;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding: 6px 4px 4px;
+    gap: 4px;
+    & :is(.grow, .term-title) {
+      display: none;
+    }
+    & #run-state {
+      flex-basis: 100%;
+    }
+  }
+}
+@container (305px <= width < 405px) {
+  body[data-colour='blood dracula'] #debug-commands span {
+    display: inline;
+  }
+}
+@container (width < 245px) {
+  body[data-colour='blood dracula'] .term-bar .ico {
+    width: 25px;
+  }
+}
+@container (height < 350px) {
+  body[data-colour='blood dracula'] #empty::before,
+  body[data-colour='blood dracula'] #empty::after {
+    display: none;
+  }
+  body[data-colour='blood dracula'] #empty .brand {
+    font-size: 34px;
+    margin: 4px 0;
+  }
+}
+@container (width < 265px) {
+  body[data-colour='blood dracula'] #empty kbd {
+    display: none;
+  }
+}
+@media (max-height: 510px) {
+  body[data-colour='blood dracula'] #rail .grow {
+    background: none;
+    margin: 0;
+  }
+}
+@media (max-height: 455px) {
+  body[data-colour='blood dracula'] #rail {
+    gap: 1px;
+    overflow-y: auto;
+  }
+  body[data-colour='blood dracula'] #rail button {
+    height: 35px;
+    flex: none;
+  }
+}
+@media (max-width: 1180px) {
+  body[data-colour='blood dracula'] #menubar button {
+    padding: 0 8px;
+  }
+}
+@media (max-width: 965px) {
+  body[data-colour='blood dracula'] #menubar button {
+    padding: 0 6px;
+    font-size: 17px;
+  }
+}
+@media (max-width: 740px) {
+  body[data-colour='blood dracula'] #rail button {
+    width: 36px;
+    height: 41px;
+  }
+  body[data-colour='blood dracula'] #rail .sigil {
+    width: 20px;
+    height: 20px;
+  }
+  body[data-colour='blood dracula'] .tools :is(.open, .savegroup, .run-group, #debug-now) {
+    font:
+      700 16px/1 Unifraktur,
+      serif;
+  }
+}
+
+@media (min-width: 1040px) {
+  body[data-colour='blood dracula'] footer::before {
+    content: '';
+    position: absolute;
+    left: 45%;
+    transform: translateX(-50%);
+    background: var(--divider) center/contain no-repeat;
+    width: min(16vw, 208px);
+    height: 14px;
+    pointer-events: none;
+  }
+}
+@media (max-width: 740px) {
+  body[data-colour='blood dracula'] footer :is(#diagnostics, .lang) {
+    font-size: 14px;
+  }
+  body[data-colour='blood dracula'] footer :is(button, span) {
+    padding-inline: 5px;
+  }
+  body[data-colour='blood dracula'] .term-title {
+    font-size: 16px;
+  }
+  body[data-colour='blood dracula'] #run-state:not([data-state='paused']) {
+    font-size: 14px;
+  }
+}
+body[data-colour='blood dracula'] {
+  & #pop .menu-target {
+    color: var(--bone);
+    border-color: #553137;
+  }
+  & #pop .menu-target svg,
+  & #scope svg {
+    color: var(--brass);
+  }
+  & #pop .menu-target::after {
+    content: '';
+    margin-left: auto;
+    width: 6px;
+    height: 6px;
+    flex: none;
+    transform: rotate(45deg);
+    background: linear-gradient(135deg, #ff5269, #9a0b27);
+    border: 1px solid #b28051;
+  }
+  & #pop[data-context] [data-act='remove'] {
+    color: #ff8290;
+  }
+  & #pop[data-context] [data-act='remove'] svg {
+    color: var(--accent);
+  }
+  & #scope {
+    background: var(--corners), var(--bevel);
+    border-radius: 1px;
+  }
+}

@@ -1,0 +1,91 @@
+namespace bloide_wasm
+
+@export("bloide_root")
+pub fn root() -> u8 { 1u8 }
+
+priv fn run(source: str, entry: str, check_only: bool, library: str) -> str fails { blood.drive.WebTypeMismatch, blood.drive.CloseFault, NotFound, blood.Unsupported, blood.Rejected, blood.eval.Gap, blood.eval.Trap } {
+    let std_files: Vec<(str, str)> = []
+    if library.len() != 0 {
+        let units = library.split("\0")
+        for i in 0..units.len() {
+            std_files.push(("guest$i.blood", units[i].clone()))
+        }
+    }
+    let m = blood.check.web_k2_link(std_files, source, entry, blood.Cap.Stdio.bit())?
+    if check_only { return "checked" }
+    let heap = blood.eval.heap_new()
+    let opts = blood.eval.EvalRun {
+        budget: blood.eval.Budget { max_steps: 2000000 }
+        ptr_width: compiler.PtrWidth.B32
+        target_os: blood.eval.interp_guest_os("wasm32-unknown-unknown")
+    }
+    let index = blood.eval.web_entry(m)?
+    let answer = blood.eval.eval_run(m, index, [], mut heap, move opts)?
+    let fallible = m.functions[index.to_u64()].function.fails is .Some
+    let ty = m.functions[index.to_u64()].function.return_type.to_u64()
+    let status = if !fallible && m.types[ty] is .Scalar(.U8) && answer.value is .Bits { bits } { bits } else { 0u64 }
+    if fallible && blood.eval.heap_enum_tag(heap, answer.value)? != 0 { return "error:entry returned a failure" }
+    if heap.web_output.len() != 0 {
+        let captured = std.mem.replace(mut heap.web_output, Vec.new<u8>())
+        return "stdout:$status:${captured.into_str_lossy()}"
+    }
+    if fallible { return "ok:" }
+    match answer.value {
+        .Unit => "ok:"
+        .Bits { bits } => {
+            if m.types[ty] is .Scalar(s) {
+                if s is .U8 { return "stdout:$status:" }
+                if compiler.is_signed_int(s) { return "value:${blood.eval.scalar_signed(s, bits)}" }
+                if compiler.is_float(s) { return "float:${compiler.bit_width(s)}:$bits" }
+            }
+            "value:$bits"
+        }
+        .Bool { b } => "value:$b"
+        .Str { .. } | .StrRef { .. } => "text:${blood.eval.web_string(heap, answer.value)?}"
+        _ => "gap:unsupported return value"
+    }
+}
+
+priv fn message(diag: blood.Diag) -> str {
+    let code = blood.code_name(diag.code)
+    for a in diag.args {
+        if a is blood.DiagArg.Word { text } { return "$code ($text)" }
+    }
+    code
+}
+
+priv fn report(source: str, entry: str, check_only: bool, library: str) -> str {
+    try { run(source, entry, check_only, library)? } catch {
+        blood.drive.WebTypeMismatch { item, detail } => "error:$item: type_mismatch $detail"
+        blood.drive.CloseFault.Check { fault } => match fault.why {
+            blood.drive.Why.Rejected { diags } => if diags.len() != 0 { "error:${fault.item}: ${message(diags[0])}" } else { "error:${fault.item}: rejected" }
+            blood.drive.Why.Unsupported { gap } => "gap:${fault.item}: ${blood.feature_name(gap.feature)}"
+            _ => "gap:check failed in ${fault.item}"
+        }
+        blood.drive.CloseFault.Unsupported { item, gap } => "gap:$item: ${blood.feature_name(gap.feature)}"
+        blood.drive.CloseFault.BodyGap { item, reason } => "gap:$item: $reason"
+        blood.drive.CloseFault.MissingRuntime { missing } => "gap:missing ${std.text.join(missing, ", ")}"
+        blood.drive.CloseFault.InvalidBir { item, reason } => "gap:$item: $reason"
+        blood.drive.CloseFault.InvalidTarget { target } => "gap:$target"
+        blood.drive.CloseFault.ConstEval { item, what } => "error:$item: $what"
+        blood.drive.CloseFault.SymbolCollision { symbol } => "error:duplicate $symbol"
+        blood.drive.CloseFault.Malformed { item, at } => "gap:$item at $at"
+        blood.drive.CloseFault.EmptyTests => "gap:empty tests"
+        blood.Rejected { diags } => if diags.len() != 0 { "error:${message(diags[0])}" } else { "error:source rejected" }
+        blood.Unsupported { feature, .. } => "gap:${blood.feature_name(feature)}"
+        blood.eval.Gap { what } => "gap:$what"
+        blood.eval.Trap { steps, detail, .. } => "trap:after $steps steps $detail"
+        NotFound => "gap:entry $entry not found"
+    }
+}
+
+@export("bloide_run")
+pub fn web_run(bytes: [u8], name: [u8], check_only: u32, mut out: [u8], lib: [u8]) -> u32 {
+    let source = std.text.from_utf8_slice(bytes) ?? { return 0 }
+    let entry = std.text.from_utf8_slice(name) ?? { return 0 }
+    let library = std.text.from_utf8_slice(lib) ?? { return 0 }
+    let reply = report(source, entry, check_only != 0, library)
+    if reply.len() > out.len() { return 0 }
+    for i in 0..reply.len() { out[i] = reply.byte(i) }
+    reply.len().to_u32()
+}

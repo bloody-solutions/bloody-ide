@@ -1,0 +1,18 @@
+namespace std.sys
+
+pub struct IoError {}
+
+pub shareable service Stdio default SystemStdio {
+    fn write_out(bytes: [u8]) fails { IoError }
+    fn write_err_bytes(bytes: [u8]) fails { IoError }
+    fn eprintln(s: str)
+}
+
+pub layer SystemStdio: Stdio {
+    fn write_out(bytes: [u8]) fails { IoError } { web_capture(bytes) }
+    fn write_err_bytes(bytes: [u8]) fails { IoError } { web_capture(bytes) }
+    fn eprintln(s: str) { web_capture(s); web_capture("\n") }
+}
+
+// The guest VM recognises this function by its public symbol.
+pub fn web_capture(bytes: [u8]) { let _ = bytes.len }

@@ -1,0 +1,41 @@
+namespace bloide
+
+// Follow a beam of sunlight across the solar system.
+@derive(Copy)
+struct TravelTime {
+    hours: u64,
+    minutes: u64,
+    seconds: u64,
+}
+
+/// Convert a planet's distance from the Sun to hours, minutes and seconds.
+fn travel_time(planet: Planet) -> TravelTime {
+    let light_speed = 299_792u64
+    let total = nearest_second(planet.distance_km, light_speed)
+
+    TravelTime {
+        hours: total / 3600,
+        minutes: (total / 60) % 60,
+        seconds: total % 60,
+    }
+}
+
+// Show hours only for the more distant planets.
+fn describe(planet: Planet) -> str {
+    let time = travel_time(planet)
+    let label = "${time.minutes} min ${time.seconds} s"
+    if time.hours > 0 {
+        return "${planet.name}  ${time.hours} h $label"
+    }
+    "${planet.name}  $label"
+}
+
+pub fn main()
+    needs { std.sys.Stdio }
+    fails { std.sys.IoError }
+{
+    std.sys.Stdio.write_out("Sunlight travel times\n")?
+    for planet in planets() {
+        std.sys.Stdio.write_out("${describe(planet)}\n")?
+    }
+}

@@ -1,0 +1,23 @@
+namespace bloide
+
+/// A planet and its average distance from the Sun in kilometres.
+struct Planet {
+    /// The planet's display name.
+    name: str,
+    /// Average distance from the Sun in kilometres.
+    distance_km: u64,
+}
+
+// Orbital distances from the Sun, rounded to 100,000 km.
+fn planets() -> [Planet; 8] {
+    [
+        Planet { name: "Mercury", distance_km: 57_900_000 },
+        Planet { name: "Venus", distance_km: 108_200_000 },
+        Planet { name: "Earth", distance_km: 149_600_000 },
+        Planet { name: "Mars", distance_km: 228_000_000 },
+        Planet { name: "Jupiter", distance_km: 778_500_000 },
+        Planet { name: "Saturn", distance_km: 1_432_000_000 },
+        Planet { name: "Uranus", distance_km: 2_867_000_000 },
+        Planet { name: "Neptune", distance_km: 4_515_000_000 },
+    ]
+}

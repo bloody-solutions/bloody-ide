@@ -1,0 +1,8 @@
+Package {
+    name: "bloide"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["bloide_*"] }
+    deps: [
+        Dep { name: "syntax", caps: [] }
+    ]
+}

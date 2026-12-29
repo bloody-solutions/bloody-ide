@@ -1,0 +1,7 @@
+/.build/
+/upstream/
+/Bloide.html
+/Bloide-Pages.zip
+node_modules/
+__pycache__/
+.venv/

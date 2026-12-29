@@ -1,0 +1,18 @@
+namespace bloide
+
+test "sunlight reaches Earth in about eight minutes" {
+    let earth = planets()[2]
+    assert travel_time(earth).seconds == 19
+    assert describe(earth) == "Earth  8 min 19 s"
+}
+
+test "half a second rounds up" {
+    assert nearest_second(14, 10) == 1
+    assert nearest_second(15, 10) == 2
+    assert nearest_second(0, 10) == 0
+}
+
+test "outer planets show hours" {
+    let neptune = planets()[7]
+    assert describe(neptune) == "Neptune  4 h 11 min 0 s"
+}

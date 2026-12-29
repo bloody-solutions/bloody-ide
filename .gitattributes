@@ -1,0 +1,5 @@
+browser/catalogue/*.json linguist-generated=true
+browser/syntax/** linguist-vendored=true
+parser/engine/upstream/** linguist-vendored=true
+*.wasm binary
+*.wasm.gz binary

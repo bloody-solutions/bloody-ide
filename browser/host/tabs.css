@@ -1,0 +1,64 @@
+#tabs {
+  overscroll-behavior-x: contain;
+  overflow-anchor: none;
+}
+#tabs .tab {
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#tabs .tab button[data-file] svg {
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+#tabs .tab .close:focus-visible {
+  opacity: 1;
+}
+html.dragging-tab,
+html.dragging-tab * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+#tabs.tabs-moving {
+  isolation: isolate;
+}
+#tabs.tabs-moving > .tab {
+  pointer-events: none;
+}
+#tabs .tab.tab-moving {
+  z-index: 3;
+  color: var(--text);
+  background-color: var(--pane);
+  box-shadow:
+    inset 0 2px var(--accent),
+    0 0 0 1px var(--rule),
+    0 0 18px #000b;
+  will-change: transform;
+}
+#tabs .tab.tab-moving:not(.active) {
+  background: linear-gradient(180deg, var(--redwash), var(--pane));
+}
+#tabs .tab.tab-moving .close {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #tabs.tabs-moving .tab:not(.tab-moving) {
+    will-change: transform;
+    transition: transform 170ms cubic-bezier(0.24, 0.54, 0.31, 1);
+  }
+}
+.tab-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  #tabs .tab button[data-file] svg {
+    box-sizing: content-box;
+    padding: 9px;
+    margin: -9px;
+  }
+}

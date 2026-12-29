@@ -1,0 +1,5 @@
+Package {
+    name: "bloide"
+    version: "0.1.0"
+    entry: "bloide.main"
+}

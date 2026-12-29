@@ -1,0 +1,1 @@
+Package { name: "bloide_parser", ffi: Ffi { symbols: ["parse*"] } }

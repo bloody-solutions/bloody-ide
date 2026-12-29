@@ -1,0 +1,194 @@
+@font-face {
+  font-family: Unifraktur;
+  src: url(data:font/woff2;base64,%BLACKLETTER%) format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+
+/* Keep the working surface true black. Colour marks the current action. */
+body[data-colour='blood dracula'] {
+  --head: #09080b;
+  --rail: #070609;
+  --side: #09080b;
+  --pane: #121115;
+  --line: #211e24;
+  --rule: #37333a;
+  --dim: #ada7b2;
+  --muted: #89828f;
+  --hover: #1c191f;
+  --sub: #dbd6dd;
+  --ink-red: #de1638;
+  --accent: #ff3452;
+  --primary: #fa304a;
+  --redwash: #2b0b15;
+  --active: #18060d;
+  --selected: #6a1229;
+  --t1: #ff3655;
+  --t6: #9c91bb;
+  --t7: #f5caaf;
+  --t12: #ff5cab;
+  --vial: %VIAL%;
+}
+body[data-colour='blood dracula'] header {
+  position: relative;
+}
+body[data-colour='blood dracula'] .brand {
+  font:
+    700 31px/1 Unifraktur,
+    Anton,
+    serif;
+  text-transform: none;
+  color: var(--accent);
+  gap: 5px;
+  letter-spacing: 0.25px;
+}
+body[data-colour='blood dracula'] header .brand > svg {
+  display: none;
+}
+body[data-colour='blood dracula'] #rail button.selected {
+  box-shadow: none;
+  background: transparent;
+}
+body[data-colour='blood dracula'] #rail button.selected:before {
+  width: 2px;
+}
+body[data-colour='blood dracula'] .sideTitle,
+body[data-colour='blood dracula'] .section {
+  color: var(--dim);
+  letter-spacing: 1.4px;
+}
+body[data-colour='blood dracula'] :is(.srcFolder, .testFolder) {
+  color: #b6aebf;
+  fill: #44384c44;
+}
+body[data-colour='blood dracula'] svg.drop {
+  background: var(--vial) center/contain no-repeat;
+  image-rendering: pixelated;
+}
+body[data-colour='blood dracula'] svg.drop path {
+  display: none;
+}
+body[data-colour='blood dracula'] #tabs .tab.active:not(.tab-moving) {
+  box-shadow: inset 0 2px var(--ink-red);
+  background: linear-gradient(#14070d, #040304);
+}
+body[data-colour='blood dracula'] #crumbs {
+  background: #040304;
+}
+body[data-colour='blood dracula'] #editor .cm-activeLine:not(.paused-line) {
+  background: linear-gradient(90deg, var(--active), #16050cdd 55%, #18030b55);
+}
+body[data-colour='blood dracula'] #quick:not(:hover) {
+  border-color: var(--line);
+  background: #040305;
+}
+body[data-colour='blood dracula'] #quick kbd {
+  background: transparent;
+  border-color: var(--line);
+}
+@media (max-width: 1180px) {
+  #minimap {
+    display: none;
+  }
+}
+@media (max-width: 740px) {
+  body[data-colour='blood dracula'] .brand {
+    font-size: 25px;
+  }
+}
+@media (max-width: 362px) {
+  body[data-colour='blood dracula'] header .brand {
+    font-size: 0;
+    gap: 0;
+  }
+}
+
+/* One small animated drop in the top left. The rest of the frame is still. */
+.rivulet {
+  display: none;
+}
+body[data-colour='blood dracula'] .rivulet {
+  display: block;
+  position: absolute;
+  pointer-events: none;
+  inset: 0 auto 0 0;
+  width: 172px;
+  contain: strict;
+  background: %POOL% top left / 100% 9px no-repeat;
+}
+.rivulet::before {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 1px;
+  width: 14px;
+  height: 23px;
+  background: %RIBBON% center / 100% 100% no-repeat;
+  transform-origin: center top;
+}
+@media (prefers-reduced-motion: no-preference) {
+  body[data-colour='blood dracula'].haunted:not(.zen) .rivulet::before {
+    animation: collect 5.2s linear -1.7s infinite;
+  }
+  body[data-colour='blood dracula'].haunted:not(.zen) .rivulet::after {
+    content: '';
+    position: absolute;
+    top: 21px;
+    left: 6px;
+    width: 4px;
+    height: 5px;
+    border-radius: 50%;
+    background: radial-gradient(ellipse at 37% 30%, #ff8e88 3%, #fc122e 24%, #a70016 75%);
+    animation: spill 5.2s linear -1.7s infinite;
+  }
+  @keyframes collect {
+    0%,
+    100% {
+      transform: scale(0.9, 0.51);
+    }
+    28% {
+      transform: scale(0.97, 0.64);
+    }
+    59% {
+      transform: scale(1, 0.95);
+    }
+    63% {
+      transform: scale(0.82, 1);
+    }
+    67% {
+      transform: scale(0.76, 0.68);
+    }
+    74% {
+      transform: scale(0.81, 0.38);
+    }
+  }
+  @keyframes spill {
+    0%,
+    60% {
+      transform: translateY(0);
+      opacity: 0;
+    }
+    63% {
+      transform: translateY(0);
+      opacity: 1;
+    }
+    68% {
+      transform: translateY(6px);
+      opacity: 1;
+    }
+    75%,
+    100% {
+      transform: translateY(32px);
+      opacity: 0;
+    }
+  }
+}
+body[data-colour='blood dracula'] #editor .cm-lineNumbers .cm-gutterElement.breakpoint:before,
+body[data-colour='blood dracula'] #editor .cm-lineNumbers .cm-gutterElement:hover:before {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px 75% 65% 75%;
+  transform: translateY(-45%) rotate(45deg);
+  background: radial-gradient(circle at 68% 72%, #ffaca5 0 6%, #fd2a40 16%, #dc0021 63%, #8a0011);
+  box-shadow: 0 0 8px #f3002370;
+}

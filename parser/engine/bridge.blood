@@ -1,0 +1,55 @@
+namespace blood
+
+@derive(std.Json)
+priv struct Issue {
+    start: u32
+    end: u32
+    message: str
+}
+
+priv fn validate(src: str, manifest: bool) fails { Rejected } {
+    if manifest {
+        let _ = parse_data_expr(src)?
+    } else {
+        let _ = parse(src)?
+    }
+}
+
+priv fn errors_for(src: str, manifest: bool) -> Vec<Issue> {
+    let issues: Vec<Issue> = []
+    validate(src, manifest) catch {
+        Rejected { diags } => {
+            for diag in diags {
+                let Site.Text { lo, hi } = diag.site else { continue }
+                let message = "Syntax error"
+                for arg in diag.args {
+                    match arg {
+                        .Word { text } => message = text.clone()
+                    }
+                }
+                issues.push(Issue { start: lo, end: hi, message: move message })
+            }
+        }
+    }
+    move issues
+}
+
+priv fn emit_issues(bytes: [u8], mut out: [u8], manifest: bool) -> u32 {
+    let src = std.text.from_utf8_slice(bytes) ?? { return 0 }
+    let report = std.json.encode(errors_for(src, manifest))
+    if report.len() > out.len() { return 0 }
+    for i in 0..report.len() {
+        out[i] = report.byte(i)
+    }
+    report.len().to_u32()
+}
+
+@export("parse")
+pub fn parse_source(bytes: [u8], mut out: [u8]) -> u32 {
+    emit_issues(bytes, mut out, false)
+}
+
+@export("parse_manifest")
+pub fn parse_manifest_value(bytes: [u8], mut out: [u8]) -> u32 {
+    emit_issues(bytes, mut out, true)
+}
