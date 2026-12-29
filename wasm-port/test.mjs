@@ -8,7 +8,7 @@ const bytes = fs.readFileSync(path);
 const mod = await WebAssembly.compile(path.endsWith('.gz') ? gunzipSync(bytes) : bytes);
 assert.deepEqual(WebAssembly.Module.imports(mod), []);
 const read = (file) => fs.readFileSync(new URL(file, import.meta.url), 'utf8');
-const lib = ['core', 'std', 'host', 'rt'].map((name) => read('./guest/' + name + '.blood')).join('\0');
+const lib = ['core', 'std', 'host', 'rt', 'tape'].map((name) => read('./guest/' + name + '.blood')).join('\0');
 const run = (text, check = false, entry = 'app.main') => invokeBlood(mod, text, entry, check, lib);
 const app = 'namespace app\n';
 const simple = app + 'fn main() -> u64 { 40u64 + 2u64 }';

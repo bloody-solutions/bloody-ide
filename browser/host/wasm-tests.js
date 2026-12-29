@@ -1,11 +1,11 @@
-import { instantiateCompiler, invokeBlood, printReply, projectSources } from './compiler.js';
+import { compilerSession, instantiateCompiler, printReply, projectSources } from './compiler.js';
 
 const encode = new TextEncoder();
 const decode = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 // The compiler parses each original file, including its scope changes, quotes
 // and attributes. Don't translate test bodies to functions or guess their
-// names from source text. The VM links one named test directly as its entry.
+// names from source text. Blood links one named test at a time.
 function declarations(wasm, bytes) {
   const size = Math.max(bytes.length, 1);
   const input = wasm.blood_alloc(size, 16) >>> 0;
@@ -58,18 +58,33 @@ function discover(mod, units) {
   return cases;
 }
 
+function campaign(result) {
+  const noun = result.property ? 'trial' : 'case';
+  const count = result.ran + ' ' + noun + (result.ran === 1 ? '' : 's');
+  if (result.status === 'pass' && result.ran > 0) return { suffix: ' · ' + count };
+  if (result.status === 'skip') return { skip: true, suffix: ' · ' + result.detail };
+  const seed = result.seed === '' ? '' : ' · seed ' + result.seed;
+  const message = (result.detail || 'No verdict from Blood') + ' · ' + count + seed;
+  const evidence = [];
+  if (result.original) evidence.push('Original  ' + result.original);
+  if (result.reduced) evidence.push('Reduced   ' + result.reduced + ' (' + result.probes + ' probes)');
+  throw Object.assign(Error(message), { evidence });
+}
+
 function runCase(test, host, mod, lib, source, units) {
-  if (test.parameterised)
-    throw Error('Property and parameterised tests require the native Blood test runner.');
-  // A fresh instance isolates each test's heap, step budget and simulated disk.
-  const reply = invokeBlood(mod, source, test.entry, false, lib);
+  // Mode 3 selects Blood's runner. It compiles once, generates inputs and
+  // runs all cases in the VM, keeping u64 seeds and replay tokens lossless.
+  const reply = compilerSession(mod).start(source, test.entry, test.parameterised ? 3 : 0, lib);
+  if (reply.startsWith('cases:')) return campaign(JSON.parse(reply.slice(6)));
   // A quoted test name can contain punctuation (even ": "). Remove only
   // that exact owner, so printReply can still read structured type evidence
   // or identify the actual helper that failed in another source unit.
   const owner = 'error:' + test.entry + ': ';
   const raw = reply.startsWith(owner) ? 'error:' + reply.slice(owner.length) : reply;
   const status = printReply(raw, host, units);
+  if (test.parameterised) throw Error('Blood WASM returned no test results.');
   if (status !== 0) throw Error('Test exited with code ' + status);
+  return { suffix: '' };
 }
 
 export async function runBloodTests({ files }, host, mod, lib) {
@@ -86,13 +101,15 @@ export async function runBloodTests({ files }, host, mod, lib) {
       continue;
     }
     try {
-      runCase(test, host, mod, lib, source, units);
-      host.output('pass  ' + name + '\n');
-      passed++;
+      const { skip, suffix } = runCase(test, host, mod, lib, source, units);
+      host.output((skip ? 'skip  ' : 'pass  ') + name + suffix + '\n');
+      if (skip) skipped++;
+      else passed++;
     } catch (e) {
       failed++;
       if (!e.path) Object.assign(e, test.at);
       host.output('fail  ' + name + '\n  ' + e.path + ':' + e.line + '  ' + e.message + '\n', 'stderr');
+      for (const row of e.evidence ?? []) host.output('  ' + row + '\n', 'stderr');
       host.diagnostic?.(e);
     }
     // Let the worker flush progress even when a suite takes several seconds.

@@ -7,6 +7,7 @@ import { symbolActions } from './assistance.js';
 import { installSigils, inlay } from './sigils.js';
 import { installMinimap } from './minimap.js';
 import { installPulse } from './pulse.js';
+import { playButton } from './arcade.js';
 import { installRunner } from './runner.js';
 import { formatEdits } from './format.js';
 import { EditorSelection } from '@codemirror/state';
@@ -235,6 +236,7 @@ const prefs = {
   minimap: true,
   colour: 'blood dracula',
   motion: true,
+  buttonSounds: true,
   sidebar: 242,
   ...cached?.prefs,
 };
@@ -1422,6 +1424,7 @@ function configure() {
       toggle('wrap', 'Word wrap') +
       toggle('minimap', 'Minimap') +
       toggle('motion', 'Dracula animations') +
+      toggle('buttonSounds', 'Dracula button sounds') +
       '</div><small>Click the heart beside Bloide to toggle heartbeat sound in Blood Dracula. The minimap hides when lines wrap or space is limited.</small>',
   );
   for (const field of all('[data-pref]'))
@@ -2251,6 +2254,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   const d = b.dataset;
+  if (d.act && prefs.buttonSounds && prefs.colour === 'blood dracula') playButton(b);
   if (d.act) dispatch(d.act, b);
   if ('dir' in d) {
     if (collapsed.has(d.dir)) collapsed.delete(d.dir);

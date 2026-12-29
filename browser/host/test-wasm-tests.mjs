@@ -8,7 +8,7 @@ const packaged = readdirSync(port).find((p) => /^blood-.*\.wasm\.gz$/.test(p));
 const file = process.argv[2] || new URL(packaged || '../.build/port/blood.wasm', port);
 const data = readFileSync(file);
 const mod = await WebAssembly.compile(String(file).endsWith('.gz') ? gunzipSync(data) : data);
-const lib = ['core', 'std', 'host', 'rt']
+const lib = ['core', 'std', 'host', 'rt', 'tape']
   .map((name) => readFileSync(new URL('guest/' + name + '.blood', port), 'utf8'))
   .join('\0');
 
@@ -106,10 +106,71 @@ const skipped = Array.from(
 const pending = await suite({ 'many_spec.blood': skipped }, 2);
 assert.match(pending.log, /0 passed, 0 failed, 64 skipped/);
 const params = await suite({ 'params_tests.blood': 'test "each"(n: i32) { assert n == n }' }, 1);
-assert.match(params.log, /parameterised tests require the native Blood test runner/);
+assert.match(params.log, /seed: u64/);
+
+// Same source, seeds and replay tokens as Blood 0.0.26 test --engine vm.
+// The first non-zero draw is 3. Blood's own shrinker reduces it to 1.
+const inputs = `namespace checks
+test "ring" (seed: u64) { assert seed < 8u64 }
+test "inputs" (seed: u64, x: i32, b: bool, bytes: [u8; 3], mut t: std.Tape) {
+    assert seed < 8u64
+    assert t.pick(7u64) < 7u64
+}
+@seed(42)
+@trials(12)
+prop "small" (x: u8, b: bool) where x > 0u8 { assert x != 0u8 }
+@skip("later")
+prop "skip" (x: i32) { assert false }
+test "ring failure" (seed: u64) { assert seed != 5u64 }
+@seed(42)
+@trials(12)
+prop "counterexample" (x: u8) { assert x == 0u8 }
+@trials(3)
+prop "reject" (x: u8) where x != x { assert false }
+prop "default" { assert Gen.below(4) < 4 }
+test "still runs" { assert true }`;
+const checks = await suite({ 'tests/inputs.blood': inputs }, 1);
+assert.match(checks.log, /pass  ring · 8 cases/);
+assert.match(checks.log, /pass  inputs · 8 cases/);
+assert.match(checks.log, /pass  small · 12 trials/);
+assert.match(checks.log, /skip  skip/);
+assert.match(checks.log, /6 cases · seed 5/);
+assert.match(checks.log, /2 trials · seed 42/);
+assert.match(checks.log, /Original  bt1_21_checks.counterexample_42_3/);
+assert.match(checks.log, /Reduced   bt1_21_checks.counterexample_42_1/);
+assert.match(checks.log, /all 100 trial.*rejected/);
+assert.match(checks.log, /pass  default · 100 trials/);
+assert.match(checks.log, /5 passed, 3 failed, 1 skipped/);
+assert.deepEqual(checks.diagnostics.map(e => inputs.slice(e.from, e.to)),
+  ['"ring failure"', '"counterexample"', '"reject"']);
+// Check that we neither round a seed to 53 bits nor lose a real failure
+// after a reject. The generator should honour nested container bounds too.
+const extended = await suite({ 'tests/nested.blood': `namespace checks
+@seed(18446744073709551615)
+@trials(12)
+prop "big" (x: u64) { assert x == 0u64 }
+@trials(4)
+prop "reject then fail" (x: bool) { Gen.reject(); assert false }
+@trials(8)
+prop "nested" (xs: Vec<Option<u8>>, s: str) { assert xs.len() <= 16; assert s.len() <= 128 }
+struct Check { n: u64 }
+impl std.Draw for Check {
+    fn draw(mut t: std.Tape) -> Self { Check { n: t.pick(8) } }
+}
+impl std.Show for Check {
+    fn show(x: Check, mut out: str) { std.text.push_u64(mut out, x.n) }
+}
+@trials(10)
+prop "custom" (x: Check) { assert x.n <= 7u64 }` }, 1);
+assert.match(extended.log, /seed 18446744073709551615/);
+assert.match(extended.log, /fail  reject then fail/);
+assert.match(extended.log, /pass  nested · 8 trials/);
+assert.match(extended.log, /pass  custom · 10 trials/);
+assert.equal(extended.diagnostics.length, 2);
+
 await assert.rejects(suite({ 'tests/syntax.blood': '\ntest "oops" { ' }, 1), {
   path: 'tests/syntax.blood',
   line: 2,
 });
 
-console.log('Blood WASM test discovery, isolation, diagnostics, generic enums, traits and moves passed.');
+console.log('Blood WASM test discovery, isolation, generics, moves, seeded cases, properties and shrinking passed.');

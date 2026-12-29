@@ -33,7 +33,7 @@ function part(tag, cls, text) {
 
 // Use the editor's Blood lexer and binding colours without creating another
 // editor. Keep unmarked whitespace, and treat all project text as plain text.
-function codeFragment(node, parameters) {
+function codeFragment(node, parameters, ownerKind) {
   const source = node.textContent;
   if (!source || source.length > 4096) return node;
   let data, embedded;
@@ -47,8 +47,10 @@ function codeFragment(node, parameters) {
   let cursor = 0;
   function addToken(tag, from, to) {
     const token = source.slice(from, to);
-    // A standalone parameter or a reference in the docs lacks the fn header.
-    if (tag === 8) parameters.add(token);
+    // A bare owner lacks its declaration keyword. Keep the lexer's colours
+    // on any qualified prefix, and colour the last identifier by its role.
+    if (ownerKind && to === source.length) tag = ownerKind === 'function' ? 3 : 2;
+    else if (tag === 8) parameters.add(token);
     else if ((tag === 14 || tag === 15) && parameters.has(token)) tag = 8;
     if (from > cursor) content.append(source.slice(cursor, from));
     content.append(part('span', 'tok' + tag, token));
@@ -75,9 +77,14 @@ function docCard(item, action) {
   const parameters = new Set(item.kind === 'parameter' ? [item.name] : []);
   const signature = codeFragment(part('div', 'doc-signature', item.signature), parameters);
   const desc = part('div', 'doc-description', '');
-  const explanation = item.description || '';
-  for (const [i, s] of explanation.split('`').entries())
-    desc.append(i % 2 ? codeFragment(part('code', '', s), parameters) : document.createTextNode(s));
+  if (item.relation) {
+    const { label, name, kind } = item.relation;
+    desc.append(label, codeFragment(part('code', '', name), parameters, kind), '.');
+  } else {
+    const explanation = item.description || '';
+    for (const [i, s] of explanation.split('`').entries())
+      desc.append(i % 2 ? codeFragment(part('code', '', s), parameters) : document.createTextNode(s));
+  }
   card.append(head, signature, desc);
   if (action) {
     const jump = part('button', 'doc-link', action.label);

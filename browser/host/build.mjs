@@ -54,7 +54,10 @@ const worker = await build({
   entryPoints: ['worker.js'],
   bundle: true,
   format: 'iife',
-  define: { GUEST_STD: JSON.stringify(guest) },
+  define: {
+    GUEST_STD: JSON.stringify(guest),
+    GUEST_TAPE: JSON.stringify(guest ? '\0' + read('../../wasm-port/guest/tape.blood') : ''),
+  },
   target: 'es2022',
   write: false,
   minify: true,

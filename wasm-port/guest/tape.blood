@@ -1,0 +1,226 @@
+// Blood 0.0.26 harness ABI. In a selected test the VM fills this record and
+// handles its choice operations, including fresh, biased and replay draws.
+// An unbound operation must fail, never silently manufacture a passing trial.
+namespace std
+pub struct std.tape.Span { len_slot: u64, start: u64, end: u64 }
+pub enum std.tape.TapeMode { Explore, ShrinkCandidate, StrictReplay }
+pub struct std.tape.Drift { at: u64, width: u64 }
+pub struct std.rand.Rng { state: u64 }
+pub struct std.Tape {
+    draws: Vec<u64>, spans: Vec<std.tape.Span>, at: u64, depth: u64
+    rejected: bool, rng: std.rand.Rng, mode: std.tape.TapeMode
+    bad: Option<std.tape.Drift>, zeros_only: bool = false, bias_edges: bool = false
+}
+pub fn std.Tape.pick(mut t: std.Tape, n: u64) -> u64 requires n >= 1 { assert false; 0 }
+pub fn std.Tape.pick_any(mut t: std.Tape) -> u64 { assert false; 0 }
+pub fn std.Tape.uint_span(mut t: std.Tape, lo: u64, hi: u64) -> u64 requires lo <= hi { assert false; 0 }
+pub fn std.Tape.int_span(mut t: std.Tape, lo: i64, hi: i64) -> i64 requires lo <= hi { assert false; 0 }
+pub fn std.Tape.reject(mut t: std.Tape) { t.rejected = true }
+pub fn std.Tape.assume(mut t: std.Tape, cond: bool) { if !cond { t.reject() } }
+pub fn std.Tape.bool(mut t: std.Tape) -> bool { t.pick(2) != 0 }
+pub fn std.Tape.mark(mut t: std.Tape, len_slot: u64, start: u64) {
+    t.spans.push(std.tape.Span { len_slot, start, end: t.at })
+}
+pub fn std.Tape.step_in(mut t: std.Tape) { t.depth += 1 }
+pub fn std.Tape.leave(mut t: std.Tape) { if t.depth > 0 { t.depth -= 1 } }
+pub fn std.Tape.enter(mut t: std.Tape) -> bool {
+    if !t.bool() { return false }
+    t.step_in()
+    true
+}
+
+// Generated report dispatch references the native slot ABI. The in-memory
+// VM creates a fresh heap per trial and never needs files or child processes.
+pub fn std.rt.prop_tape_open(seed: u64, mode: u8, token_cstr: u64) -> u64 { 0 }
+pub fn std.rt.prop_tape_close(handle: u64) -> u8 { 0 }
+pub fn std.rt.prop_slot_open(path_cstr: u64) -> u64 { 0 }
+pub fn std.rt.prop_slot_write(handle: u64, kind: u8, flags: u8, nonce: u64, trial: u64, seed: u64, accepted: u64, rejected: u64) -> u8 { 0 }
+pub fn std.rt.prop_slot_close(handle: u64) {}
+
+// The compiler wires this lexical provider around a prop. The two hooks
+// retain ownership of the very same Tape cell between calls to Draw.draw.
+pub struct std.gen.SometimesEvent { label: str, hit: bool }
+pub linear struct std.gen.Handle { id: u64 }
+pub fn std.gen.web_take() -> std.Tape { assert false; std.Tape { draws: [], spans: [], at: 0, depth: 0, rejected: false, rng: std.rand.Rng { state: 0 }, mode: .Explore, bad: .None } }
+pub fn std.gen.web_put(move t: std.Tape) { assert false }
+pub fn std.gen.open_from(mut tape: std.Tape) -> std.gen.Handle {
+    let owned = move tape
+    tape = std.Tape { draws: [], spans: [], at: 0, depth: 0, rejected: false, rng: std.rand.Rng { state: 0 }, mode: .Explore, bad: .None }
+    std.gen.web_put(move owned)
+    std.gen.Handle { id: 1 }
+}
+pub fn std.gen.close_into(move handle: std.gen.Handle, mut tape: std.Tape) -> Vec<std.gen.SometimesEvent> {
+    let std.gen.Handle { id } = move handle
+    assert id == 1
+    tape = std.gen.web_take()
+    []
+}
+@prelude pub service std.Gen {
+    fn take_tape() -> (std.Tape, u64)
+    fn put_tape(move tape: std.Tape, token: u64)
+}
+pub layer std.Gen.Memory(handle: std.gen.Handle): std.Gen {
+    fn take_tape() -> (std.Tape, u64) { (std.gen.web_take(), handle.id) }
+    fn put_tape(move tape: std.Tape, token: u64) {
+        assert token == handle.id
+        std.gen.web_put(move tape)
+    }
+}
+pub fn std.Gen.any<T: std.Draw>() -> T needs { std.Gen } {
+    let (t, key) = std.Gen.take_tape()
+    let v = std.Draw.draw<T>(mut t)
+    std.Gen.put_tape(move t, key)
+    move v
+}
+pub fn std.Gen.bool() -> bool needs { std.Gen } { std.Gen.any<bool>() }
+pub fn std.Gen.below(n: u64) -> u64 needs { std.Gen } requires n >= 1 {
+    let (t, key) = std.Gen.take_tape()
+    let v = t.pick(n)
+    std.Gen.put_tape(move t, key)
+    v
+}
+pub fn std.Gen.range(lo: u64, hi: u64) -> u64 needs { std.Gen } requires lo <= hi {
+    let (t, key) = std.Gen.take_tape()
+    let v = t.uint_span(lo, hi)
+    std.Gen.put_tape(move t, key)
+    v
+}
+pub fn std.Gen.range_i64(lo: i64, hi: i64) -> i64 needs { std.Gen } requires lo <= hi {
+    let (t, key) = std.Gen.take_tape()
+    let v = t.int_span(lo, hi)
+    std.Gen.put_tape(move t, key)
+    v
+}
+pub fn std.Gen.reject() needs { std.Gen } {
+    let (t, key) = std.Gen.take_tape()
+    t.reject()
+    std.Gen.put_tape(move t, key)
+}
+pub fn std.Gen.is_rejected() -> bool needs { std.Gen } {
+    let (t, key) = std.Gen.take_tape()
+    let v = t.rejected
+    std.Gen.put_tape(move t, key)
+    v
+}
+// The selected VM runner records replay tokens directly, without note tracing.
+pub fn std.Gen.show<T: std.Show>(name: str, value: T) needs { std.Gen } {}
+
+pub trait Draw { fn draw(mut tape: std.Tape) -> Self from {} }
+pub fn std.Tape.draw<T: std.Draw>(mut t: std.Tape) -> T { std.Draw.draw<T>(mut t) }
+impl Draw for bool { fn draw(mut tape: std.Tape) -> Self { tape.bool() } }
+priv fn signed_mag(mut t: std.Tape, max: u64) -> i64 {
+    let negative = t.bool()
+    let mag = t.uint_span(0, max).to_i64()
+    if negative { -1i64 - mag } else { mag }
+}
+impl Draw for u8 { fn draw(mut tape: std.Tape) -> Self { tape.uint_span(0, 255).to_u8() } }
+impl Draw for u16 { fn draw(mut tape: std.Tape) -> Self { tape.uint_span(0, 65535).to_u16() } }
+impl Draw for u32 { fn draw(mut tape: std.Tape) -> Self { tape.uint_span(0, 4294967295).to_u32() } }
+impl Draw for u64 { fn draw(mut tape: std.Tape) -> Self { tape.uint_span(0, 18446744073709551615u64) } }
+impl Draw for i8 { fn draw(mut tape: std.Tape) -> Self { signed_mag(mut tape, 127).to_i8() } }
+impl Draw for i16 { fn draw(mut tape: std.Tape) -> Self { signed_mag(mut tape, 32767).to_i16() } }
+impl Draw for i32 { fn draw(mut tape: std.Tape) -> Self { signed_mag(mut tape, 2147483647).to_i32() } }
+impl Draw for i64 { fn draw(mut tape: std.Tape) -> Self { signed_mag(mut tape, 9223372036854775807u64) } }
+
+// Use the same draw order, depth limits and removable spans as std.draw in
+// Blood 0.0.26 so the command-line runner can replay a browser failure.
+impl<T: Draw> Draw for Option<T> {
+    fn draw(mut t: std.Tape) -> Self {
+        if t.depth >= 8 { return .None }
+        let tag = t.at
+        if !t.enter() { return .None }
+        let start = t.at
+        let v = t.draw<T>()
+        t.leave()
+        t.mark(tag, start)
+        .Some(v)
+    }
+}
+impl<T: std.Show> std.Show for Option<T> {
+    fn show(o: Self, mut out: str) {
+        match o {
+            .None => out.push("Option.None")
+            .Some(x) => {
+                out.push("Option.Some { value: ")
+                std.Show.show(x, mut out)
+                out.push(" }")
+            }
+        }
+    }
+}
+impl<T: Draw> Draw for Vec<T> {
+    fn draw(mut t: std.Tape) -> Self {
+        let items: Vec<T> = []
+        if t.depth >= 8 { return items }
+        let limit = 16u64 >> t.depth
+        let slot = t.at
+        let count = t.uint_span(0, if limit == 0 { 1 } else { limit })
+        t.step_in()
+        for _ in 0..count {
+            let start = t.at
+            items.push(t.draw<T>())
+            t.mark(slot, start)
+        }
+        t.leave()
+        items
+    }
+}
+impl<T: std.Show> std.Show for Vec<T> {
+    fn show(items: Self, mut out: str) {
+        out.push("[")
+        for i in 0..items.len() {
+            if i != 0 { out.push(", ") }
+            std.Show.show(items[i], mut out)
+        }
+        out.push("]")
+    }
+}
+priv fn draw_scalar(mut t: std.Tape) -> u32 {
+    let bucket = t.pick(10)
+    if bucket < 5 {
+        let ascii = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+        return ascii.byte(t.pick(95)).to_u64().to_u32()
+    }
+    if bucket == 5 {
+        let c = t.uint_span(0, 32)
+        return if c == 32 { 127u32 } else { c.to_u32() }
+    }
+    if bucket == 6 { return t.uint_span(128, 2047).to_u32() }
+    if bucket == 7 { return t.uint_span(2048, 55295).to_u32() }
+    if bucket == 8 { return t.uint_span(57344, 65535).to_u32() }
+    t.uint_span(65536, 1114111).to_u32()
+}
+pub fn std.Tape.utf8(mut t: std.Tape, max: u64) -> str {
+    let slot = t.at
+    let count = t.uint_span(0, max)
+    let out = ""
+    for _ in 0..count {
+        let start = t.at
+        out.push(std.text.from_scalar(draw_scalar(mut t)))
+        t.mark(slot, start)
+    }
+    out
+}
+impl Draw for str { fn draw(mut tape: std.Tape) -> Self { tape.utf8(32) } }
+pub fn std.Tape.bytes(mut t: std.Tape, max: u64) -> Vec<u8> {
+    let slot = t.at
+    let count = t.uint_span(0, max)
+    let items: Vec<u8> = []
+    for _ in 0..count {
+        let start = t.at
+        items.push(t.draw<u8>())
+        t.mark(slot, start)
+    }
+    items
+}
+pub fn std.Gen.bytes(max: u64) -> Vec<u8> needs { std.Gen } {
+    let (t, key) = std.Gen.take_tape()
+    let v = t.bytes(max)
+    std.Gen.put_tape(move t, key)
+    v
+}
+pub fn std.Gen.from<T>(draw: |mut std.Tape| -> T from {} fails E) -> T needs { std.Gen } fails E {
+    let (t, key) = std.Gen.take_tape()
+    defer { std.Gen.put_tape(move t, key) }
+    draw(mut t)?
+}

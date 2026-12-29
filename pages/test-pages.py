@@ -25,6 +25,8 @@ from test_editor_zoom import exercise as check_zoom
 from test_mismatch import exercise as check_mismatch
 from test_generics import exercise as check_generics
 from test_gothic import verify as check_gothic
+from test_arcade import exercise as check_arcade
+from test_properties import exercise as check_properties
 from test_wasm_modes import exercise as check_wasm_modes
 from test_debug_hover import exercise as check_debug_hover
 from test_navigation import exercise as check_navigation
@@ -179,7 +181,7 @@ def main():
             for check in (
                 check_zoom, check_navigation, check_auto, check_mismatch,
                 check_rename, check_format, check_format_scope, check_generics,
-                check_wasm_modes, check_debug_hover, check_gothic,
+                check_wasm_modes, check_debug_hover, check_gothic, check_properties, check_arcade,
             ):
                 page = browser.new_page(viewport={"width": 1360, "height": 900})
                 errors = []

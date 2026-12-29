@@ -30,7 +30,7 @@ Open [the local preview](http://127.0.0.1:8000/). Keep `index.html` beside its c
 
 Use the **Back** and **Forward** arrows beside the tabs or press **Alt+Left** and **Alt+Right** to revisit files, definitions, search matches and diagnostics. A new jump after going back starts a new path.
 
-Close all tabs in **Blood Dracula** to see the animated castle. Opening a file stops the scene. Turn off **Dracula animations** in **Editor settings** or enable reduced motion on your device for the still version.
+Close all tabs in **Blood Dracula** to see the animated castle. The animation continues in **Focus mode** (Ctrl+Shift+Enter) and stops when you open a file. Turn off **Dracula animations** in **Editor settings** or enable reduced motion on your device for the still version. The side buttons, Run and Debug have short arcade sounds in this theme. **Dracula button sounds** controls them separately from the heartbeat.
 
 Click inside the code and hold **Ctrl** while scrolling down to enlarge the text or up to shrink it. On macOS, Command works too. Bloide saves the size locally across editor tabs. You can also choose it in **Editor settings**.
 
@@ -40,7 +40,7 @@ Saving the active Blood file formats it by default. Turn off **Format on save** 
 
 ### Generic functions and Option
 
-Hover a type parameter to see its declaration. Ctrl+click jumps to it and F2 renames it within its scope. When you write an unbound `Some(x)`, Bloide underlines the call in the current file, even inside a function that nobody calls. Hover or right-click **Some** and choose **Qualify as Option.Some**. Patterns such as `.Some(x) => x` stay intact.
+Hover a parameter to see the name of its function in the same colour as in the editor. Hover a type parameter to see its declaration. Ctrl+click jumps to it and F2 renames it within its scope. When you write an unbound `Some(x)`, Bloide underlines the call in the current file, even inside a function that nobody calls. Hover or right-click **Some** and choose **Qualify as Option.Some**. Patterns such as `.Some(x) => x` stay intact.
 
 **Run**, **Check**, **Run tests** and **Debug** use the same Blood compiler for generic functions, structs and enums, custom trait bounds, exhaustive matching and ownership checks. Each command checks the code reachable from its selected entry point. For example, an invalid call inside a test is reported by **Run tests** even when it is unreachable from `main`.
 
@@ -66,7 +66,24 @@ test "fallback" {
 
 Bloide checks syntax as you type. After a 600 ms pause, Blood WASM checks the entry point and the definitions it reaches in the background. The same check runs when restoring a modified project. It never executes the program or opens the terminal. The first check can take longer while the compiler loads. Choose **Check with Blood WASM** for a manual check and full terminal output.
 
-**Run tests** discovers test declarations with the Blood parser in all project sources. It links and executes each ordinary test by name in a fresh VM, including inline tests and suites without `main`. Skipped tests are listed separately. A failure includes a link to the source and does not prevent later tests from running. Parameterised and property tests require the native test runner.
+**Run tests** discovers declarations with the Blood parser, including inline tests and suites without `main`. It compiles each selected test once in a fresh WASM instance. A failure links to its source and later tests still run. The totals count declarations. Beside each name, the terminal shows the number of cases or trials.
+
+```blood
+test "seeds" (seed: u64, x: i32, b: bool, bytes: [u8; 3]) {
+    assert seed < 8u64
+}
+
+@seed(42)
+@trials(12)
+prop "positive" (x: u8) where x > 0u8 {
+    assert x != 0u8
+}
+```
+
+- A parameterised `test` starts with a `u64` seed. Blood runs seeds 0 through 7. Other inputs can be integers, booleans, fixed byte arrays and an optional final `mut t: std.Tape`.
+- A `prop` uses Blood's generator and shrinker. The first attempt uses all-zero draws. Further attempts use the declared seed or a deterministic seed derived from the name. The default is 100 accepted trials. A `where` guard filters inputs. Exhausting the rejection budget fails the property.
+- On failure the terminal shows the seed and original replay token when available. If Blood finds a smaller failing input it also shows a reduced token. For command-line replay use `blood test --replay '<token>' --engine vm` in the same project.
+- The browser provides draws for integers, booleans, strings, `Option` and `Vec`. Custom types can implement `std.Draw` and `std.Show`. Generators requiring the full standard library or host services still need native Blood.
 
 **Debug** compiles the program once, then suspends the VM at source locations. Press F5 to start or continue, F10 to step over, F11 to step into and Shift+F11 to step out. Without breakpoints the VM stops at the first executable line. Selecting a stack frame shows its live values. Compiler-generated instructions may share a line or have no source location. The inspector shows bounded previews of available slots and direct fields, including the active enum variant.
 
@@ -90,9 +107,9 @@ While paused, hover a local, parameter or field to inspect its value in the sele
 
 The editor passes local application sources as separate units in a single package. It honours the root manifest's entry name or looks for a zero-argument `main`. Keep test files under `tests/` or use the `_tests.blood` or `_spec.blood` suffix. External dependencies, full workspace configuration, native FFI, OS services and the complete standard library need native Blood. The small guest library in `wasm-port/guest` includes common scalar and text operations and terminal output. The reference browser still describes the full standard library. Unsupported calls can report `unbound_name`.
 
-The official compiler builds and links Blood intermediate representation in memory and its VM executes the resulting program. Only the compiler and VM themselves are prebuilt as WebAssembly. `wasm-port/prepare.py` adapts Blood's in-memory K2 test entry points to the production compiler. The simulated disk has no host files or descriptors. `debug.py` retains compiler source maps by unit id and exposes a yield point in the VM dispatch loop. The debugger keeps a session handle in the worker, including the live stack, heap and remaining step budget. It needs no shared memory or cross-origin isolation. `output.patch` adds terminal capture to the VM's special calls. The guest runtime signatures come from Blood's own compiler fixtures. In-memory string and buffer operations use the VM. These declarations are for the guest VM only.
+The official compiler builds and links Blood intermediate representation in memory and its VM executes the resulting program. Only the compiler and VM themselves are prebuilt as WebAssembly. `wasm-port/prepare.py` adapts Blood's in-memory K2 test entry points to the production compiler. The simulated disk has no host files or descriptors. `debug.py` retains compiler source maps by unit id and exposes a yield point in the VM dispatch loop. The debugger keeps a session handle in the worker, including the live stack, heap and remaining step budget. It needs no shared memory or cross-origin isolation. `output.patch` adds terminal capture and keeps the property generator's tape alive across VM calls. `web_cases.blood` runs the compiler's selected-test dispatcher and reports its verdict. The guest runtime signatures come from Blood's own compiler fixtures. In-memory string and buffer operations use the VM. These declarations are for the guest VM only.
 
-Each job accepts up to 256 user files and 1.5 million UTF-16 code units in aggregate. The VM has a two-million-step budget, a combined 1 MiB output limit and a 60-second worker timeout for compilation and execution. Debug output is delivered at each pause and on completion. Time spent inspecting a paused program does not count towards the worker timeout. Native features and large builds may exceed these limits.
+Each job accepts up to 256 user files and 1.5 million UTF-16 code units in aggregate. The VM has a two-million-step budget per execution or trial, a combined 1 MiB output limit and a 60-second worker timeout for compilation and execution. Debug output is delivered at each pause and on completion. Time spent inspecting a paused program does not count towards the worker timeout. Native features and large builds may exceed these limits.
 
 ## Compiler and single-file builds
 
@@ -111,7 +128,7 @@ To produce a single HTML file that even works from disk with no network, use the
 
 ```sh
 mkdir -p .build
-gzip -dc wasm-port/blood-0.0.26-a6461a1c96e0.wasm.gz > .build/offline.wasm
+gzip -dc wasm-port/blood-0.0.26-45c89d9b941e.wasm.gz > .build/offline.wasm
 (cd browser/host && BLOIDE_INLINE=1 BLOIDE_COMPILER=../../.build/offline.wasm node build.mjs)
 ```
 

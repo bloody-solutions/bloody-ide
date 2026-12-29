@@ -11,6 +11,7 @@ priv fn run(source: str, entry: str, mode: u32, library: str) -> str fails { blo
             std_files.push(("guest$i.blood", units[i].clone()))
         }
     }
+    if mode == 3 { return blood.check.web_cases(std_files, source, entry, blood.Cap.Stdio.bit())? }
     let debug = blood.eval.web_debug(mode == 2)
     let m = blood.check.web_k2_link(std_files, source, entry, mut debug, blood.Cap.Stdio.bit())?
     if mode == 1 { return "checked" }

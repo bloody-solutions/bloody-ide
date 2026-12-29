@@ -1,67 +1,94 @@
 --- a/compiler/eval/value.blood
 +++ b/compiler/eval/value.blood
-@@ -103,6 +103,8 @@
+@@ -103,6 +103,9 @@
  
  /// `olders` and `byte_olders` hold, per bank, older fixed prefixes still reading it (strictly increasing length, shortest first).
  pub struct Heap {
 +    pub web_output: Vec<u8> = [],
++    pub web_tape: Val = .Unit,
 +    pub web_written: u64 = 0,
      priv cells: Vec<HeapEntry>, priv banks: Vec<Vec<Val>>, priv olders: Vec<Vec<CellId>>,
      priv caps: Vec<Option<u64>>, priv bytes: Vec<Vec<u8>> = [], priv byte_newest: Vec<CellId> = [],
      priv byte_olders: Vec<Vec<CellId>> = [],
 --- a/compiler/eval/vm_fibers.blood
 +++ b/compiler/eval/vm_fibers.blood
-@@ -45,6 +45,7 @@
+@@ -45,6 +45,9 @@
  /// Intercepted VM callee hook stored alongside its `SymbolHash` in [[BC_SPECIAL_SYMS]].
  @derive(Copy)
  priv enum VmHook {
++    WebTake
++    WebPut
 +    WebCapture
      Fiber(FiberOp)
      Tape(TapeOp)
      CStrStatic
-@@ -77,7 +78,9 @@
+@@ -77,7 +80,13 @@
  /// All VM-intercepted `std.tasks.fiber_*`, `std.Tape`/`std.tape`, and `std.rt` callee symbols
  /// paired with their hook identity in one `const` table, so const-eval walks and links
  /// `symbol_hash` once and dispatch plus `bytecode.blood`'s `BC_LEAF_BIT` check share one source.
 -priv const BC_SPECIAL_SYMS: [VmHookRow; 22] = [
-+priv const BC_SPECIAL_SYMS: [VmHookRow; 24] = [
++priv const BC_SPECIAL_SYMS: [VmHookRow; 28] = [
++    vm_hook_row(.WebTake, "std.gen.web_take"),
++    vm_hook_row(.WebTake, "std:std.gen.web_take"),
++    vm_hook_row(.WebPut, "std.gen.web_put"),
++    vm_hook_row(.WebPut, "std:std.gen.web_put"),
 +    vm_hook_row(.WebCapture, "std.sys.web_capture"),
 +    vm_hook_row(.WebCapture, "std:std.sys.web_capture"),
      fiber_hook_row(.Spawn),
      fiber_hook_row(.Join),
      fiber_hook_row(.Yield),
-@@ -144,6 +147,7 @@
+@@ -144,6 +153,9 @@
                          fib.ops[i] = .Some(op)
                      }
                      .Tape(top) => tape_record_op(mut fib, top, func)
++                    .WebTake => { fib.cstr_ops.web_take = .Some(func) }
++                    .WebPut => { fib.cstr_ops.web_put = .Some(func) }
 +                    .WebCapture => { fib.cstr_ops.web_capture = .Some(func) }
                      .CStrStatic => { fib.cstr_ops.cstr_static = .Some(func) }
                      .CStrLen => { fib.cstr_ops.cstr_len = .Some(func) }
                      .CStrToStr => { fib.cstr_ops.cstr_to_str = .Some(func) }
 --- a/compiler/eval/vm_fibers/cstr.blood
 +++ b/compiler/eval/vm_fibers/cstr.blood
-@@ -4,6 +4,7 @@
+@@ -4,6 +4,9 @@
  
  @derive(Copy)
  pub struct VmCStrOps {
++    web_take: Option<u32> = .None,
++    web_put: Option<u32> = .None,
 +    web_capture: Option<u32> = .None,
      cstr_static: Option<u32> = Option<u32>.None,
      cstr_len: Option<u32> = Option<u32>.None,
      cstr_to_str: Option<u32> = Option<u32>.None,
-@@ -47,7 +48,8 @@
+@@ -47,7 +50,10 @@
  /// Whether the VM handles this runtime call in place of its native body.
  @inline
  pub fn cstr_is_op(fib: Fibers, func: u32) -> bool {
 -    (fib.cstr_ops.cstr_static is .Some(s) && s == func)
 +    (fib.cstr_ops.web_capture is .Some(w) && w == func)
++        || (fib.cstr_ops.web_take is .Some(w) && w == func)
++        || (fib.cstr_ops.web_put is .Some(w) && w == func)
 +        || (fib.cstr_ops.cstr_static is .Some(s) && s == func)
          || (fib.cstr_ops.cstr_len is .Some(n) && n == func)
          || (fib.cstr_ops.cstr_to_str is .Some(t) && t == func)
          || (fib.cstr_ops.rt_alloc is .Some(a) && a == func)
-@@ -101,6 +103,16 @@
+@@ -101,6 +107,30 @@
  /// slab/class usable capacity (`str_usable_cap(cap)`) plus one native allocation via
  /// `heap_reserve` when `cap > 0`, recording it on `Val.Str.cap` so `StrPush` fits in place.
  pub fn cstr_host(fib: Fibers, func: u32, vals: Vec<Val>, dst: u32, mut f: EvalFrame, mut h: Heap, mut clk: EvalClock) -> bool fails { Trap, Gap } {
++    // A single property owns this heap. Move its actual harness cell through
++    // the provider so draws, rejects and shrinking share the VM's tape.
++    if fib.cstr_ops.web_take is .Some(w) && w == func {
++        if vals.len() != 0 || h.web_tape is .Unit { fail Gap { what: "property tape unavailable" } }
++        let tape = std.mem.replace(mut h.web_tape, .Unit)
++        eval_set(mut f, dst, move tape)?
++        return true
++    }
++    if fib.cstr_ops.web_put is .Some(w) && w == func {
++        if vals.len() != 1 || !(h.web_tape is .Unit) || !(vals[0] is .Cell) { fail Gap { what: "invalid property tape" } }
++        h.web_tape = vals[0].clone()
++        eval_set(mut f, dst, move .Unit)?
++        return true
++    }
 +    if fib.cstr_ops.web_capture is .Some(w) && w == func {
 +        if vals.len() != 1 { fail Gap { what: "invalid guest output call" } }
 +        let count = heap_buf_len(h, vals[0])?
@@ -75,3 +102,21 @@
      if fib.cstr_ops.str_with_capacity is .Some(sw) && sw == func {
          if vals.len() != 2 { return false }
          let cap = eval_bits(vals[0])?
+--- a/compiler/eval/value/gc.blood
++++ b/compiler/eval/value/gc.blood
+@@ -1043,6 +1043,7 @@
+ 
+     heap_gc_mark_frame(f, mut marked, mut work)
+     heap_gc_mark_frame(extra_f, mut marked, mut work)
++    heap_gc_mark_val(h.web_tape, mut marked, mut work)
+     heap_gc_mark_val(extra_a, mut marked, mut work)
+     heap_gc_mark_val(extra_b, mut marked, mut work)
+     for r in stack { heap_gc_mark_frame(r.caller, mut marked, mut work) }
+@@ -1364,6 +1365,7 @@
+ 
+     heap_gc_rewrite_frame(mut f, cell_map)
+     heap_gc_rewrite_frame(mut extra_f, cell_map)
++    heap_gc_rewrite_val_in(mut h.web_tape, cell_map)
+     heap_gc_rewrite_val_in(mut extra_a, cell_map)
+     heap_gc_rewrite_val_in(mut extra_b, cell_map)
+     for r in mut stack { heap_gc_rewrite_frame(mut r.caller, cell_map) }

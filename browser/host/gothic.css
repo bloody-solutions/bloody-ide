@@ -533,7 +533,7 @@ body[data-colour='blood dracula'] {
 /* Use the unmodified illustration whenever motion is off. All moving
    parts belong to the empty editor, so opening a file retires them. */
 @media (prefers-reduced-motion: no-preference) {
-  body[data-colour='blood dracula'].haunted:not(.zen) #empty:not([hidden]) .citadel {
+  body[data-colour='blood dracula'].haunted #empty:not([hidden]) .citadel {
     /* A soft rim follows the moon, leaving the spire in silhouette. */
     &::after {
       content: '';

@@ -95,6 +95,20 @@ def verify(page):
     page.check('input[data-pref="motion"]')
     page.click('#modal [data-act="dismiss"]')
     scene_motion(page, True)
+
+    # Focus mode resizes the welcome screen. The same animations must keep
+    # advancing in both directions, without disappearing or restarting.
+    for focused in (True, False):
+        page.evaluate("""() => {
+            window.sceneClocks = document.querySelector('.citadel')
+                .getAnimations({subtree: true}).map(a => [a, a.currentTime]);
+        }""")
+        page.click('#tabTools [data-act="zen"]')
+        assert page.locator("body").evaluate("b => b.classList.contains('zen')") == focused
+        scene_motion(page, True)
+        page.wait_for_function("""() => window.sceneClocks.every(([a, t]) =>
+            a.playState === 'running' && a.currentTime > t)""", timeout=2500)
+
     page.click('#empty [data-act="quick"]')
     page.fill("#filter", "catalog")
     page.keyboard.press("Enter")

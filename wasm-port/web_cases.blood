@@ -1,0 +1,50 @@
+
+/// Format only the runner's public result. In particular, keep the full u64
+/// seed as text so a browser cannot round it to a JS Number.
+@derive(std.Json)
+priv struct WebCases {
+    status: str
+    ran: u64
+    property: bool
+    detail: str
+    seed: str
+    original: str
+    reduced: str
+    probes: u64
+    limit: u64
+}
+
+pub fn web_cases(std_files: Vec<(str, str)>, source: str, entry: str, caps: u32) -> str fails { blood.drive.WebIssue, blood.drive.CloseFault, NotFound, blood.Unsupported, blood.Rejected, blood.eval.Gap } {
+    let debug = blood.eval.web_debug(false)
+    let prep = provide { std.sim.SimDisk } {
+        provide { std.sys.SimFs, std.sys.Process.Test } {
+            web_k2_prepare_in(std_files, source, entry, mut debug, caps, true)?
+        }
+    }
+    let closed = web_k2_close(mut prep.k2.answers, prep.link)?
+    // Use the canonical singleton dispatcher, seeded argument ABI, rejection
+    // loop and ShortLex shrinker. The browser worker supplies the wall clock.
+    let policy = blood.runner.TestPolicy {
+        engine: .Vm, trusted_tape: true
+        prop_shrink_probes: .Some(blood.runner.PROP_SHRINK_MAX_PROBES)
+    }
+    let selected = try {
+        blood.runner.resolve_selected_test(entry, prep.entry_id, closed.target, prep.link, policy, .Default { ms: 0 }, prep.prop)?
+    } catch {
+        blood.runner.TestUnavailable { why, .. } => fail blood.eval.Gap { what: why }
+    }
+    let result = blood.runner.observe_selected_vm(closed, selected, policy)
+    let status = match result.stop {
+        .Complete => "pass"
+        .Skipped => "skip"
+        .Gap => "gap"
+        _ => "fail"
+    }
+    let seed = if result.seed is .Some(n) { "$n" } else { "" }
+    let json = std.json.encode(WebCases {
+        status, ran: result.ran, property: prep.prop is .Some, detail: result.detail
+        seed, original: result.original, reduced: result.reduced
+        probes: result.probes, limit: result.probe_limit
+    })
+    "cases:$json"
+}

@@ -183,7 +183,7 @@ export function sourceIndex(file, src, tokens, local = false) {
   const code = fragments.join('');
   const offsets = [0];
   for (let i = src.indexOf('\n'); i >= 0; i = src.indexOf('\n', i + 1)) offsets.push(i + 1);
-  function symbol(name, kind, pos, signature, description, extra = {}) {
+  function symbol(name, kind, pos, signature, description, extra = {}, relation) {
     let lo = 0,
       hi = offsets.length;
     while (lo + 1 < hi) {
@@ -199,7 +199,8 @@ export function sourceIndex(file, src, tokens, local = false) {
       file,
       line: lo + 1,
       signature: norm(signature),
-      description: description || docs(src, pos),
+      description: description || (relation ? relation.label + relation.name + '.' : ''),
+      relation: description ? undefined : relation,
       ...extra,
     };
   }
@@ -218,8 +219,9 @@ export function sourceIndex(file, src, tokens, local = false) {
             'parameter',
             pos,
             name + ': ' + type,
-            docs(src, pos, true) || 'Parameter of ' + owner + '.',
+            docs(src, pos, true),
             { type, from: scope[0], to: scope[1] },
+            { label: 'Parameter of ', name: owner, kind: 'function' },
           ),
         );
       } else {
@@ -229,8 +231,9 @@ export function sourceIndex(file, src, tokens, local = false) {
             'property',
             pos,
             owner + '.' + name + ': ' + type,
-            docs(src, pos, true) || 'Field of ' + owner + '.',
+            docs(src, pos, true),
             { type, owner },
+            { label: 'Field of ', name: owner, kind: 'type' },
           ),
         );
       }
@@ -298,8 +301,9 @@ export function sourceIndex(file, src, tokens, local = false) {
                 'enum',
                 at,
                 name + '.' + src.slice(at, finish),
-                docs(src, at, true) || 'Variant of ' + name + '.',
+                docs(src, at, true),
                 { owner: name, type: name },
+                { label: 'Variant of ', name, kind: 'type' },
               ),
             );
           }
@@ -317,11 +321,15 @@ export function sourceIndex(file, src, tokens, local = false) {
         extra.typeParams.push(param);
         if (local)
           out.locals.push(
-            symbol(param, 'type', arg.pos, arg.text, 'Type parameter of ' + qualified + '.', {
-              typeParameter: true,
-              from: after,
-              to: scopeEnd,
-            }),
+            symbol(
+              param,
+              'type',
+              arg.pos,
+              arg.text,
+              '',
+              { typeParameter: true, from: after, to: scopeEnd },
+              { label: 'Type parameter of ', name: qualified, kind: k === 'fn' ? 'function' : 'type' },
+            ),
           );
       }
     }

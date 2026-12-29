@@ -94,13 +94,17 @@ async function run(data) {
       postMessage({ type: 'compiler', module: mod });
     } catch {}
   }
+  // Keep the property library out of the usual edit/check loop. An inline
+  // property still needs its resolver hooks when compiling the main entry.
+  const library = GUEST_STD + (mode === 'test' || /\b(?:prop|Tape|Draw|Gen)\b/.test(input.source)
+    ? GUEST_TAPE : '');
   if (mode === 'test') {
     engine('Blood WASM', 'Blood 0.0.26 · tests', 'Testing');
-    return runBloodTests(data, host, mod, GUEST_STD);
+    return runBloodTests(data, host, mod, library);
   }
   engine('Blood WASM', 'Blood 0.0.26 · ' + input.entry, mode === 'check' ? 'Checking' : 'Compiling');
-  if (mode === 'debug') return debugBlood(input, host, mod, GUEST_STD, data.breakpoints);
-  const reply = invokeBlood(mod, input.source, input.entry, mode === 'check', GUEST_STD);
+  if (mode === 'debug') return debugBlood(input, host, mod, library, data.breakpoints);
+  const reply = invokeBlood(mod, input.source, input.entry, mode === 'check', library);
   return printReply(reply, host, input.units);
 }
 onmessage = async ({ data }) => {

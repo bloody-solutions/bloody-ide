@@ -46,3 +46,11 @@ pub fn std.i16.to_i64(x: i16) -> i64 = @intrinsic("cast")
 impl std.Show for i16 { fn show(x: i16, mut out: str) { std.text.push_i64(mut out, std.i16.to_i64(x)) } }
 pub fn std.i32.to_i64(x: i32) -> i64 = @intrinsic("cast")
 impl std.Show for i32 { fn show(x: i32, mut out: str) { std.text.push_i64(mut out, std.i32.to_i64(x)) } }
+pub fn std.u64.to_i64(x: u64) -> i64 = @intrinsic("cast")
+pub fn std.u64.to_u8(x: u64) -> u8 = @intrinsic("cast")
+pub fn std.u64.to_u16(x: u64) -> u16 = @intrinsic("cast")
+pub fn std.u64.to_u32(x: u64) -> u32 = @intrinsic("cast")
+pub fn std.i64.to_i8(x: i64) -> i8 = @intrinsic("cast")
+pub fn std.i64.to_i16(x: i64) -> i16 = @intrinsic("cast")
+pub fn std.i64.to_i32(x: i64) -> i32 = @intrinsic("cast")
+pub fn std.text.from_scalar(c: u32) -> str = @intrinsic("str_from_char")
