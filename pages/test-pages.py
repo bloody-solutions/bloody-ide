@@ -25,6 +25,7 @@ from test_editor_zoom import exercise as check_zoom
 from test_mismatch import exercise as check_mismatch
 from test_navigation import exercise as check_navigation
 from test_rename import exercise as check_rename
+from test_tabs import check_touch_icons
 
 
 @contextmanager
@@ -170,6 +171,7 @@ def main():
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM") or None)
         try:
             exercise(browser, url)
+            check_touch_icons(browser, url)
             for check in (
                 check_zoom, check_navigation, check_auto, check_mismatch,
                 check_rename, check_format, check_format_scope,

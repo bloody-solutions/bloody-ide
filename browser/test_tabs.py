@@ -180,6 +180,26 @@ def check_edges(page):
     print("Crowded strip scrolled and reordered at both edges.", flush=True)
 
 
+def check_touch_icons(browser, url):
+    page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True,
+                            has_touch=True, device_scale_factor=2, reduced_motion="reduce")
+    try:
+        page.goto(url)
+        strip = page.locator("#tabs")
+        drop = strip.locator(".tab.active svg.drop")
+        expect(drop).to_be_visible()
+        page.evaluate("document.fonts.ready")
+        # The extra touch padding should enlarge the handle without scaling the artwork.
+        handle = drop.bounding_box()
+        padded = strip.screenshot()
+        page.add_style_tag(content="#tabs .tab svg.drop { padding: 0 !important; margin: 0 !important }")
+        icon = drop.bounding_box()
+        assert handle["width"] > icon["width"] and handle["height"] > icon["height"]
+        assert strip.screenshot() == padded, "Touch padding changed the visible tab icons"
+    finally:
+        page.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("html", type=Path, nargs="?", default=ROOT / "Bloide.html")
@@ -198,6 +218,7 @@ def main():
             check_controls(page)
             check_edges(page)
             assert not errors, errors
+            check_touch_icons(browser, args.html.resolve().as_uri())
         finally:
             browser.close()
 

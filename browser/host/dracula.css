@@ -62,7 +62,8 @@ body[data-colour='blood dracula'] :is(.srcFolder, .testFolder) {
   fill: #44384c44;
 }
 body[data-colour='blood dracula'] svg.drop {
-  background: var(--vial) center/contain no-repeat;
+  /* The extra padding on touch screens is only for dragging tabs. */
+  background: var(--vial) center/contain no-repeat content-box;
   image-rendering: pixelated;
 }
 body[data-colour='blood dracula'] svg.drop path {
