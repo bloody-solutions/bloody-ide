@@ -360,8 +360,21 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
             stop();
           }
         });
-    } else job.worker.postMessage(message);
+    } else {
+      if (job.wasm) watch(job);
+      job.worker.postMessage(message);
+    }
     read().view?.focus();
+  }
+  function watch(job) {
+    clearTimeout(job.timer);
+    job.timer = setTimeout(() => {
+      if (job === session)
+        receive(job, {
+          type: 'failure',
+          text: 'Stopped after 60 seconds. Check the connection or try a smaller project.',
+        });
+    }, 60000);
   }
   function receive(job, data) {
     if (job !== session) return;
@@ -373,15 +386,8 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
         runtime.textContent = data.name;
         if (data.note) line(data.note);
         if (data.state) state(data.state, 'active');
-        clearTimeout(job.timer);
-        if (data.name !== 'Interpreter')
-          job.timer = setTimeout(() => {
-            if (job === session)
-              receive(job, {
-                type: 'failure',
-                text: 'Stopped after 60 seconds. Check the connection or try a smaller project.',
-              });
-          }, 60000);
+        job.wasm = data.name === 'Blood WASM';
+        if (data.name !== 'Interpreter') watch(job);
         break;
       case 'artifact': {
         const a = document.createElement('a');
@@ -401,6 +407,14 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
       case 'exit':
         finish(data.code);
         break;
+      case 'diagnostic': {
+        const problem = !job.changed && failureProblem(data, job.files);
+        if (problem) {
+          (job.problems ??= []).push(problem);
+          report(job.problems);
+        }
+        break;
+      }
       case 'failure': {
         // Never attach a late worker result to the next revision of the project.
         const at = !job.changed && failureProblem(data, job.files);
@@ -419,6 +433,7 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
         state('Debugging', 'active');
         break;
       case 'pause':
+        clearTimeout(job.timer);
         job.pause = data;
         show();
         state('Paused · ' + data.path.split('/').pop() + ':' + data.line, 'paused');
@@ -511,7 +526,7 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
         text: event.message || 'Unable to start the offline runtime',
       });
     const { files, mode } = job;
-    const needsBlood = hasCompiler && (mode === 'run' || mode === 'check');
+    const needsBlood = hasCompiler && ['run', 'check', 'debug', 'test'].includes(mode);
     job.worker.postMessage({
       files,
       mode,
@@ -693,7 +708,7 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
       (token
         ? '<p>Run, Check and Test use the local Blood compiler. Debug builds a native executable with source locations and pause points. All commands work on a temporary copy of your workspace, including unsaved edits.</p>'
         : hasCompiler
-          ? '<p><b>Blood WASM</b> runs the Blood 0.0.26 compiler and VM in this tab. Run and Check use the entry point and local sources with a small standard library. Native libraries, external packages and system access need the Linux edition.</p><p>Debug, tests and interactive input use the Bloide interpreter. Export produces a standalone WebAssembly module for a subset of Blood. The terminal identifies the active engine.</p>'
+          ? '<p><b>Blood WASM</b> runs the Blood 0.0.26 compiler and VM in this tab. Run, Check and Debug use the project entry point. Run tests compiles each selected test in isolation. All four use the local sources and a small standard library. Native libraries, external packages and system access need the Linux edition.</p><p>Interactive console input in Run and the explicit Run with interpreter command use the Bloide interpreter. Export produces a standalone WebAssembly module for a subset of Blood. The terminal identifies the active engine.</p>'
           : '<p>This browser build uses a limited interpreter. Open the Linux edition for the full compiler and native debugger.</p>') +
         '<p>Click a line number or press F9 to set a breakpoint. Start or continue with F5. With no breakpoint the debugger pauses on the first executable line. Step over with F10, into with F11 and out with Shift+F11.</p>' +
         '<p>Only run native projects you trust. They use your local permissions. Offline builds need your project dependencies available locally.</p>',

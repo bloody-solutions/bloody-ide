@@ -39,13 +39,37 @@ def layout(page, width, height):
     assert not missing, (width, missing)
 
 
+def scene_motion(page, active):
+    scene = page.locator("#empty .citadel")
+    names = scene.evaluate("e => e.getAnimations({subtree: true}).map(a => a.animationName)")
+    if not active:
+        assert not names, names
+        return
+    assert names.count("wingbeat") == 3 and names.count("candlelight") == 4, names
+    assert "blood-moon" in names, names
+    # Each bat must clip its strip to a single frame, even on a narrow phone.
+    assert scene.locator(".bat").evaluate_all("""bats => bats.every(b => {
+        const frame = parseFloat(getComputedStyle(b, '::before').height) / 8;
+        return frame > 0 && Math.abs(frame - b.clientHeight) <= 1 &&
+            Math.abs(b.clientWidth * 0.8 - b.clientHeight) <= 1;
+    })""")
+
+
 def verify(page):
+    page.emulate_media(reduced_motion="no-preference")
     expect(page.locator("#diagnostics")).to_have_text("Syntax OK")
+    scene_motion(page, False)
     for _ in range(page.locator("#tabs .tab").count()):
         page.locator("#tabs .tab.active .close").click()
     expect(page.locator("#empty")).to_be_visible()
     for size in [(1440, 900), (1181, 770), (1024, 740), (844, 700), (390, 800)]:
         layout(page, *size)
+        scene_motion(page, True)
+
+    page.emulate_media(reduced_motion="reduce")
+    expect(page.locator(".citadel")).to_be_visible()
+    scene_motion(page, False)
+    page.emulate_media(reduced_motion="no-preference")
 
     page.click(".phoneMenu")
     page.click('#pop [data-act="new"]')
@@ -64,11 +88,19 @@ def verify(page):
         page.click('#modal [data-act="dismiss"]')
         expect(page.locator("body")).to_have_attribute("data-colour", theme)
         layout(page, 1440, 900)
+        scene_motion(page, theme == "blood dracula")
+    page.click('#rail [data-act="settings"]')
+    page.uncheck('input[data-pref="motion"]')
+    scene_motion(page, False)
+    page.check('input[data-pref="motion"]')
+    page.click('#modal [data-act="dismiss"]')
+    scene_motion(page, True)
     page.click('#empty [data-act="quick"]')
     page.fill("#filter", "catalog")
     page.keyboard.press("Enter")
     expect(page.locator("#tabs .active")).to_contain_text("catalog.blood")
     expect(page.locator("#empty")).to_be_hidden()
+    scene_motion(page, False)
 
 
 if __name__ == "__main__":

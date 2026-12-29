@@ -2,10 +2,10 @@ namespace blood.drive
 
 /// Type evidence and source coordinates must be read before the query closes.
 /// Host paths never enter the compiler. /partN identifies the input unit.
-pub struct WebTypeMismatch { pub item: str, pub detail: str }
+pub struct WebIssue { pub item: str, pub code: str, pub detail: str }
 
 @derive(std.Json)
-priv struct WebTypeEvidence {
+priv struct WebEvidence {
     expected: str = ""
     found: str = ""
     file: str = ""
@@ -14,14 +14,14 @@ priv struct WebTypeEvidence {
     detail: str = ""
 }
 
-pub fn web_type_mismatch(mut cs: blood.query.QuerySession, sites: ImportSites,
-    member: blood_core.DefId, item: str, diag: blood.Diag) -> WebTypeMismatch
+pub fn web_issue(mut cs: blood.query.QuerySession, sites: ImportSites,
+    member: blood_core.DefId, item: str, diag: blood.Diag) -> WebIssue
     needs { std.sys.Fs }
 {
     let contexts = query_issue_contexts(mut cs, sites)
     let ctx = contexts.get_cloned(member)
     let names = blood.diag.ctx_names(ctx)
-    let evidence = WebTypeEvidence {}
+    let evidence = WebEvidence {}
     // As in diag_mismatch_clause, the last two types are expected, found.
     // A single type is always the offending one. Preserve unknown spellings.
     for arg in diag.args {
@@ -41,5 +41,5 @@ pub fn web_type_mismatch(mut cs: blood.query.QuerySession, sites: ImportSites,
         evidence.lo = span.byte_lo ?? 0u32
         evidence.hi = span.byte_hi ?? 0u32
     }
-    WebTypeMismatch { item: item.clone(), detail: std.json.encode(evidence) }
+    WebIssue { item: item.clone(), code: blood.code_name(diag.code), detail: std.json.encode(evidence) }
 }

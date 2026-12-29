@@ -1,6 +1,8 @@
 // Compilation and execution stay on this worker. Only the packaged WASM
 // compiler asset is fetched. The editor can stop any job by terminating it.
 import { execute, parseProject } from './offline.js';
+import { debugBlood } from './wasm-debug.js';
+import { runBloodTests } from './wasm-tests.js';
 import { compileWasm } from './to-wasm.js';
 import { loadCompiler, invokeBlood, printReply, projectSources, readsInput } from './compiler.js';
 let waiting = null,
@@ -21,7 +23,23 @@ function request(message) {
     postMessage(message);
   });
 }
+function diagnostic(e, type = 'failure') {
+  postMessage({
+    type,
+    text: e?.message ?? String(e),
+    path: e?.path,
+    line: e?.line,
+    from: e?.from,
+    to: e?.to,
+    missingEntry: e?.missingEntry,
+    unbound: e?.unbound,
+    mismatch: e?.mismatch,
+  });
+}
 const host = {
+  diagnostic(e) {
+    diagnostic(e, 'diagnostic');
+  },
   output(text, stream = 'stdout') {
     text = String(text);
     written += text.length;
@@ -52,9 +70,9 @@ async function run(data) {
     postMessage({ type: 'artifact', bytes }, [bytes.buffer]);
     return 0;
   }
-  const input = data.compiler ? projectSources(files, entry) : null;
+  const input = data.compiler && mode !== 'test' ? projectSources(files, entry) : null;
   const interactive = input && mode === 'run' && readsInput(input.units);
-  if (!data.compiler || mode === 'debug' || mode === 'test' || mode === 'interpret' || interactive) {
+  if (!data.compiler || mode === 'interpret' || interactive) {
     engine(
       'Interpreter',
       interactive
@@ -76,7 +94,12 @@ async function run(data) {
       postMessage({ type: 'compiler', module: mod });
     } catch {}
   }
+  if (mode === 'test') {
+    engine('Blood WASM', 'Blood 0.0.26 · tests', 'Testing');
+    return runBloodTests(data, host, mod, GUEST_STD);
+  }
   engine('Blood WASM', 'Blood 0.0.26 · ' + input.entry, mode === 'check' ? 'Checking' : 'Compiling');
+  if (mode === 'debug') return debugBlood(input, host, mod, GUEST_STD, data.breakpoints);
   const reply = invokeBlood(mod, input.source, input.entry, mode === 'check', GUEST_STD);
   return printReply(reply, host, input.units);
 }
@@ -95,16 +118,6 @@ onmessage = async ({ data }) => {
     postMessage({ type: 'exit', code: code ?? 0 });
   } catch (e) {
     flush();
-    postMessage({
-      type: 'failure',
-      text: e?.message ?? String(e),
-      path: e?.path,
-      line: e?.line,
-      from: e?.from,
-      to: e?.to,
-      missingEntry: e?.missingEntry,
-      unbound: e?.unbound,
-      mismatch: e?.mismatch,
-    });
+    diagnostic(e);
   }
 };

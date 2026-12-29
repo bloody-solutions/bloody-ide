@@ -48,4 +48,23 @@ const shrine = enamel(
   <path d="M2 14V8h7M33 8h7v6M2 34v5h6M34 39h6v-5" stroke="#e0b174"/>
   ${jewel(21, 5, 0.58)}${jewel(21, 41, 0.58)}`,
 );
-export const gothic = { divider, wing, blade, shrine };
+// The outer wing trails the wrist on the upstroke. Mirror each pose and
+// pack the eight silhouettes into a single strip at build time.
+const poses = [
+  'M2 4Q13 -21 20 -24L34 -36Q30 -24 33 -13Q26 -16 25 -6Q16 -9 14 2Q9 0 3 10Z',
+  'M2 3Q13 -15 26 -18L45 -24Q38 -15 38 -7Q30 -11 29 -2Q20 -6 16 4Q10 1 3 10Z',
+  'M2 3Q15 -11 29 -10L49 -7Q42 -3 39 5Q33 -1 28 6Q22 0 16 7Q11 3 3 10Z',
+  'M2 1Q18 -6 28 3L45 22Q35 16 32 19Q28 11 22 15Q19 8 13 12Q10 6 3 10Z',
+  'M2 0Q15 0 22 11L30 35Q24 27 19 29Q20 21 14 21Q14 15 9 16L3 9Z',
+  'M2 0Q13 -4 22 6L34 30Q26 23 22 25Q21 17 16 18Q15 12 10 14L3 10Z',
+  'M2 2Q17 -14 27 -6L44 9Q34 7 31 13Q26 6 22 11Q16 5 13 10L3 10Z',
+  'M2 3Q14 -19 24 -19L42 -19Q35 -13 35 -5Q27 -10 26 0Q19 -4 15 5Q10 2 3 10Z',
+];
+const bat = enamel(
+  100,
+  80 * poses.length,
+  poses.map((d, i) => `<g transform="translate(50 ${40 + i * 80})" fill="#06020a">
+    <path d="${d}"/><path d="${d}" transform="scale(-1 1)"/>
+    <path d="M-5 -7L-1 -3H1L5 -7L4 0Q9 6 0 14Q-9 6 -4 0Z"/></g>`).join(''),
+);
+export const gothic = { divider, wing, blade, shrine, bat };

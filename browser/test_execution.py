@@ -91,8 +91,13 @@ def check_debugger(page):
     expect(state).to_contain_text("math.blood:7")
     expect(paused).to_contain_text("let seconds = km / speed")
     key.press("Shift+F11")
-    expect(state).to_contain_text("main.blood:16")
-    expect(paused).to_contain_text("TravelTime {")
+    # The VM computes field values before constructing the record.
+    if page.locator(".runtime-badge").inner_text() == "Blood WASM":
+        expect(state).to_contain_text("main.blood:17")
+        expect(paused).to_contain_text("hours: total / 3600")
+    else:
+        expect(state).to_contain_text("main.blood:16")
+        expect(paused).to_contain_text("TravelTime {")
     expect(locals_panel.get_by_text("193", exact=True)).to_be_visible()
 
     # With the breakpoint still enabled, Continue must pause on the next planet.

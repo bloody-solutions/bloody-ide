@@ -32,7 +32,9 @@ if (process.env.BLOIDE_COMPILER) {
   const mod = await WebAssembly.compile(raw);
   if (
     WebAssembly.Module.imports(mod).length ||
-    !WebAssembly.Module.exports(mod).some((x) => x.name === 'bloide_run')
+    !['bloide_run', 'bloide_tests', 'bloide_resume'].every((name) =>
+      WebAssembly.Module.exports(mod).some((x) => x.name === name && x.kind === 'function'),
+    )
   )
     throw Error('Expected the self-contained Bloide port of Blood');
   const packed = gzipSync(raw, { level: 9 });
@@ -89,7 +91,7 @@ css +=
     .replace('%CITADEL%', fs.readFileSync('citadel.webp').toString('base64'))
     .replace('%BLACKLETTER%', font('@fontsource/unifrakturcook/files/unifrakturcook-latin-700-normal'))
     .replace(
-      /%(POOL|RIBBON|DIVIDER|WING|BLADE|SHRINE|FORTRESS|VIAL|REST|BEAT|CREST|FLOCK)%/g,
+      /%(POOL|RIBBON|DIVIDER|WING|BLADE|SHRINE|FORTRESS|VIAL|REST|BEAT|CREST|FLOCK|BAT)%/g,
       (_, name) => art[name.toLowerCase()],
     );
 const licences = [

@@ -1,0 +1,55 @@
+namespace bloide_wasm
+
+@derive(std.Json)
+priv struct WebTest {
+    ns: str = ""
+    name: str = ""
+    lo: u32
+    hi: u32
+    skip: bool = false
+    parameterised: bool = false
+    issue: str = ""
+}
+
+/// Discover only actual declarations, using Blood's own decoded names and
+/// lexical namespaces. Spans are UTF-8 byte offsets within one source unit.
+priv fn discover(src: str) -> Vec<WebTest> {
+    let tree = blood.parse(src) catch {
+        blood.Rejected { diags } => {
+            for diag in diags {
+                if diag.site is blood.Site.Text { lo, hi } {
+                    let msg = "Syntax error"
+                    for arg in diag.args {
+                        if arg is blood.DiagArg.Word { text } { msg = text.clone() }
+                    }
+                    return [WebTest { lo, hi, issue: move msg }]
+                }
+            }
+            return [WebTest { lo: 0, hi: 0, issue: "Syntax error" }]
+        }
+    }
+    let rows: Vec<WebTest> = []
+    for item in tree.items {
+        let blood.SurfaceItemKind.Test { params, is_prop, .. } = item.kind else { continue }
+        let skipped = false
+        for attr in item.attrs {
+            if attr.path == "skip" { skipped = true }
+        }
+        rows.push(WebTest {
+            ns: item.ns.clone(), name: item.name.clone()
+            lo: item.name_span.lo, hi: item.name_span.hi
+            skip: skipped, parameterised: is_prop || params.len() != 0
+        })
+    }
+    move rows
+}
+
+@export("bloide_tests")
+pub fn test_list(bytes: [u8], mut out: [u8]) -> u32 {
+    let src = std.text.from_utf8_slice(bytes) ?? { return 0 }
+    let report = std.json.encode(discover(src))
+    if report.len() <= out.len() {
+        for i in 0..report.len() { out[i] = report.byte(i) }
+    }
+    report.len().to_u32()
+}

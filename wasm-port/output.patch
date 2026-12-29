@@ -1,10 +1,11 @@
 --- a/compiler/eval/value.blood
 +++ b/compiler/eval/value.blood
-@@ -103,6 +103,7 @@
+@@ -103,6 +103,8 @@
  
  /// `olders` and `byte_olders` hold, per bank, older fixed prefixes still reading it (strictly increasing length, shortest first).
  pub struct Heap {
 +    pub web_output: Vec<u8> = [],
++    pub web_written: u64 = 0,
      priv cells: Vec<HeapEntry>, priv banks: Vec<Vec<Val>>, priv olders: Vec<Vec<CellId>>,
      priv caps: Vec<Option<u64>>, priv bytes: Vec<Vec<u8>> = [], priv byte_newest: Vec<CellId> = [],
      priv byte_olders: Vec<Vec<CellId>> = [],
@@ -57,16 +58,17 @@
          || (fib.cstr_ops.cstr_len is .Some(n) && n == func)
          || (fib.cstr_ops.cstr_to_str is .Some(t) && t == func)
          || (fib.cstr_ops.rt_alloc is .Some(a) && a == func)
-@@ -101,6 +103,15 @@
+@@ -101,6 +103,16 @@
  /// slab/class usable capacity (`str_usable_cap(cap)`) plus one native allocation via
  /// `heap_reserve` when `cap > 0`, recording it on `Val.Str.cap` so `StrPush` fits in place.
  pub fn cstr_host(fib: Fibers, func: u32, vals: Vec<Val>, dst: u32, mut f: EvalFrame, mut h: Heap, mut clk: EvalClock) -> bool fails { Trap, Gap } {
 +    if fib.cstr_ops.web_capture is .Some(w) && w == func {
 +        if vals.len() != 1 { fail Gap { what: "invalid guest output call" } }
 +        let count = heap_buf_len(h, vals[0])?
-+        if count > 1048576u64 - h.web_output.len() { fail Gap { what: "guest output exceeds 1 MiB" } }
++        if count > 1048576u64 - h.web_written { fail Gap { what: "guest output exceeds 1 MiB" } }
 +        let bytes = heap_read_bytes(h, vals[0], 0, count)?
 +        eval_set(mut f, dst, move .Unit)?
++        h.web_written += count
 +        h.web_output.append_move(move bytes)
 +        return true
 +    }

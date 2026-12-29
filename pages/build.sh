@@ -11,8 +11,8 @@ if [[ -n "${1:-}" ]]; then
   compiler="$(realpath "$1")"
 else
   compiler="$stage/blood.wasm"
-  gzip -dc wasm-port/blood-0.0.26-9b39fe4776a4.wasm.gz > "$compiler"
-  echo "9b39fe4776a4b112181ad9fc07f1397269a3b126c056489e9c484fd399e98b0b  $compiler" | sha256sum -c -
+  gzip -dc wasm-port/blood-0.0.26-a6461a1c96e0.wasm.gz > "$compiler"
+  echo "a6461a1c96e0f094ec8fa390660673dea62bb6bc7fee494e6d11b364b1c181fd  $compiler" | sha256sum -c -
 fi
 (
   cd browser/host

@@ -1,6 +1,8 @@
 """Generate a local build tree from a clean Blood v0.0.26 checkout."""
 from pathlib import Path
 import sys, shutil
+from debug import instrument, map_sources
+from test_entry import adapt_tests
 here = Path(__file__).parent.resolve()
 up = Path(sys.argv[1]).resolve()
 tree = Path(sys.argv[2]).resolve()
@@ -30,16 +32,19 @@ h=h.replace(op,r'''let units = source.split("\0")
 # Resolve diagnostics while the compiler still owns its names and source maps.
 anchor='first_fault = .Some(blood.drive_core.Fault'
 assert h.count(anchor)==1
-h=h.replace(anchor, """if f.why is blood.drive.Why.Rejected { diags } && diags.len() != 0 && diags[0].code is blood.Code.TypeMismatch {
-                        fail blood.drive.web_type_mismatch(mut cs, sites, issue.member, item, diags[0])
+h=h.replace(anchor, """if f.why is blood.drive.Why.Rejected { diags } && diags.len() != 0 &&
+                        (diags[0].code is blood.Code.TypeMismatch || diags[0].code is blood.Code.TraitImpl ||
+                         diags[0].code is blood.Code.MovedReadParam || diags[0].code is blood.Code.UseAfterMove ||
+                         diags[0].code is blood.Code.NonExhaustiveMatch) {
+                        fail blood.drive.web_issue(mut cs, sites, issue.member, item, diags[0])
                     }
                     """+anchor)
-h=h.replace("blood.drive.CloseFault, NotFound", "blood.drive.WebTypeMismatch, blood.drive.CloseFault, NotFound")
+h=h.replace("blood.drive.CloseFault, NotFound", "blood.drive.WebIssue, blood.drive.CloseFault, NotFound")
 shutil.copyfile(here/'web_issues.blood',tree/'compiler/drive/web_issues.blood')
-(tree/'compiler/check/web_host.blood').write_text(h)
+(tree/'compiler/check/web_host.blood').write_text(map_sources(h))
 d=portion('drive/defer_e2e_tests.blood','namespace blood.drive;', 'priv fn dfr_run_entry')
 d+= 'pub '+portion('drive/query_v2_tests.blood','fn evidence_request()', '\ntest "')
-(tree/'compiler/drive/web_host.blood').write_text(d.replace('link_test_main','web_link_main').replace('evidence_request()', 'web_request()'))
+(tree/'compiler/drive/web_host.blood').write_text(adapt_tests(d).replace('link_test_main','web_link_main').replace('evidence_request()', 'web_request()'))
 (tree/'compiler/eval/web_host.blood').write_text('''namespace blood.eval
 pub fn web_entry(m: compiler.BirModule) -> u32 fails { Gap } { eval_module_entry(m)? }
 pub fn web_string(h: Heap, v: Val) -> str fails { Gap } { heap_str_to_owned(h, v)? }
@@ -61,3 +66,6 @@ import subprocess
 for f in ['value.blood', 'vm_fibers.blood', 'vm_fibers/cstr.blood']:
     shutil.copyfile(up/'compiler/eval'/f,tree/'compiler/eval'/f)
 subprocess.run(['patch','-s','-p1','-i',str(here/'output.patch')],cwd=tree,check=True)
+
+shutil.copyfile(here/'test_list.blood',tree/'web/test_list.blood')
+instrument(up, tree)

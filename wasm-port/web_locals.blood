@@ -1,0 +1,108 @@
+namespace blood.eval
+
+@derive(std.Json)
+pub struct WebChild { pub name: str, pub value: str }
+
+@derive(std.Json)
+pub struct WebLocal { pub name: str, pub value: str, pub children: Vec<WebChild> = [] }
+
+priv fn web_label(name: str) -> str {
+    if name.len() <= 96 { return name.clone() }
+    let cut = std.text.floor_char_boundary(name, 93)
+    "${name[0..cut]}..."
+}
+
+/// Read only the active variant. The VM's preview renderer bounds strings and
+/// summarises any nested cells, so no recursive user data is walked here.
+priv fn web_fields(m: compiler.BirModule, h: Heap, v: Val, fields: Vec<compiler.BirField>,
+    tag: Option<u32>, label: str, mut local: WebLocal)
+{
+    let parts: Vec<str> = []
+    for i in 0..fields.len() {
+        if i >= 12 { parts.push("..."); break }
+        let child = if tag is .Some(k) {
+            (try heap_enum_at(h, v, k, i)).ok()
+        } else {
+            (try heap_record_at(h, v, i)).ok()
+        }
+        let .Some(item) = move child else { continue }
+        let name = if fields[i].name == "" { "$i" } else { web_label(fields[i].name) }
+        let value = trace_val_in(m, fields[i].ty, item, h, .Preview)
+        parts.push("$name: $value")
+        local.children.push(WebChild { name, value })
+    }
+    if parts.len() != 0 {
+        let body = std.text.join(parts, ", ")
+        local.value = "$label{ $body }"
+    } else if tag is .Some {
+        local.value = label.clone()
+    }
+}
+
+priv fn web_expand(m: compiler.BirModule, h: Heap, v: Val, raw_ty: u32, mut local: WebLocal) {
+    let ty = eval_unwrap_view_ty(m, raw_ty).to_u64()
+    if ty >= m.types.len() { return }
+    match m.types[ty] {
+        .Struct(def) => {
+            for row in m.structs {
+                if row.def == def {
+                    web_fields(m, h, v, row.fields, .None, "", mut local)
+                    return
+                }
+            }
+        }
+        .Enum(def) => {
+            let .Some(tag) = (try heap_enum_tag(h, v)).ok() else { return }
+            let k = tag.to_u64()
+            for row in m.enums {
+                if row.def == def && k < row.variants.len() {
+                    let label = if row.variants[k].name == "" { "#$tag" } else { web_label(row.variants[k].name) }
+                    web_fields(m, h, v, row.variants[k].fields, .Some(tag), label, mut local)
+                    return
+                }
+            }
+        }
+        _ => ()
+    }
+}
+
+/// A reused scalar slot can still contain the previous loop iteration.
+priv fn web_visible(scopes: compiler.SourceScopes, origin: u32, id: u64) -> bool {
+    if origin.to_u64() >= scopes.expr.len() || id >= scopes.parent.len() { return true }
+    let at = scopes.expr[origin.to_u64()].to_u64()
+    while at < scopes.parent.len() {
+        if at == id { return true }
+        let parent = scopes.parent[at].to_u64()
+        if parent >= at { break }
+        at = parent
+    }
+    false
+}
+
+/// Materialise a bounded view of the live VM slots, never evaluating a user
+/// expression or invoking a formatter supplied by the program being debugged.
+pub fn web_locals(m: compiler.BirModule, f: EvalFrame, h: Heap, source: compiler.UnitSource) -> Vec<WebLocal> {
+    let out: Vec<WebLocal> = []
+    let index = f.func.to_u64()
+    if index >= m.functions.len() { return out }
+    for k in 0..m.functions[index].function.slots.len() {
+        if k >= f.slots.len() || out.len() >= 24 { break }
+        if f.slots[k] is .Unit { continue }
+        let slot = m.functions[index].function.slots[k].clone()
+        // The compiler can lower a pattern binding (including a for item)
+        // to a temporary. Keep the slots with a real source binding.
+        if slot.kind is .Temp && slot.pres_local is .None { continue }
+        let id = (slot.pres_local ?? std.u32.MAX).to_u64()
+        if slot.kind is .Local || slot.kind is .Temp {
+            if slot.pres_local is .None || !web_visible(source.scopes, f.web_origin, id) { continue }
+        }
+        let name = if id < source.locals.len() && source.locals[id] != "" {
+            web_label(source.locals[id])
+        } else if slot.name != "" { web_label(slot.name) } else { "local$k" }
+        if name.starts_with("__fmt") { continue }
+        let local = WebLocal { name, value: trace_val_in(m, slot.ty, f.slots[k], h, .Preview) }
+        if f.slots[k] is .Cell { web_expand(m, h, f.slots[k], slot.ty, mut local) }
+        out.push(move local)
+    }
+    out
+}

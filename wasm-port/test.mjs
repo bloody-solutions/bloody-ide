@@ -36,6 +36,23 @@ for (const check of [false, true])
     'false',
     check,
   );
+// The VM and the background checker must point at the same expression,
+// even if a generic body lives in a separate unit after non-ASCII text.
+const ownership = app + '// 🩸\nfn take<T>(move x: T) -> T {\n    let saved = move x\n    x\n}';
+const broken = app + 'fn main() -> i32 { take(1i32) }\0' + ownership;
+for (const check of [false, true]) {
+  const raw = run(broken, check);
+  assert.throws(() => printReply(raw, {}, [
+    { path: 'src/main.blood', text: broken.split('\0')[0] },
+    { path: 'src/owner.blood', text: ownership },
+  ]), (error) => {
+    assert.match(error.message, /use_after_move/);
+    assert.equal(error.path, 'src/owner.blood');
+    assert.equal(error.line, 5);
+    assert.equal(ownership.slice(error.from, error.to), 'x');
+    return true;
+  });
+}
 const split = projectSources([
   { path: 'src/main.blood', text: app + 'fn main() -> u64 { twice(11) }' },
   { path: 'src/helper.blood', text: app + 'fn twice(n: u64) -> u64 { n*2 }' },

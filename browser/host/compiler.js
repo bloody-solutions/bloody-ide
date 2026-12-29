@@ -1,14 +1,23 @@
 import { tokens } from './offline.js';
-import { applicationSource } from './source-path.js';
+import { applicationSource, isSource } from './source-path.js';
 
 // One WebAssembly.Module may be shared between Runs. Each job instantiates
 // a fresh VM with private memory, a simulated disk and a step budget.
 const encode = new TextEncoder();
 const decode = new TextDecoder('utf-8', { fatal: true });
 
+export function instantiateCompiler(mod) {
+  const instance = new WebAssembly.Instance(mod, {});
+  instance.exports.__wasm_call_ctors?.();
+  return instance;
+}
+
 export function invokeBlood(mod, text, entry, check = false, library = '') {
-  const wasm = new WebAssembly.Instance(mod, {}).exports;
-  wasm.__wasm_call_ctors?.();
+  return compilerSession(mod).start(text, entry, check ? 1 : 0, library);
+}
+
+export function compilerSession(mod) {
+  const wasm = instantiateCompiler(mod).exports;
   function put(value) {
     const bytes = encode.encode(value);
     const ptr = wasm.blood_alloc(Math.max(bytes.length, 1), 16) >>> 0;
@@ -16,16 +25,27 @@ export function invokeBlood(mod, text, entry, check = false, library = '') {
     new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
     return [ptr, bytes.length];
   }
-  const input = put(text);
-  const target = put(entry);
-  const lib = put(library);
-  const limit = 1048576 + 256;
+  const limit = 2 * 1024 * 1024;
   const output = wasm.blood_alloc(limit, 16) >>> 0;
   if (!output) throw Error('Blood WASM output buffer unavailable.');
-  const written = wasm.bloide_run(...input, ...target, Number(check), output, limit, ...lib) >>> 0;
-  if (!written || written > limit)
-    throw Error('Blood WASM returned no result or exceeded its output limit.');
-  return decode.decode(new Uint8Array(wasm.memory.buffer, output, written));
+  function read(written) {
+    if (!written || written > limit)
+      throw Error('Blood WASM returned no result or exceeded its output limit.');
+    return decode.decode(new Uint8Array(wasm.memory.buffer, output, written));
+  }
+  return {
+    start(text, entry, mode, library) {
+      return read(wasm.bloide_run(...put(text), ...put(entry), mode, output, limit, ...put(library)));
+    },
+    resume(handle, command) {
+      const [ptr, len] = put(JSON.stringify(command));
+      try {
+        return read(wasm.bloide_resume(handle, ptr, len, output, limit));
+      } finally {
+        wasm.blood_free(ptr, len);
+      }
+    },
+  };
 }
 
 export async function loadCompiler(url) {
@@ -44,8 +64,9 @@ export async function loadCompiler(url) {
 
 // Select local source units. Only the trusted build, never a project file,
 // supplies library text for the compiler's separate .Std package.
-export function projectSources(files, entry) {
-  const units = files.filter(({ path }) => applicationSource(path));
+export function projectSources(files, entry, includeTests = false) {
+  const accept = includeTests ? isSource : applicationSource;
+  const units = files.filter(({ path }) => accept(path));
   let size = 0;
   for (const { text } of units) {
     if (text.includes('\0')) throw Error('NUL bytes are not allowed in Blood source files.');
@@ -323,6 +344,37 @@ function mismatchError(msg, units) {
   });
 }
 
+// Keep the compiler code searchable, with an explanation and its original
+// source span even when the error comes from a test or a generic instance.
+function genericError(msg, units) {
+  const match = /^(?:([\w.]+): )?(trait_impl|non_exhaustive_match|use_after_move|moved_read_param)(?: (.*))?$/.exec(msg);
+  if (!match) return;
+  const [, owner, code, raw] = match;
+  let evidence = {};
+  if (raw?.startsWith('{')) {
+    try {
+      evidence = JSON.parse(raw);
+    } catch {
+      return;
+    }
+  } else if (raw) evidence.detail = raw.replace(/^\((.*)\)$/, '$1');
+  const trait = evidence.detail || 'the required trait';
+  const missing = /^no arm matches (.+?)(?:;|$)/.exec(evidence.detail || '');
+  const hints = {
+    trait_impl: (evidence.found || 'This type') + ' does not implement ' + trait +
+      '. Check the type argument or provide an implementation.',
+    non_exhaustive_match: missing
+      ? 'No match arm handles ' + missing[1] + '. Add the missing variants or a catch-all arm.'
+      : 'This match leaves cases uncovered. Add the missing variants or a catch-all arm.',
+    use_after_move: 'This value was already moved. Use it before transferring ownership or clone it first if its type allows it.',
+    moved_read_param: evidence.detail === 'capture'
+      ? 'This closure borrows the captured value. It cannot move it out.'
+      : 'This parameter is borrowed. Declare it with move if the function should take ownership.',
+  };
+  const where = owner ? ' in ' + owner : '';
+  return Object.assign(Error(hints[code] + ' (' + code + where + ')'), evidenceRange(evidence, units) || locateError(msg, units));
+}
+
 export function printReply(raw, host, units = []) {
   if (raw === 'checked') {
     host.output('Blood checked the entry point and its dependencies.\n');
@@ -334,6 +386,7 @@ export function printReply(raw, host, units = []) {
     const unbound = msg.match(/^(?:[\w.]+: )?unbound_name \((\w+)\)$/)?.[1];
     throw (
       mismatchError(msg, units) ||
+      genericError(msg, units) ||
       Object.assign(Error('Blood · ' + msg), locateError(msg, units), { unbound })
     );
   }

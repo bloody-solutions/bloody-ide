@@ -1,0 +1,122 @@
+namespace blood.eval
+
+@derive(std.Json)
+pub struct WebPoint { file: str, line: u32 }
+
+@derive(std.Json)
+pub struct WebCommand { action: str, points: Vec<WebPoint> }
+
+pub struct WebDebug {
+    pub enabled: bool = false
+    pub sources: Vec<compiler.UnitSource> = []
+    priv depth: u64 = 0
+    priv command: WebCommand = WebCommand { action: "", points: [] }
+}
+
+priv struct WebRunning {
+    f: EvalFrame
+    fib: Fibers
+    pool: Vec<EvalFrame>
+    pc: EvalPc = EvalPc {}
+    stack: Vec<EvalResume> = []
+}
+
+pub struct WebSession {
+    pub m: compiler.BirModule
+    pub h: Heap
+    pub entry: u32
+    priv index: Vec<Option<u32>>
+    priv opts: EvalRunOpts
+    priv cap: TraceCapture = TraceCapture {}
+    priv cov: EdgeCoverage = EdgeCoverage {}
+}
+
+@derive(std.Json)
+priv struct WebFrame { name: str, file: str, line: u32, locals: Vec<WebLocal> }
+
+priv fn web_stop(d: WebDebug, mut f: EvalFrame, depth: u64, origin: Option<u32>) -> bool {
+    let k = f.func.to_u64()
+    if k >= d.sources.len() || d.sources[k].file == "" { return false }
+    let line = d.sources[k].line
+    if origin is .Some(i) {
+        if i.to_u64() >= d.sources[k].expr_locs.len() { return false }
+        line = d.sources[k].expr_locs[i.to_u64()].line
+    }
+    if line == 0 || f.web_line == line { return false }
+    if origin is .Some(id) {
+        // The VM can revisit a let's source line while leaving the scope.
+        // Anchor a line stop to its first executed expression in this call.
+        if f.web_sites.get_cloned(line) is .Some(first) {
+            if first != id { return false }
+        } else {
+            f.web_sites.insert(line, id)
+        }
+        f.web_origin = id
+        f.web_line = line
+    }
+    for p in d.command.points {
+        if p.line == line && d.sources[k].file == p.file {
+            f.web_line = line
+            return true
+        }
+    }
+    if origin is .None { return false }
+    let n = depth & 4294967295u64
+    d.command.action == "step" || (d.command.action == "over" && n <= d.depth)
+        || (d.command.action == "out" && n < d.depth)
+}
+
+priv fn web_frame(mut frames: Vec<WebFrame>, m: compiler.BirModule, h: Heap, f: EvalFrame) {
+    let k = f.func.to_u64()
+    if k >= h.web.sources.len() || h.web.sources[k].file == "" { return }
+    let line = if f.web_line != 0 { f.web_line } else { h.web.sources[k].line }
+    frames.push(WebFrame {
+        name: h.web.sources[k].name.clone(), file: h.web.sources[k].file.clone(), line
+        locals: web_locals(m, f, h, h.web.sources[k])
+    })
+}
+
+/// The worker owns one isolated VM and discards it with the module instance.
+/// All suspended state stays in that instance, including its budgets and heap.
+pub fn web_start(move m: compiler.BirModule, entry: u32, move how: EvalRun, move debug: WebDebug) -> u64 fails { Gap } {
+    let h = heap_new()
+    h.web = move debug
+    let opts = eval_run_opts_of(m, mut h, move how)
+    opts.clk.trace.on = true
+    let fib = fibers_for_bc_seeded(m, mut opts.bc, FIBER_SEED)
+    let pool: Vec<EvalFrame> = []
+    let f = eval_frame_of(m, entry, [], mut opts.clk, move eval_spare(mut pool))?
+    let _ = heap_copies_enter(mut h, eval_copy_cap(m, entry))
+    let mark = heap_mark(h)
+    let _ = heap_gc_enter(mut h, opts.clk, mark)
+    h.web_saved = .Some(WebRunning { f, fib, pool })
+    let index = eval_callees(m)
+    let s = WebSession { m, h, entry, index, opts }
+    std.hot.try_box_new(move s).ok() ?? fail Gap { what: "no VM session slot" }
+}
+
+pub fn web_advance(mut s: WebSession, command: str) -> Option<EvalAnswer> fails { Gap, Trap } {
+    let action = std.json.decode<WebCommand>(command) ?? fail Gap { what: "invalid debug command" }
+    let running = std.mem.replace(mut s.h.web_saved, .None) ?? fail Gap { what: "no suspended VM" }
+    s.h.web.command = move action
+    s.h.web.depth = running.stack.len()
+    let deadline = NoDeadline {}
+    let result = web_dispatch(s.m, s.index, mut s.h, s.opts.hosts, mut s.cap,
+        mut s.opts.bc, mut s.opts.clk, mut s.cov, mut deadline, false, 0, move running)?
+    if s.h.web_saved is .Some { return .None }
+    .Some(move result)
+}
+
+pub fn web_frames(s: WebSession) -> str {
+    let frames: Vec<WebFrame> = []
+    if s.h.web_saved is .Some(vm) {
+        web_frame(mut frames, s.m, s.h, vm.f)
+        for i in 0..vm.stack.len() {
+            if frames.len() >= 32 { break }
+            web_frame(mut frames, s.m, s.h, vm.stack[vm.stack.len() - 1 - i].caller)
+        }
+    }
+    std.json.encode(frames)
+}
+
+pub fn web_debug(enabled: bool) -> WebDebug { WebDebug { enabled } }

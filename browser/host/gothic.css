@@ -1,6 +1,7 @@
 /* Only the Dracula skin replaces the utility icons and empty editor. */
 .inlay,
 .sigil,
+.citadel,
 #empty kbd {
   display: none;
 }
@@ -451,13 +452,17 @@ body[data-colour='blood dracula'] {
     gap: 0;
     justify-content: safe center;
   }
-  & #empty::before {
-    content: '';
+  & #empty .citadel {
+    --landscape: url('data:image/webp;base64,%CITADEL%');
+    display: block;
+    position: relative;
+    container-type: size;
+    overflow: clip;
     flex: none;
     width: min(1120px, 100cqw, 145cqh);
     aspect-ratio: 1942 / 809;
     margin-bottom: max(-104px, -9cqw, -13cqh);
-    background: url('data:image/webp;base64,%CITADEL%') center / contain no-repeat;
+    background: var(--landscape) center / 100% 100% no-repeat;
     pointer-events: none;
   }
   & #empty .brand {
@@ -525,6 +530,125 @@ body[data-colour='blood dracula'] {
     margin: clamp(7px, 2cqh, 15px) 0;
   }
 }
+/* Use the unmodified illustration whenever motion is off. All moving
+   parts belong to the empty editor, so opening a file retires them. */
+@media (prefers-reduced-motion: no-preference) {
+  body[data-colour='blood dracula'].haunted:not(.zen) #empty:not([hidden]) .citadel {
+    /* A soft rim follows the moon, leaving the spire in silhouette. */
+    &::after {
+      content: '';
+      position: absolute;
+      width: 32%;
+      aspect-ratio: 1;
+      left: 33.6%;
+      top: -7.3%;
+      background: radial-gradient(closest-side, transparent 38%, #ff133126 70%, #ff2c4866 78%, #f500281f 85%, transparent);
+      mask-image:
+        linear-gradient(90deg, black 26%, transparent 46% 58%, black 74%),
+        linear-gradient(black 54%, transparent 73%);
+      mask-composite: intersect;
+      animation: blood-moon 5.6s ease-in-out infinite alternate;
+    }
+    @supports (mask-image: radial-gradient(black, transparent)) {
+      /* Fill the three painted silhouettes with adjacent sky from the
+         same texture. This layer stays still as the bats move above it. */
+      &::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: var(--landscape) -6.4cqw 0 / 100% 100% no-repeat;
+        mask-image:
+          radial-gradient(3.2% 3.8% at 26.3% 28.7%, black 71%, transparent),
+          radial-gradient(4.6% 6.8% at 68.1% 20.5%, black 78%, transparent),
+          radial-gradient(2.1% 2.5% at 74.1% 36.5%, black 70%, transparent);
+      }
+      & .bat {
+        position: absolute;
+        z-index: 1;
+        left: -2.5%;
+        top: -4.8%;
+        width: 5%;
+        height: 4cqw;
+        overflow: clip;
+        animation: cross-moon 16s linear infinite;
+      }
+      & .bat::before {
+        content: '';
+        display: block;
+        height: 800%;
+        background: %BAT% center / 100% 100% no-repeat;
+        animation: wingbeat 0.56s steps(8) infinite;
+      }
+      & .bat:nth-child(2) {
+        animation: circle-spire 12s linear infinite;
+      }
+      & .bat:nth-child(2)::before {
+        animation-duration: 0.65s;
+        animation-delay: -0.25s;
+      }
+      & .bat:nth-child(3) {
+        animation: skim-ridge 10s ease-in-out infinite;
+      }
+      & .bat:nth-child(3)::before {
+        animation-duration: 0.46s;
+        animation-delay: -0.08s;
+      }
+    }
+    /* The glow pivots just above each wick. */
+    & .flame {
+      position: absolute;
+      width: 6%;
+      aspect-ratio: 1;
+      left: 4.82%;
+      top: 61.5%;
+      transform-origin: 50% 59%;
+      background:
+        radial-gradient(4% 12%, #ffffcf 15%, #ffc365 65%, transparent),
+        radial-gradient(closest-side, #ffae46aa, #ff42193d 42%, transparent);
+      animation: candlelight 1.8s ease-in-out infinite;
+    }
+    & .flame:nth-child(5) { left: 6.53%; top: 64.8%; animation-delay: -0.8s; }
+    & .flame:nth-child(6) { left: 87.65%; top: 64.8%; animation-duration: 2.1s; }
+    & .flame:nth-child(7) { left: 89.36%; animation-delay: -1.2s; }
+  }
+}
+@keyframes blood-moon {
+  from { opacity: 0.08; }
+  to { opacity: 0.96; }
+}
+@keyframes candlelight {
+  0%, 42%, 100% { opacity: 0.54; transform: scale(0.82, 0.92) rotate(4deg); }
+  13%, 64%, 87% { opacity: 1; transform: scale(1.05, 1.26) rotate(-8deg); }
+  19%, 76% { opacity: 0.36; transform: scale(0.72, 0.84) rotate(10deg); }
+  31%, 55%, 95% { opacity: 0.82; transform: scale(0.96, 1.08); }
+}
+@keyframes wingbeat {
+  to { transform: translateY(-100%); }
+}
+@keyframes cross-moon {
+  0%, 100% { transform: translate(26cqw, 29cqh) rotate(-10deg) scale(0.85); }
+  14% { transform: translate(33cqw, 19cqh) rotate(-14deg) scale(0.7); }
+  30% { transform: translate(46cqw, 12cqh) rotate(6deg) scale(0.55); }
+  50% { transform: translate(59cqw, 27cqh) rotate(14deg) scale(0.44); }
+  58% { transform: translate(60cqw, 33cqh) rotate(28deg) scale(0.48); }
+  73% { transform: translate(43cqw, 24cqh) rotate(-8deg) scale(0.68); }
+  91% { transform: translate(25cqw, 36cqh) rotate(12deg) scale(0.94); }
+}
+@keyframes circle-spire {
+  0%, 100% { transform: translate(68cqw, 20cqh) rotate(-10deg) scale(1.1); }
+  16% { transform: translate(58cqw, 16cqh) rotate(10deg) scale(0.79); }
+  35% { transform: translate(45cqw, 28cqh) rotate(-12deg) scale(0.62); }
+  45% { transform: translate(42cqw, 24cqh) rotate(20deg) scale(0.46); }
+  61% { transform: translate(53cqw, 9cqh) rotate(-16deg) scale(0.5); }
+  81% { transform: translate(69cqw, 13cqh) rotate(8deg) scale(0.76); }
+  92% { transform: translate(73cqw, 24cqh) rotate(20deg) scale(1); }
+}
+@keyframes skim-ridge {
+  0%, 100% { transform: translate(74cqw, 36cqh) rotate(8deg) scale(0.54); }
+  35% { transform: translate(63cqw, 27cqh) rotate(20deg) scale(0.38); }
+  58% { transform: translate(59cqw, 34cqh) rotate(-8deg) scale(0.28); }
+  85% { transform: translate(71cqw, 41cqh) rotate(-12deg) scale(0.46); }
+}
 /* Keep the paused location readable when the Explorer narrows the terminal. */
 @container (width < 680px) {
   body[data-colour='blood dracula'] .term-bar:has(#debug-commands:not([hidden])) .runtime-badge {
@@ -562,7 +686,7 @@ body[data-colour='blood dracula'] {
   }
 }
 @container (height < 350px) {
-  body[data-colour='blood dracula'] #empty::before,
+  body[data-colour='blood dracula'] #empty .citadel,
   body[data-colour='blood dracula'] #empty::after {
     display: none;
   }
