@@ -3,6 +3,64 @@
 from playwright.sync_api import expect
 
 
+def check_hair(source):
+    # Seek a detached copy so playback speed and dropped frames don't affect
+    # the test. A blob also works with local servers without range support.
+    peaks = source.evaluate("""async source => {
+        const url = URL.createObjectURL(await (await fetch(source.currentSrc)).blob());
+        const video = document.createElement('video');
+        video.preload = 'auto';
+        video.muted = true;
+        const wait = event => new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(Error('Timed out waiting for ' + event)), 5000);
+            video['on' + event] = () => { clearTimeout(timer); resolve(); };
+            video.onerror = () => { clearTimeout(timer); reject(Error('Cannot decode laugh')); };
+        });
+        const canvas = document.createElement('canvas');
+        const w = 87, h = 71, moonRed = 180;
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', {willReadFrequently: true});
+        const frames = [];
+        try {
+            const loaded = wait('loadedmetadata');
+            video.src = url;
+            await loaded;
+            // The hair against the red moon used to flash at 30 fps here.
+            for (const n of [57, 58, 59]) {
+                const ready = wait('seeked');
+                video.currentTime = (n + 0.5) / 30;
+                await ready;
+                const crop = y => {
+                    ctx.drawImage(video, 36, y, w, h, 0, 0, w, h);
+                    return ctx.getImageData(0, 0, w, h).data;
+                };
+                const rgb = crop(87), matte = crop(87 + 326);
+                const pixels = [];
+                for (let i = 0; i < rgb.length; i += 4) {
+                    const a = matte[i + 1];
+                    pixels.push(a, moonRed + (rgb[i] - moonRed) * a / 255);
+                }
+                frames.push(pixels);
+            }
+        } finally {
+            URL.revokeObjectURL(url);
+        }
+        // Measure only reversals, so steady motion across an edge is fine.
+        const [prev, cur, next] = frames;
+        if ([prev, next].some(frame => frame.every((v, i) => v === cur[i]))) {
+            throw Error('Expected three distinct frames of the moving hair');
+        }
+        const peak = [0, 0];
+        for (let i = 0; i < cur.length; ++i) {
+            const lo = Math.min(prev[i], next[i]), hi = Math.max(prev[i], next[i]);
+            peak[i % 2] = Math.max(peak[i % 2], cur[i] - hi, lo - cur[i]);
+        }
+        return peak;
+    }""")
+    assert max(peaks) < 50, f"Hair flashed against the moon (alpha, composited red): {peaks}"
+
+
 def exercise(page):
     expect(page.locator("#diagnostics")).to_have_text("Syntax OK")
     page.emulate_media(reduced_motion="no-preference")
@@ -70,6 +128,7 @@ def exercise(page):
 
     play("laugh", "")
     check_alpha()
+    check_hair(source)
     assert all(url.endswith("/laugh.rgba.mp4") for url in requests) and requests
     scene.locator(".bat").first.press("Enter")
     play("bats", "Those bats were mine!")
