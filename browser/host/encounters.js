@@ -5,8 +5,8 @@ import { draw } from './blood-ui/bridge.js';
 export function encounters(render = draw) {
   let state;
   return (event) => {
-    const { visits, bats, provoked, rage, variants = [] } = state || {};
-    state = JSON.parse(render('haunting', event, visits, bats, provoked, rage, variants));
+    const { visits, bats, provoked, rage, turn } = state || {};
+    state = JSON.parse(render('haunting', event, visits, bats, provoked, rage, turn));
     return state;
   };
 }

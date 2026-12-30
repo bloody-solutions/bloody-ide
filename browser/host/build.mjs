@@ -89,6 +89,8 @@ const artefact = await build({
   define: {
     BLOIDE_COMPILER: JSON.stringify(compiler),
     COUNTESS_FILMS: JSON.stringify(process.env.BLOIDE_INLINE === '0'),
+    COUNTESS_LAUGH: JSON.stringify(process.env.BLOIDE_INLINE === '0'
+      ? 'data:video/mp4;base64,' + fs.readFileSync('countess/laugh.rgba.mp4').toString('base64') : ''),
     COUNTESS_AUDIO: JSON.stringify({
       laugh: audio('countess.mp3'),
       visitor: audio('countess-visitor.mp3'),

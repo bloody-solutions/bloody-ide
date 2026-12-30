@@ -3,6 +3,38 @@
 from playwright.sync_api import expect
 
 
+RETALIATION = [
+    ("wrath-manners", "I was speaking, you little shit."),
+    ("wrath-knock", "Ever heard of knocking, arsehole?"),
+    ("wrath-carpet", "Oh, for fuck's sake. The carpet."),
+    ("wrath-dress", "That's my blood on the fucking ceiling."),
+    ("clusterfuck", "What a glorious little clusterfuck."),
+    ("bug", "One little bug. Shall I squash it?"),
+    ("once", "Once more, and I'll know your name."),
+    ("blood-bag", "Hold still, blood bag."),
+    ("hungry", "Shit. You've gone and made me hungry."),
+    ("dare", "Click again, blood bag. I fucking dare you."),
+    ("wrath-finger", "One more click and I keep the finger."),
+    ("mouth", "Hell of a mouth on you. May I keep it?"),
+    ("wrath-teeth", "I'm counting your teeth, you smug little prick."),
+    ("wrath-last-word", "I get the last fucking word!"),
+    ("run", "Run, little blood bag. I like it warm."),
+    ("wrath-hearse", "Keep clicking, shithead. I'll keep the hearse warm."),
+    ("wrath-curse", "I curse your filthy little hands, you bastard."),
+    ("wrath-grave", "May your own fucking shadow dig your grave."),
+    ("wrath-inside-out", "You little fuck. I can hear your bones praying."),
+    ("wrath-silence", "Shut the fuck up and bleed, blood bag!"),
+]
+
+
+def check_reply(scene, level, name, text):
+    expect(scene).to_have_attribute("data-rage", str(level))
+    expect(scene).to_have_attribute("data-stage", str(min(5, (level + 1) // 2)))
+    expect(scene).to_have_attribute("data-cue", name)
+    expect(scene.locator(".taunt.curse, .rupture")).to_have_count(0)
+    expect(scene.locator(".taunt")).to_have_text(text)
+
+
 def exercise(page):
     expect(page.locator("#diagnostics")).to_have_text("Syntax OK")
     page.context.set_offline(True)
@@ -128,20 +160,29 @@ def exercise(page):
         new Set(cues.map(c => c.node)).size === 1""")
     expect(scene.locator(".vampire")).to_have_count(1)
 
-    # Interrupt the real offline voice, then return while the splash is live.
-    hit(castle)
-    expect(scene.locator(".rupture")).to_have_count(1, timeout=900)
-    expect(scene.locator(".vampire")).to_have_count(0)
-    expect(scene.locator(".taunt")).to_be_empty()
-    page.wait_for_function("cues.length === 5 && cues[4].started")
-    assert page.evaluate("cues[3].node.paused && cues[4].node !== cues[3].node")
-    castle.press("Enter")
-    expect(scene).to_have_attribute("data-rage", "1")
-    expect(scene.locator(".taunt")).to_have_text("I was speaking, you little shit.")
-    expect(scene.locator(".vampire .blight")).to_have_count(1)
-    expect(scene.locator(".rupture")).to_have_count(0)
-    page.wait_for_function("cues.length === 6 && cues[5].started")
-    assert page.evaluate("cues[4].node.paused && cues[5].src !== cues[3].src")
+    # Each interruption is a written curse and a separate spoken reply.
+    # Check every embedded voice really decodes, even without the network.
+    curses = set()
+    for level, (name, text) in enumerate(RETALIATION, 1):
+        hit(castle)
+        expect(scene.locator(".rupture")).to_have_count(1, timeout=900)
+        expect(scene.locator(".vampire")).to_have_count(0)
+        curse = scene.locator(".taunt.curse")
+        expect(curse).to_be_visible(timeout=900)
+        curses.add(curse.inner_text())
+        count = 4 + 2 * level
+        page.wait_for_function(f"cues.length === {count - 1} && cues.at(-1).started")
+        assert page.evaluate("cues.at(-2).node.paused && cues.at(-1).node !== cues.at(-2).node")
+        castle.press("Enter")
+        check_reply(scene, level, name, text)
+        expect(scene.locator(".vampire .blight")).to_have_count(1)
+        for selector in (".crown", ".countess-mouth > span"):
+            expect(scene.locator(".vampire " + selector)).to_have_count(int(level > 10))
+        page.wait_for_function(f"cues.length === {count} && cues.at(-1).started")
+        assert page.evaluate("cues.at(-2).node.paused && cues.at(-1).src.startsWith('data:audio/mpeg')")
+    assert len(curses) == 20 and "" not in curses
+    assert page.evaluate("new Set(cues.slice(5).filter((_, i) => i % 2 === 0).map(c => c.src)).size === 20")
+    cue_count = page.evaluate("cues.length")
 
     # With motion and sound disabled the artwork still accepts both hits.
     page.click('#rail [data-act="settings"]')
@@ -166,13 +207,13 @@ def exercise(page):
     page.wait_for_function("apparition()", timeout=1500)
     check_portrait()
     # The static, silent version still reacts, including on narrow screens.
-    for level in range(1, 6):
+    for level, (name, text) in enumerate(RETALIATION, 1):
         castle.click()
         expect(scene.locator(".vampire")).to_have_count(0)
+        expect(scene.locator(".taunt.curse")).to_be_visible()
         castle.click()
-        expect(scene).to_have_attribute("data-rage", str(level))
-        expect(scene.locator(".taunt")).not_to_be_empty()
-    assert page.evaluate("cues.length === 6 && chirps === 0")
+        check_reply(scene, level, name, text)
+    assert page.evaluate("cues.length === " + str(cue_count) + " && chirps === 0")
     assert scene.evaluate("e => !e.getAnimations({subtree: true}).length")
     expect(page.locator("#tabs .tab")).to_have_count(0)
     page.locator('#empty > button[data-act="quick"]').click()

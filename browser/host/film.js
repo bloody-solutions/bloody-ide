@@ -2,9 +2,10 @@ import laugh from './entry/laugh.webp';
 import left from './entry/wrath-manners.webp';
 import centre from './entry/wrath-dress.webp';
 import right from './entry/wrath-finger.webp';
+import { drawHorns } from './horns.js';
+import { drawIncisors, speechTeeth } from './fangs.js';
 
-// Transparent stills from the first opaque frame of the laugh and three
-// different head angles. Decode them when the welcome scene becomes visible.
+// Eight transparent frames per head angle. Decode them when the castle appears.
 // No network request or film decoder runs before a click.
 const poses = [
   [laugh, 'laugh bug clusterfuck last-bite missed once signature wrath-carpet wrath-grave'],
@@ -95,11 +96,34 @@ function blight(level, still) {
   return layer;
 }
 
-export function cursePortrait(portrait, level) {
+const transformation = rage => Math.max(0, (rage - 10) / 10);
+
+export function cursePortrait(portrait, level, rage) {
   portrait.querySelector('.blight')?.remove();
+  portrait.querySelector('.crown')?.remove();
+  const mouth = portrait.querySelector('.countess-mouth');
+  mouth.firstElementChild?.remove();
   if (!level) return;
   const layer = blight(level, true);
   if (layer) portrait.append(layer);
+  const progress = transformation(rage);
+  if (!progress) return;
+  const crown = document.createElement('canvas');
+  crown.className = 'crown';
+  crown.width = 392;
+  crown.height = 326;
+  const ctx = crown.getContext('2d');
+  if (ctx) {
+    ctx.translate(196, 180);
+    drawHorns(ctx, progress);
+    portrait.append(crown);
+  }
+  const enamel = speechTeeth(progress);
+  if (enamel) {
+    const teeth = document.createElement('span');
+    teeth.style.backgroundImage = 'url(' + enamel + ')';
+    mouth.append(teeth);
+  }
 }
 
 // Use the original crimson irises as motion landmarks. Recolour the irises
@@ -144,7 +168,8 @@ export function projectFilm(video, scene, recover) {
   canvas.height = height;
   const target = canvas.getContext('2d');
   if (!source || !target) return;
-  const level = Number(scene.dataset.rage);
+  const level = Number(scene.dataset.stage || 0);
+  const progress = transformation(Number(scene.dataset.rage || 0));
   const layer = level && blight(level, false);
 
   const byFrame = typeof video.requestVideoFrameCallback === 'function';
@@ -179,14 +204,33 @@ export function projectFilm(video, scene, recover) {
       target.setTransform(...pose);
       target.imageSmoothingQuality = 'medium';
       target.drawImage(layer, -80, -80, 160, 160);
+      if (progress) {
+        drawIncisors(target, progress, pixels);
+        target.globalCompositeOperation = 'source-over';
+        target.globalAlpha = pixels[(180 * width + 198) * 4 + 3] / 255;
+        drawHorns(target, progress);
+      }
       target.restore();
     }
   }
-  function showOpening() {
-    if (closed || !entering || !poster.naturalWidth) return;
+  let openingFrame, opening, handover, previous = -1;
+  const start = performance.now();
+  function showOpening(now) {
+    if (closed || !entering) return;
+    openingFrame = requestAnimationFrame(showOpening);
+    if (!poster.naturalWidth) return;
+    // Keep moving even when the network is stalled. Walk the strip in
+    // reverse on the return trip to avoid a hard cut at the loop point.
+    const index = Math.abs(7 - Math.floor(Math.max(0, now - start) / 56) % 14);
+    if (previous === index) return;
+    previous = index;
+    const w = poster.naturalWidth / 4, h = poster.naturalHeight / 2;
     source.clearRect(0, 0, width, height);
-    source.drawImage(poster, 0, 0);
-    render(source.getImageData(0, 0, width, height));
+    source.drawImage(poster, index % 4 * w, Math.floor(index / 4) * h, w, h, 0, 0, width, height);
+    const frame = source.getImageData(0, 0, width, height);
+    // Keep an ungraded pose so skin, teeth and horns are applied only once.
+    opening = frame.data.slice();
+    render(frame);
   }
   function schedule() {
     handle = byFrame ? video.requestVideoFrameCallback(paint) : requestAnimationFrame(paint);
@@ -206,11 +250,30 @@ export function projectFilm(video, scene, recover) {
           const a = pixels[i + offset + 1];
           pixels[i + 3] = a <= 8 ? 0 : a >= 247 ? 255 : a;
         }
-        // The first frames of the clip are transparent. Keep the same
-        // painted face until the filmed one actually covers it. Never
-        // reapply the still during the end fade or on a dropped frame.
-        if (entering && pixels[(180 * width + 198) * 4 + 3] === 255) entering = false;
-        if (!entering) render(frame);
+        // The films start transparent. Hand over only once the face is
+        // opaque. Fading the canvas also covers clips with a short tail.
+        if (entering && pixels[(180 * width + 198) * 4 + 3] === 255) {
+          entering = false;
+          handover = last;
+          cancelAnimationFrame(openingFrame);
+        }
+        if (!entering) {
+          // Blend in premultiplied colour for three frames. The sky around
+          // her hair stays transparent even when the head angles differ.
+          const mix = (last - handover) / .1;
+          if (opening && mix < 1) {
+            for (let i = 0; i < offset; i += 4) {
+              const a = opening[i + 3] * (1 - mix);
+              const b = pixels[i + 3] * mix;
+              pixels[i + 3] = a + b;
+              if (!pixels[i + 3]) continue;
+              for (let j = i; j < i + 3; j++) pixels[j] = (opening[j] * a + pixels[j] * b) / (a + b);
+            }
+          } else opening = null;
+          const remaining = video.duration - last;
+          if (remaining < .45) canvas.style.opacity = Math.max(0, remaining / .45);
+          render(frame);
+        }
       }
       schedule();
     } catch {
@@ -219,8 +282,7 @@ export function projectFilm(video, scene, recover) {
   }
 
   scene.append(canvas);
-  if (poster.complete) showOpening();
-  else poster.addEventListener('load', showOpening, { once: true });
+  showOpening(start);
   return {
     start() {
       if (video.videoWidth !== width || video.videoHeight !== height * 2) return recover();
@@ -229,7 +291,7 @@ export function projectFilm(video, scene, recover) {
     },
     stop() {
       closed = true;
-      poster.removeEventListener('load', showOpening);
+      cancelAnimationFrame(openingFrame);
       if (handle != null) {
         if (byFrame) video.cancelVideoFrameCallback(handle);
         else cancelAnimationFrame(handle);

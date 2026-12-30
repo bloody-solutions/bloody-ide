@@ -9,17 +9,27 @@ priv fn line(id: str, text: str) -> Line {
     Line { id: id.clone(), text: text.clone() }
 }
 
+/// These performances belong to both the regular and the angry repertoire.
+priv fn reply_clusterfuck() -> Line { line("clusterfuck", "What a glorious little clusterfuck.") }
+priv fn reply_bug() -> Line { line("bug", "One little bug. Shall I squash it?") }
+priv fn reply_once() -> Line { line("once", "Once more, and I'll know your name.") }
+priv fn reply_blood_bag() -> Line { line("blood-bag", "Hold still, blood bag.") }
+priv fn reply_hungry() -> Line { line("hungry", "Shit. You've gone and made me hungry.") }
+priv fn reply_dare() -> Line { line("dare", "Click again, blood bag. I fucking dare you.") }
+priv fn reply_mouth() -> Line { line("mouth", "Hell of a mouth on you. May I keep it?") }
+priv fn reply_run() -> Line { line("run", "Run, little blood bag. I like it warm.") }
+
 priv fn visitors() -> Vec<Line> {
     [
         line("visitor", "Back so soon, little mortal?"),
         line("code", "Your code runs... but can you?"),
-        line("dare", "Click again, blood bag. I fucking dare you."),
+        reply_dare(),
         line("closer", "Come closer. I don't bite twice."),
         line("taste", "Just a taste."),
         line("breathing", "Who's that breathing behind you?"),
         line("gate", "I left the gate open for you."),
         line("beating", "Listen. It's still beating."),
-        line("hungry", "Shit. You've gone and made me hungry."),
+        reply_hungry(),
         line("shadow", "Your shadow arrived before you did."),
         line("walls", "Shh. The walls are hungry."),
         line("mirrors", "No mirrors. House rules."),
@@ -29,26 +39,26 @@ priv fn visitors() -> Vec<Line> {
         line("breakpoint", "A breakpoint. How thoughtful."),
         line("something", "You've got a little something... there."),
         line("loop", "Your loop has no end. Neither do I."),
-        line("clusterfuck", "What a glorious little clusterfuck."),
+        reply_clusterfuck(),
         line("tests", "All tests passed. Except mine."),
         line("save", "Save your work. I'll take the rest."),
         line("typing", "I can hear the panic in your typing."),
-        line("bug", "One little bug. Shall I squash it?"),
+        reply_bug(),
         line("called", "You called. I returned."),
         line("miss", "Did you miss me, or the danger?"),
-        line("mouth", "Hell of a mouth on you. May I keep it?"),
+        reply_mouth(),
         line("waiting", "You kept me waiting."),
         line("last-bite", "I saved the last bite for you."),
         line("signature", "I've been practising your signature."),
         line("warm", "Still warm. How lovely."),
         line("pulse", "Your pulse gives you away."),
         line("sleep", "You look tired. I never sleep."),
-        line("once", "Once more, and I'll know your name."),
+        reply_once(),
         line("stay", "Close the window. I'll stay."),
-        line("blood-bag", "Hold still, blood bag."),
+        reply_blood_bag(),
         line("favourite", "My favourite blood bag has a pulse."),
         line("type", "Oh, don't pout. You're my type."),
-        line("run", "Run, little blood bag. I like it warm.")
+        reply_run()
     ]
 }
 
@@ -70,40 +80,56 @@ priv fn protests() -> Vec<Line> {
     ]
 }
 
-priv fn retaliation(level: u64) -> Vec<Line> {
-    if level == 1u64 {
-        return [
-            line("wrath-manners", "I was speaking, you little shit."),
-            line("wrath-knock", "Ever heard of knocking, arsehole?")
-        ]
-    }
-    if level == 2u64 {
-        return [
-            line("wrath-dress", "That's my blood on the fucking ceiling."),
-            line("wrath-carpet", "Oh, for fuck's sake. The carpet.")
-        ]
-    }
-    if level == 3u64 {
-        return [
-            line("wrath-finger", "One more click and I keep the finger."),
-            line("wrath-teeth", "I'm counting your teeth, you smug little prick.")
-        ]
-    }
-    if level == 4u64 {
-        return [
-            line("wrath-curse", "I curse your filthy little hands, you bastard."),
-            line("wrath-grave", "May your own fucking shadow dig your grave.")
-        ]
-    }
-    if level == 5u64 {
-        return [
-            line("wrath-silence", "Shut the fuck up and bleed, blood bag!"),
-            line("wrath-inside-out", "You little fuck. I can hear your bones praying."),
-            line("wrath-hearse", "Keep clicking, shithead. I'll keep the hearse warm."),
-            line("wrath-last-word", "I get the last fucking word!")
-        ]
-    }
-    []
+/// The curse appears in the blood on impact. The spoken reply and its
+/// matching caption belong to the next visit, so a fast click can cut it off.
+priv fn curses() -> Vec<str> {
+    [
+        "Mind your bloody manners, darling.",
+        "Piss off. I'm not a doorbell.",
+        "May every glass you touch turn to piss.",
+        "Scrub it off with your tongue, arsehole.",
+        "May your damn cursor twitch in your sleep.",
+        "I'll pin you to my wall, little shit.",
+        "Your name's on the fucking menu.",
+        "I can smell the fear in your veins.",
+        "Keep that pulse up, you tasty bastard.",
+        "This time, the bitch bites back.",
+        "I'll wear your fucking knuckles as pearls.",
+        "May your tongue rot on your next lie.",
+        "Spit those bloody teeth into my hand.",
+        "Choke on your last prayer, you bastard.",
+        "Every door you open leads back to me.",
+        "Wake up in your coffin, you stupid fuck.",
+        "May the worms learn your name, motherfucker.",
+        "I'll nail your fucking shadow to my door.",
+        "Beg for death. I've forbidden it.",
+        "Close the window. I'm in your fucking head."
+    ]
+}
+
+priv fn retaliation() -> Vec<Line> {
+    [
+        line("wrath-manners", "I was speaking, you little shit."),
+        line("wrath-knock", "Ever heard of knocking, arsehole?"),
+        line("wrath-carpet", "Oh, for fuck's sake. The carpet."),
+        line("wrath-dress", "That's my blood on the fucking ceiling."),
+        reply_clusterfuck(),
+        reply_bug(),
+        reply_once(),
+        reply_blood_bag(),
+        reply_hungry(),
+        reply_dare(),
+        line("wrath-finger", "One more click and I keep the finger."),
+        reply_mouth(),
+        line("wrath-teeth", "I'm counting your teeth, you smug little prick."),
+        line("wrath-last-word", "I get the last fucking word!"),
+        reply_run(),
+        line("wrath-hearse", "Keep clicking, shithead. I'll keep the hearse warm."),
+        line("wrath-curse", "I curse your filthy little hands, you bastard."),
+        line("wrath-grave", "May your own fucking shadow dig your grave."),
+        line("wrath-inside-out", "You little fuck. I can hear your bones praying."),
+        line("wrath-silence", "Shut the fuck up and bleed, blood bag!")
+    ]
 }
 
 @derive(std.Json)
@@ -112,7 +138,8 @@ struct Haunting {
     bats: u64
     provoked: bool
     rage: u64
-    variants: Vec<u64>
+    turn: u64
+    curse: str
     film: Line
     portrait: Line
 }
@@ -121,32 +148,32 @@ priv fn counter(mut wire: web.WireIn) -> u64 {
     std.text.parse_u64(read(mut wire)) ?? 0u64
 }
 
-/// Only a deliberate interruption raises the level. Letting a line finish
-/// calms her by one step. Media errors and cancellations are not story events.
+/// Only a deliberate interruption raises the level. At the limit the
+/// final four threats rotate without losing the full demonic form.
 priv fn haunting(mut wire: web.WireIn) -> str {
     let event = read(mut wire)
     let visits = counter(mut wire)
     let bats = counter(mut wire)
     let provoked = flag(mut wire)
-    let level = std.num.min(counter(mut wire), 5u64)
-    let variants: Vec<u64> = []
-    for _i in 0..5 { variants.push(counter(mut wire)) }
+    let level = std.num.min(counter(mut wire), 20u64)
+    let rotation = counter(mut wire)
+    let turn = if level == 20u64 { rotation % 4u64 } else { 0u64 }
     let state = Haunting {
-        visits, bats, provoked, rage: level, variants: move variants,
+        visits, bats, provoked, rage: level, turn, curse: "",
         film: line("", ""), portrait: line("", "")
     }
     if event == "interrupt" {
-        state.rage = std.num.min(level + 1u64, 5u64)
+        state.rage = std.num.min(level + 1u64, 20u64)
+        if level == 20u64 { state.turn = (turn + 1u64) % 4u64 }
+        state.curse = curses()[state.rage - 1u64 - state.turn].clone()
     } else if event == "finish" && level > 0u64 {
         state.rage -= 1u64
+        state.turn = 0u64
     } else if event == "bat" {
         state.provoked = true
     } else if event == "summon" {
         if level > 0u64 {
-            let replies = retaliation(level)
-            let i = level - 1u64
-            state.film = replies[state.variants[i] % replies.len()].clone()
-            state.variants[i] = (state.variants[i] + 1u64) % replies.len()
+            state.film = retaliation()[level - 1u64 - turn].clone()
             state.portrait = state.film.clone()
         } else if visits > 0u64 && provoked {
             let replies = protests()

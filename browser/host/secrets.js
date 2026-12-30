@@ -1,4 +1,5 @@
 import { projectFilm, prepareOpenings, cursePortrait } from './film.js';
+import { prepareHorns } from './horns.js';
 import { rupture } from './rupture.js';
 import { createCountess, perform, duration } from './countess.js';
 import { installPennants } from './pennants.js';
@@ -68,6 +69,9 @@ function burst(scene, bat, moving) {
   };
 }
 
+// The five colour grades and impact sounds saturate before the horns emerge.
+const stage = rage => Math.min(5, Math.ceil(rage / 2));
+
 export function installSecrets(scene, read) {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   const strikes = new Map();
@@ -75,11 +79,14 @@ export function installSecrets(scene, read) {
   const pennants = installPennants(scene);
   let story = encounters();
   let film, projection;
-  let portrait, voice, fade, stopBurst;
+  let portrait, voice, fade, stopBurst, curseTimer;
   const castle = scene.querySelector('.castle-hit');
   function cue(id, level) {
     scene.dataset.cue = id;
-    if (level) scene.dataset.rage = level;
+    if (level) {
+      scene.dataset.rage = level;
+      scene.dataset.stage = stage(level);
+    }
     castle.setAttribute('aria-label', 'Interrupt the Countess');
   }
   function finish() {
@@ -87,10 +94,13 @@ export function installSecrets(scene, read) {
     dismiss();
   }
   function interrupt(moving, sound) {
-    const { rage } = story('interrupt');
+    const { rage, curse } = story('interrupt');
     dismiss();
-    stopBurst?.();
-    stopBurst = rupture(scene, moving, sound, rage);
+    clearBurst();
+    stopBurst = rupture(scene, moving, sound, stage(rage));
+    caption.classList.add('curse');
+    caption.textContent = curse;
+    curseTimer = setTimeout(clearBurst, 3200);
   }
   let tracks = [];
   function stopExpression() {
@@ -116,6 +126,7 @@ export function installSecrets(scene, read) {
     portrait?.remove();
     delete scene.dataset.cue;
     delete scene.dataset.rage;
+    delete scene.dataset.stage;
     castle.setAttribute('aria-label', 'Haunted castle');
     caption.textContent = '';
     voice?.pause();
@@ -125,7 +136,7 @@ export function installSecrets(scene, read) {
     portrait ??= createCountess();
     const length = rage ? 4000 : duration;
     portrait.style.setProperty('--apparition-duration', length + 'ms');
-    cursePortrait(portrait, rage);
+    cursePortrait(portrait, stage(rage), rage);
     scene.append(portrait);
     caption.textContent = text;
     if (moving) tracks = perform(portrait, id, length);
@@ -170,9 +181,9 @@ export function installSecrets(scene, read) {
     if (!projection) return recover();
     video.onerror = recover;
     video.onended = () => { if (film === video) finish(); };
-    video.src = visit.film.id + '.rgba.mp4';
+    video.src = visit.film.id === 'laugh' ? COUNTESS_LAUGH : visit.film.id + '.rgba.mp4';
     scene.append(video);
-    fade = setTimeout(recover, 1500);
+    fade = setTimeout(recover, visit.rage ? 750 : 1500);
     video.play().then(() => {
       if (film !== video) return;
       clearTimeout(fade);
@@ -181,6 +192,11 @@ export function installSecrets(scene, read) {
     }).catch(recover);
   }
   function clearBurst() {
+    clearTimeout(curseTimer);
+    if (caption.classList.contains('curse')) {
+      caption.classList.remove('curse');
+      caption.textContent = '';
+    }
     stopBurst?.();
     stopBurst = undefined;
   }
@@ -194,6 +210,7 @@ export function installSecrets(scene, read) {
     const prefs = read();
     const active = prefs.colour === 'blood dracula' && prefs.motion && !reduce.matches &&
       !document.hidden && scene.getClientRects().length > 0;
+    if (prefs.colour === 'blood dracula' && scene.getClientRects().length) prepareHorns();
     if (active && COUNTESS_FILMS) prepareOpenings();
     pennants(active);
   }
