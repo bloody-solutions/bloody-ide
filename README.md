@@ -30,7 +30,7 @@ Open [the local preview](http://127.0.0.1:8000/). Keep `index.html` beside its c
 
 Use the **Back** and **Forward** arrows beside the tabs or press **Alt+Left** and **Alt+Right** to revisit files, definitions, search matches and diagnostics. A new jump after going back starts a new path.
 
-Close all tabs in **Blood Dracula** to see the animated castle. The animation continues in **Focus mode** (Ctrl+Shift+Enter) and stops when you open a file. Turn off **Dracula animations** in **Editor settings** or enable reduced motion on your device for the still version. The side buttons, Run and Debug have short arcade sounds in this theme. **Dracula button sounds** controls them separately from the heartbeat.
+Close all tabs in **Blood Dracula** to see the animated castle. The animation continues in **Focus mode** (Ctrl+Shift+Enter) and stops when you open a file. Turn off **Dracula animations** in **Editor settings** or enable reduced motion on your device for the still version. The side buttons, Run and Debug have short arcade sounds in this theme. **Dracula button sounds** controls these effects and the welcome screen audio separately from the heartbeat.
 
 Click inside the code and hold **Ctrl** while scrolling down to enlarge the text or up to shrink it. On macOS, Command works too. Bloide saves the size locally across editor tabs. You can also choose it in **Editor settings**.
 

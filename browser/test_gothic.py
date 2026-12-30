@@ -12,7 +12,7 @@ def layout(page, width, height):
     expect(page.locator(".phoneMenu" if width <= 740 else "#menubar")).to_be_visible()
     page.evaluate("document.fonts.ready")
     controls = page.evaluate("""() => {
-        const buttons = [...document.querySelectorAll('header button, #rail button, #empty button')]
+        const buttons = [...document.querySelectorAll('header button, #rail button, #empty > button')]
             .filter(b => b.getClientRects().length);
         const errors = [], actions = [];
         const name = b => b.dataset.act || b.id;
@@ -48,7 +48,7 @@ def scene_motion(page, active):
     assert names.count("wingbeat") == 3 and names.count("candlelight") == 4, names
     assert "blood-moon" in names, names
     # Each bat must clip its strip to a single frame, even on a narrow phone.
-    assert scene.locator(".bat").evaluate_all("""bats => bats.every(b => {
+    assert scene.locator(".bat i").evaluate_all("""bats => bats.every(b => {
         const frame = parseFloat(getComputedStyle(b, '::before').height) / 8;
         return frame > 0 && Math.abs(frame - b.clientHeight) <= 1 &&
             Math.abs(b.clientWidth * 0.8 - b.clientHeight) <= 1;

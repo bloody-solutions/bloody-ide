@@ -486,7 +486,7 @@ body[data-colour='blood dracula'] {
   & #empty .brand::after {
     transform: scaleX(-1);
   }
-  & #empty button {
+  & #empty > button {
     display: grid;
     grid-template-columns: 24px minmax(0, 1fr) auto;
     text-align: left;
@@ -500,8 +500,8 @@ body[data-colour='blood dracula'] {
       serif;
     border-radius: 0;
   }
-  & #empty button:hover,
-  & #empty button:focus-visible {
+  & #empty > button:hover,
+  & #empty > button:focus-visible {
     color: #ffecd0;
     background: linear-gradient(90deg, transparent, #390b17 9%, #520d20 50%, #390b17 91%, transparent);
   }
@@ -524,8 +524,7 @@ body[data-colour='blood dracula'] {
     margin: clamp(7px, 2cqh, 15px) 0;
   }
 }
-/* Use the unmodified illustration whenever motion is off. All moving
-   parts belong to the empty editor, so opening a file retires them. */
+/* Only animate the welcome scene while it is visible. */
 @media (prefers-reduced-motion: no-preference) {
   body[data-colour='blood dracula'].haunted #empty:not([hidden]) .citadel {
     /* A soft rim follows the moon, leaving the spire in silhouette. */
@@ -544,46 +543,23 @@ body[data-colour='blood dracula'] {
       animation: blood-moon 5.6s ease-in-out infinite alternate;
     }
     @supports (mask-image: radial-gradient(black, transparent)) {
-      /* Fill the three painted silhouettes with adjacent sky from the
-         same texture. This layer stays still as the bats move above it. */
-      &::before {
-        content: '';
-        position: absolute;
-        inset: 0;
-        background: var(--landscape) -6.4cqw 0 / 100% 100% no-repeat;
-        mask-image:
-          radial-gradient(3.2% 3.8% at 26.3% 28.7%, black 71%, transparent),
-          radial-gradient(4.6% 6.8% at 68.1% 20.5%, black 78%, transparent),
-          radial-gradient(2.1% 2.5% at 74.1% 36.5%, black 70%, transparent);
-      }
       & .bat {
-        position: absolute;
-        z-index: 1;
-        left: -2.5%;
-        top: -4.8%;
-        width: 5%;
-        height: 4cqw;
-        overflow: clip;
         animation: cross-moon 16s linear infinite;
       }
-      & .bat::before {
-        content: '';
-        display: block;
-        height: 800%;
-        background: %BAT% center / 100% 100% no-repeat;
+      & .bat i::before {
         animation: wingbeat 0.56s steps(8) infinite;
       }
       & .bat:nth-child(2) {
         animation: circle-spire 12s linear infinite;
       }
-      & .bat:nth-child(2)::before {
+      & .bat:nth-child(2) i::before {
         animation-duration: 0.65s;
         animation-delay: -0.25s;
       }
       & .bat:nth-child(3) {
         animation: skim-ridge 10s ease-in-out infinite;
       }
-      & .bat:nth-child(3)::before {
+      & .bat:nth-child(3) i::before {
         animation-duration: 0.46s;
         animation-delay: -0.08s;
       }

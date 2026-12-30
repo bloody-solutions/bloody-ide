@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 const art = { ...horror, ...keep, ...heart, ...gothic, flock };
 const read = (p) => fs.readFileSync(p, 'utf8');
+const audio = (p) => 'data:audio/mpeg;base64,' + fs.readFileSync(p).toString('base64');
 const compressed = (p) => gzipSync(fs.readFileSync(p), { level: 9 }).toString('base64');
 const font = (p) => fs.readFileSync('node_modules/' + p + '.woff2').toString('base64');
 const readProject = (dir) =>
@@ -67,6 +68,12 @@ const artefact = await build({
   legalComments: 'none',
   define: {
     BLOIDE_COMPILER: JSON.stringify(compiler),
+    COUNTESS_AUDIO: JSON.stringify({
+      laugh: audio('countess.mp3'),
+      visitor: audio('countess-visitor.mp3'),
+      code: audio('countess-code.mp3'),
+      bats: audio('countess-bats.mp3'),
+    }),
     OFFLINE_WORKER: JSON.stringify(worker.outputFiles[0].text),
     BLOOD_WASM: JSON.stringify(wasm),
     STD_INDEX: JSON.stringify(compressed('../catalogue/std.json')),
@@ -84,7 +91,7 @@ let css = read('bloide.css')
 css += '\n' + read('tabs.css') + '\n' + read('runner.css');
 css +=
   '\n' +
-  (read('dracula.css') + '\n' + read('keep.css') + '\n' + read('gothic.css'))
+  (read('dracula.css') + '\n' + read('keep.css') + '\n' + read('gothic.css') + '\n' + read('secrets.css'))
     .replace('%CITADEL%', fs.readFileSync('citadel.webp').toString('base64'))
     .replace('%BLACKLETTER%', font('@fontsource/unifrakturcook/files/unifrakturcook-latin-700-normal'))
     .replace(

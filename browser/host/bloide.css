@@ -1178,7 +1178,7 @@ input[type='checkbox'] {
 #empty .brand {
   margin-bottom: 16px;
 }
-#empty button {
+#empty > button {
   padding: 7px 15px;
   color: var(--sub);
 }

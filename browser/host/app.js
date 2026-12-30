@@ -8,6 +8,7 @@ import { installSigils, inlay } from './sigils.js';
 import { installMinimap } from './minimap.js';
 import { installPulse } from './pulse.js';
 import { playButton } from './arcade.js';
+import { installSecrets } from './secrets.js';
 import { installRunner } from './runner.js';
 import { formatEdits } from './format.js';
 import { EditorSelection } from '@codemirror/state';
@@ -349,6 +350,7 @@ function cssSettings() {
   style.setProperty('--sidebar', prefs.sidebar + 'px');
   document.body.dataset.colour = prefs.colour;
   document.body.classList.toggle('haunted', prefs.motion);
+  secrets.settings();
   $('meta[name="theme-color"]').content = prefs.colour === 'light' ? '#f5f5f9' : '#0a0a0a';
   document.body.classList.toggle('zen', zen);
   space.classList.toggle('noSide', !showSide);
@@ -990,6 +992,7 @@ function activate(f, focus = true) {
   current = f;
   $('main').classList.toggle('vacant', !f);
   $('#empty').hidden = !!f;
+  if (f) secrets.clear();
   view = editors.get(f);
   if (f) {
     if (!tabs.includes(f.path)) tabs.push(f.path);
@@ -2400,6 +2403,7 @@ function alignHearts() {
       anim.startTime = clock.startTime;
   }
 }
+const secrets = installSecrets($('#empty .citadel'), () => prefs);
 installPulse(pulseButton);
 new MutationObserver(syncAltar).observe(pulseButton, {
   attributes: true,

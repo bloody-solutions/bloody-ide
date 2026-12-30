@@ -51,20 +51,29 @@ function close() {
 window.addEventListener('pagehide', close);
 
 export function playButton(button) {
-  if (!Audio || document.hidden || button.disabled) return;
+  if (button.disabled) return;
   const action = button.dataset.act;
   const sounds = button.parentElement?.id === 'rail' ? rail : controls;
   const key = action === 'debug' && button.getAttribute('aria-label') === 'Continue'
     ? 'continueRun'
     : action;
-  if (!Object.hasOwn(sounds, key)) return;
+  if (Object.hasOwn(sounds, key)) playCue(key, sounds[key]);
+}
+
+// The bat buttons share the rail's high arcade chirp.
+export function playChirp() {
+  playCue('search', rail.search);
+}
+
+function playCue(key, sweep) {
+  if (!Audio || document.hidden) return;
   try {
     output ??= new Audio({ latencyHint: 'interactive' });
     const context = output;
     if (context.state !== 'running') context.resume().catch(() => {
       if (output === context) close();
     });
-    if (!clips.has(key)) clips.set(key, render(context, sounds[key]));
+    if (!clips.has(key)) clips.set(key, render(context, sweep));
     const source = context.createBufferSource();
     source.buffer = clips.get(key);
     source.connect(context.destination);

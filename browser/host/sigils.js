@@ -25,7 +25,7 @@ export function installSigils(rail, welcome, shortcut) {
   for (const button of rail.querySelectorAll('button'))
     button.insertAdjacentHTML('beforeend', mark(button.dataset.act));
   const keys = { new: 'Ctrl Alt N', open: 'Ctrl O', quick: 'Ctrl P' };
-  for (const button of welcome.querySelectorAll('button')) {
+  for (const button of welcome.querySelectorAll(':scope > button')) {
     const id = button.dataset.act;
     button.insertAdjacentHTML('afterbegin', mark(id === 'quick' ? 'search' : id));
     button.insertAdjacentHTML('beforeend', `<kbd aria-hidden="true">${shortcut(keys[id])}</kbd>`);
