@@ -1,6 +1,7 @@
 import { EditorSelection } from '@codemirror/state';
 import { selectAll } from '@codemirror/commands';
 import { symbolActions } from './assistance.js';
+import { webDocs } from './web-assistance.js';
 import { hidePopups } from './editing.js';
 import { points, togglePoint } from './breakpoints.js';
 
@@ -155,6 +156,9 @@ export function installContextMenu({
         },
       ]);
     }
+    const docs = state.facet(webDocs);
+    if (docs?.describe(state, pos))
+      add('Help', 'Show documentation', 'BookOpen', 'F1', () => docs.show(view, pos));
     const fix = getFix?.(view, pos);
     if (fix) {
       add('Fix', fix.name, 'Check', '', () => fix.apply());

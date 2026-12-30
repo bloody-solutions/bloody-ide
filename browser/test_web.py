@@ -1,5 +1,6 @@
 """Check the Web App template, live updates and exported site."""
 
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -22,7 +23,9 @@ def exercise(page):
     add = 'button[data-bw-action="1"]'
     value = "output[data-bw-value]"
     expect(status).to_have_text("Live")
-    expect(page.locator("#web-frame")).to_have_attribute("sandbox", "allow-scripts")
+    expect(page.locator("#web-frame")).to_have_attribute("sandbox", "allow-scripts allow-forms")
+    expect(frame.locator('meta[http-equiv="Content-Security-Policy"]')).to_have_attribute(
+        "content", re.compile("form-action 'none'"))
     expect(frame.locator("h1")).to_have_text("Ruby Counter")
     frame.locator(add).click()
     expect(frame.locator(value)).to_have_text("1")

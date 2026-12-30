@@ -27,9 +27,14 @@ const bundle = await build({
   },
 });
 const encoded = Buffer.from(bundle.outputFiles[0].contents).toString('base64');
+// A stack trace for this data URL can be tens of megabytes. Keep the error
+// and line numbers readable in the Actions log if module setup fails.
 const { analysis, check, context, createState } = await import(
   'data:text/javascript;base64,' + encoded
-);
+).catch((error) => {
+  if (error.stack) error.stack = error.stack.replace(/data:text\/javascript;base64,[A-Za-z0-9+/=]+/g, 'editor-bundle.js');
+  throw error;
+});
 const path = 'src/main.blood';
 const make = (text) => createState({ path, text }, { indent: 4 }, () => {}, {});
 function snapshot(state) {

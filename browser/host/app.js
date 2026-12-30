@@ -12,6 +12,8 @@ import { installSecrets } from './secrets.js';
 import { installRunner } from './runner.js';
 import { installWeb } from './web-preview.js';
 import { webFiles } from './web-project.js';
+import { local, configName, initialProject, encode, decode } from './web-local.js';
+import { showWebGuide } from './web-guide.js';
 import { formatEdits } from './format.js';
 import { EditorSelection } from '@codemirror/state';
 import { isolateHistory } from '@codemirror/commands';
@@ -296,7 +298,8 @@ function persist(manual = false) {
         prefs,
         preview: web.visible(),
         folders: [...folders],
-        files: files.map(({ path, text, dirty, caret, eol, bom, breakpoints }) => ({
+        files: files.map(({ path, text, dirty, caret, eol, bom, breakpoints, binary }) => ({
+          binary,
           breakpoints,
           path,
           text,
@@ -872,13 +875,13 @@ function checkNow(edit = false) {
   if (!current) return;
   const previous = result;
   const analysis = currentAnalysis();
-  const local = optionProblems(current, files, analysis);
+  const local = web.full() ? [] : optionProblems(current, files, analysis);
   const issues = local.length
     ? local.concat(
         reported.filter((d) => d.path !== current.path || !local.some((l) => l.from === d.from)),
       )
     : reported;
-  const entry = !issues.length && entryProblem(files, analysis);
+  const entry = !web.full() && !issues.length && entryProblem(files, analysis);
   result = E.check(view, current.path, issues, entry || null);
   markProblemTabs();
 
@@ -1718,7 +1721,8 @@ async function formatProject() {
   );
 }
 function save() {
-  const format = current && prefs.formatOnSave && E.isBlood(current.path) && formatDocument(true);
+  const format = current && prefs.formatOnSave && E.isBlood(current.path) &&
+    (current.dirty || !web.full()) && formatDocument(true);
   const dirty = current?.dirty;
   if (current) current.dirty = false;
   if (!persist(true)) {
@@ -1732,7 +1736,8 @@ function save() {
 }
 function downloadFile(f) {
   if (!f) return toast('Open a file to download it');
-  download(base(f.path), contents(f), 'text/plain;charset=utf-8');
+  if (f.binary) download(base(f.path), decode(f.binary), 'application/wasm');
+  else download(base(f.path), contents(f), 'text/plain;charset=utf-8');
   toast('Downloading ' + base(f.path));
 }
 function archive(dir = '') {
@@ -1745,7 +1750,7 @@ function archive(dir = '') {
   for (const folder of folders)
     if (!dir || inside(folder, dir)) entries[folder.slice(offset) + '/'] = new Uint8Array();
   for (const f of files)
-    if (!dir || inside(f.path, dir)) entries[f.path.slice(offset)] = strToU8(contents(f));
+    if (!dir || inside(f.path, dir)) entries[f.path.slice(offset)] = f.binary ? decode(f.binary) : strToU8(contents(f));
   download((dir ? base(dir) : project) + '.zip', zipSync(entries), 'application/zip');
   toast(dir ? 'Downloading ' + dir : 'Downloading project');
 }
@@ -1765,7 +1770,7 @@ async function loadFiles(input, folder) {
       total + blob.size > 16000000 ||
       added.length >= 500 ||
       (folder &&
-        (!/\.(blood|html?|css|txt|md|json|toml|lock)$/i.test(path) ||
+        (!/\.(blood|html?|css|txt|md|json|toml|lock|wasm|m?js|svg|webmanifest)$/i.test(path) ||
           /(^|\/)(node_modules|\.git|\.blood)\//.test(path)))
     ) {
       skipped++;
@@ -1773,7 +1778,10 @@ async function loadFiles(input, folder) {
     }
     try {
       const data = new Uint8Array(await blob.arrayBuffer());
-      const content = new TextDecoder('utf-8', { fatal: true }).decode(data);
+      const binary = /\.wasm$/i.test(path);
+      if (binary && !WebAssembly.validate(data)) throw Error('Invalid WebAssembly');
+      const content = binary ? 'WebAssembly module · ' + data.length + ' bytes' :
+        new TextDecoder('utf-8', { fatal: true }).decode(data);
       if (content.includes('\0')) {
         skipped++;
         continue;
@@ -1786,6 +1794,7 @@ async function loadFiles(input, folder) {
         path = stem + '-' + i++ + ext;
       added.push({
         path,
+        binary: binary ? encode(data) : undefined,
         text: content.replace(/\r\n?/g, '\n'),
         eol: content.includes('\r\n') ? 'CRLF' : 'LF',
         bom: data[0] === 239 && data[1] === 187 && data[2] === 191,
@@ -1815,7 +1824,7 @@ async function loadFiles(input, folder) {
     const first = added.find((f) => base(f.path) === 'main.blood') || added[0];
     if (folder) activate(first);
     else visit(first);
-    if (folder && web.isProject()) web.open();
+    if (folder && web.isProject() && !(local && web.full())) web.open();
     showMatches();
     persist();
     if (skipped) toast('Skipped ' + skipped + ' unsupported or oversized files');
@@ -1909,6 +1918,7 @@ const menus = {
   View: viewMenu,
   Help: [
     ['help', 'Keyboard shortcuts', '', 'Keyboard'],
+    ['webDocs', 'Web documentation', '', 'BookOpen'],
     ['aboutRun', 'Run and debug', '', 'Bug'],
     ['licences', 'Open-source licences', '', 'Info'],
   ],
@@ -1960,20 +1970,34 @@ function newProject() {
       <strong>Console</strong><small>Blood terminal app</small></button>
     <button type="button" data-template="web" aria-pressed="false">${icon('PanelsTopLeft', 22)}
       <strong>Web App</strong><small>blood-web · HTML · CSS</small></button>
+    <button type="button" data-template="islands" aria-pressed="false">${icon('Braces', 22)}
+      <strong>Web Islands</strong><small>Forms · Lists · WASM</small></button>
+    <button type="button" data-template="site" aria-pressed="false">${icon('Files', 22)}
+      <strong>Static Site</strong><small>Multi-page · Local build</small></button>
+    <button type="button" data-template="server" aria-pressed="false">${icon('SquareTerminal', 22)}
+      <strong>Full Stack</strong><small>SSR · SQLite · Live updates</small></button>
   </div>
+  <div class="web-note" hidden></div>
   <label>Project name<input id="projectName" value="hello" autocomplete="off" required></label>
   <p>Creating a project replaces this browser workspace. Export the current files first if you want to keep them.</p>
   <p class="warning" id="err"></p>
   <div class="actions"><button type="button" data-act="archive">Export files</button><button type="button" data-act="dismiss">Cancel</button><button type="submit" class="primary">Create</button></div></form>`,
   );
   $('#projectName').select();
-  let webApp = false;
+  const names = { console: 'hello', web: 'ruby', islands: 'night_shift', site: 'landing', server: 'todo' };
+  let template = 'console';
   for (const button of all('[data-template]')) {
     button.onclick = () => {
-      webApp = button.dataset.template === 'web';
+      const old = template;
+      template = button.dataset.template;
       for (const option of all('[data-template]')) option.ariaPressed = String(option === button);
       const field = $('#projectName');
-      if (field.value === 'hello' || field.value === 'ruby') field.value = webApp ? 'ruby' : 'hello';
+      if (field.value === names[old]) field.value = names[template];
+      const note = $('.web-note');
+      note.hidden = local || ['console', 'web'].includes(template);
+      note.textContent = template === 'islands'
+        ? 'Try the example here. Rebuilding the Blood modules requires local Web Tools.'
+        : 'Edit here, then use Web Tools to run this project with the local Blood compiler.';
       field.select();
     };
   }
@@ -2005,16 +2029,18 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     project = name;
     searchDir = '';
     folders.clear();
-    files = webApp ? webFiles(name) : [
+    const webApp = template !== 'console';
+    files = webApp ? webFiles(name, template) : [
       { path: 'src/main.blood', text: source, caret: source.indexOf('Hello') },
     ];
-    tabs = files.map((f) => f.path);
-    files.push({ path: 'package.blood', text: manifest });
+    tabs = template === 'islands' ? ['index.html', 'style.css', 'examples/todo/todo.blood', 'examples/counter/counter.blood', configName] :
+      files.slice(0, 3).map((f) => f.path);
+    if (!webApp || template === 'web') files.push({ path: 'package.blood', text: manifest });
     side = 'files';
     collapsed.clear();
     activate(files[0]);
     drawSide();
-    if (webApp) web.open();
+    if (webApp && !(local && ['server', 'site'].includes(template))) web.open();
     persist();
   };
 }
@@ -2033,7 +2059,7 @@ const web = installWeb({
   btn, icon, download, toast,
   read: () => ({ files, project }),
   ensureActive() {
-    if (!current) activate(fileBy('index.html'));
+    if (!current) activate(fileBy('index.html') || fileBy(configName) || files[0]);
     if (small() && showSide) displaySide(side);
   },
   resize() {
@@ -2079,6 +2105,7 @@ const runner = installRunner({
 const actions = {
   ...runner.actions,
   ...web.actions,
+  webDocs: () => showWebGuide({ dialog, open: openDefinition, local }),
   formatProject,
   project: newProject,
   open: () => $('#openfiles').click(),
@@ -2474,7 +2501,7 @@ new MutationObserver(syncAltar).observe(pulseButton, {
 cssSettings();
 drawSide();
 activate(fileBy(cached?.active) || fileBy(tabs[0]), false);
-if (cached?.preview && current && web.isProject()) web.open();
+if (cached?.preview && current && web.isProject() && !(local && web.full())) web.open();
 // The untouched example is known good. Keep the compiler lazy for visitors
 // who only want to explore it, but recheck a restored project on load.
 if (
@@ -2484,4 +2511,18 @@ if (
   runner.scheduleCheck();
 installSigils($('#rail'), $('#empty'), shortcut);
 if (!small()) view?.focus();
-if (!cached) persist();
+if (!cached) {
+  if (local) initialProject().then((workspace) => {
+    if (workspace && !files.some((f) => f.dirty)) {
+      files = workspace.files;
+      project = workspace.project;
+      tabs = files.slice(0, 4).map((f) => f.path);
+      collapsed.clear();
+      activate(files[0]);
+      drawSide();
+      toast('Local project loaded. Press Run to start.');
+    }
+    persist();
+  }).catch((e) => toast(e.message));
+  else persist();
+}

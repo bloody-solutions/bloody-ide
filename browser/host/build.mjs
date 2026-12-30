@@ -4,6 +4,8 @@ import { keep } from './keep.mjs';
 import { heart } from './heart.mjs';
 import { horror } from './horror.mjs';
 import { build } from 'esbuild';
+import { adapters, source, examples } from './web-kit.mjs';
+import { webCatalogue, webSources } from './web-catalogue.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -63,6 +65,7 @@ const worker = await build({
 async function webClient(preview) {
   const result = await build({
     entryPoints: ['web-client.js'],
+    plugins: [adapters],
     bundle: true,
     format: 'iife',
     target: 'es2022',
@@ -95,6 +98,19 @@ const artefact = await build({
     WEB_FRAME_CLIENT: JSON.stringify(await webClient(true)),
     WEB_SITE_CLIENT: JSON.stringify(await webClient(false)),
     WEB_LICENSE: JSON.stringify(read('blood-web/LICENSE')),
+    WEB_CATALOGUE: JSON.stringify(webCatalogue()),
+    WEB_SOURCES: JSON.stringify(webSources()),
+    WEB_EXAMPLES: JSON.stringify(examples()),
+    WEB_MODULES: JSON.stringify({
+      'counter.wasm': compressed('blood-web/counter.wasm'),
+      'todo-mini.wasm': compressed('blood-web/todo-mini.wasm'),
+    }),
+    WEB_TAP: JSON.stringify(source('js/blood-tap.min.js')),
+    WEB_WORKLET: JSON.stringify(source('js/blood-worklet.min.js')),
+    WEB_WORKER: JSON.stringify(source('js/blood-worker.min.js')),
+    WEB_GUIDE: JSON.stringify(read('web-guide.html')),
+    WEB_ISLAND_PAGE: JSON.stringify(read('web-template/islands.html')),
+    WEB_ISLAND_STYLE: JSON.stringify(read('web-template/islands.css')),
     WEB_TEMPLATE: JSON.stringify({
       'src/main.blood': read('web-template/main.blood'),
       'index.html': read('web-template/index.html'),
@@ -113,7 +129,8 @@ let css = read('bloide.css')
   .replace('%BLOOD_ITALIC%', officialFont('openmono-kinky-400i'))
   .replace('%INTER%', font('@fontsource-variable/inter/files/inter-latin-wght-normal'))
   .replace('%MONO%', font('@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal'));
-css += '\n' + read('tabs.css') + '\n' + read('runner.css') + '\n' + read('web.css');
+css += '\n' + read('tabs.css') + '\n' + read('runner.css') + '\n' + read('web.css') +
+  '\n' + read('web-assistance.css') + '\n' + read('web-guide.css');
 css +=
   '\n' +
   (read('dracula.css') + '\n' + read('keep.css') + '\n' + read('gothic.css') + '\n' + read('secrets.css'))
@@ -124,6 +141,7 @@ css +=
       (_, name) => art[name.toLowerCase()],
     );
 const licences = [
+  'WEB-HELP-NOTICES.txt',
   'blood-web/LICENSE',
   'fonts/anton-OFL.txt',
   'fonts/OpenMono-OFL.txt',
@@ -132,8 +150,9 @@ const licences = [
   '../../UNICODE-LICENSE.txt',
 ];
 for (const name of Object.keys(JSON.parse(read('package-lock.json')).packages)) {
-  if (!name || name.includes('esbuild')) continue;
-  const lic = ['LICENSE', 'LICENSE.txt', 'LICENSE.md', 'LICENSE-MIT']
+  if (!name || name.includes('esbuild') || name === 'node_modules/@vscode/l10n') continue;
+  if (fs.existsSync(name + '/thirdpartynotices.txt')) licences.push(name + '/thirdpartynotices.txt');
+  const lic = ['LICENSE', 'LICENSE.txt', 'License.txt', 'LICENSE.md', 'LICENSE-MIT']
     .map((l) => name + '/' + l)
     .find((p) => fs.existsSync(p));
   if (lic) licences.push(lic);

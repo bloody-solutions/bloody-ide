@@ -1,0 +1,93 @@
+<div id="web-reference">
+  <div class="guide-search">
+    <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+    </svg>
+    <input type="search" aria-label="Search web documentation" placeholder="Search APIs, topics and descriptions" autocomplete="off" spellcheck="false">
+    <small role="status"></small>
+  </div>
+  <div class="guide-layout">
+    <nav aria-label="Web topics and APIs"></nav>
+    <article tabindex="0" aria-label="Documentation">
+      <section>
+        <div class="doc-kind">blood-web v4</div>
+        <h3>Build your first page</h3>
+        <p>Choose <strong>File → New project → Web App</strong> to start with a counter. In <code>src/main.blood</code>, change <code>count + 1</code> to <code>count + 5</code>, then click + in the preview. Hot reload keeps your count. Use <strong>Restart</strong> to reset it.</p>
+        <h4>Pick the behaviour you need</h4>
+        <p>Use HTML and CSS alone for a static page. To show or hide content with a tap, add these elements to <code>index.html</code>.</p>
+        <pre>&lt;button data-bw-tap="toggle" data-bw-target="note"&gt;
+  Show details
+&lt;/button&gt;
+&lt;p id="note" hidden&gt;Hello from Blood!&lt;/p&gt;</pre>
+        <p>The Web App template compiles offline. Inside <code>#app</code>, buttons send their <code>data-bw-action</code> number to <code>update</code>. The <code>data-bw-value</code> element displays the text from <code>draw</code>. For multiple apps on a page, see <button data-topic="1">WASM islands</button>.</p>
+        <h4>Save or publish</h4>
+        <p><kbd>Ctrl S</kbd> saves in this browser. <strong>Export project as ZIP</strong> keeps the sources. Use <strong>Export</strong> in the preview for a static site. The preview and export use sanitised HTML and local stylesheets. Custom scripts are removed.</p>
+      </section>
+      <section hidden>
+        <div class="doc-kind">Browser runtime</div>
+        <h3>WASM islands</h3>
+        <p>Choose <strong>File → New project → Web Islands</strong> to try a task list and counter on the same page. Each island has its own state. Use separate roots instead of nesting islands or mixing them with the Web App counter bindings.</p>
+        <pre>&lt;div data-bw-island="counter"
+     data-bw-src="counter.wasm"
+     data-bw-boot="visible"&gt;&lt;/div&gt;</pre>
+        <p>Match the name to <button data-api="web.App.from">web.App.from</button> and the source to its compiled module. Render with <button data-api="web.View">web.View</button> and call <button data-api="web.host.dispatch">web.host.dispatch</button> from the exported <code>bw_call</code>. Pass initial props as hexadecimal wire bytes through <code>data-bw-props</code>.</p>
+        <h4>Choose when to load</h4>
+        <p><code>eager</code> loads immediately. Use <code>visible</code> for off-screen content, <code>idle</code> for low-priority work, <code>interact</code> for first input or <code>manual</code> for explicit startup.</p>
+        <h4>Build and preview</h4>
+        <p>You can edit HTML and CSS offline using the bundled modules. To rebuild an island after editing Blood, use the <button data-topic="2">local compiler</button>. Hot reload restores compatible state. Changing the island markup or pressing <strong>Run</strong> can reset it.</p>
+        <p>The sandbox blocks external network access. Use a local server for HTTP and event streams.</p>
+      </section>
+      <section hidden>
+        <div class="doc-kind" id="guide-mode"></div>
+        <h3>Local compiler</h3>
+        <p>The local toolchain builds Blood packages, static sites, servers and new WASM modules. Only open projects you trust. Builds, generators, tests and servers run with your computer's permissions.</p>
+        <ol>
+          <li>Install Python 3.10+, Blood 0.0.26, Clang and <code>wasm-ld</code>.</li>
+          <li>In the browser edition, choose <strong>Run → Download Web Tools + project</strong> to include your files, or <a href="https://natalie-o-perret.github.io/bloide/Bloide-Web.zip" download>download Bloide-Web.zip</a> for a fresh start.</li>
+          <li>Extract the entire ZIP. In that folder, run the launcher and use the local editor it opens.</li>
+        </ol>
+        <pre>python3 bloide_web.py --trust-projects</pre>
+        <p>Press <strong>Run</strong> to start the preview. For projects with <code>blood-web.json</code>, the Run menu also offers <strong>Check web workspace</strong> and <strong>Run tests</strong>. Export your project before closing the session. A new launcher port has separate browser storage.</p>
+        <h4>Configure the project</h4>
+        <p>Create <code>blood-web.json</code> at the project root. Add one target per module. Match its path to <code>data-bw-src</code> in your HTML.</p>
+        <pre>{
+  "targets": [
+    { "path": "counter.wasm", "entry": "counter.bw_call" },
+    { "path": "todo-mini.wasm", "entry": "todo_mini.bw_call" }
+  ]
+}</pre>
+        <h4>Other project types</h4>
+        <p>The <strong>Static Site</strong> template uses <button data-api="web.build.Site">web.build.Site</button>. Its configuration keeps both targets above and adds this top-level field for the page generator.</p>
+        <pre>"site": { "entry": "landing.main", "dist": "target/landing-dist" }</pre>
+        <p>The <strong>Full Stack</strong> template runs a <button data-api="web.dev.run">development server</button> in a separate project. Press <strong>Run</strong>, then <strong>Open in browser</strong>. Closing the preview stops the server and deletes its temporary database.</p>
+        <pre>{ "server": { "entry": "todo.dev.main" } }</pre>
+        <p>To export a worker with an HTML project, add <code>"worker": "worker.wasm"</code> at the top level. Its path must match a compiled target. Deploy the exported worker on a compatible host.</p>
+      </section>
+      <section hidden>
+        <div class="doc-kind">Editor</div>
+        <h3>Completion and help</h3>
+        <p>Press <kbd>Ctrl Space</kbd> to see suggestions at the cursor. Use the arrow keys to select an entry and <kbd>Enter</kbd> to insert it.</p>
+        <h4>HTML and CSS</h4>
+        <p>Start a tag, attribute or CSS property. Try <code>data-bw-</code> for framework attributes. Hover a name or press <kbd>F1</kbd> for inline documentation.</p>
+        <h4>Blood</h4>
+        <p>Type <code>web.</code> to explore namespaces and types. Inside a draw function with <code>mut v: web.View&lt;Msg&gt;</code>, type <code>v.</code> to see methods. Press <kbd>F12</kbd> to read the original declaration without changing the project.</p>
+        <h4>Build configuration</h4>
+        <p>In <code>blood-web.json</code>, try <code>targets</code> for a build snippet. Complete <code>entry</code> from your Blood functions and <code>path</code> from island URLs in <code>index.html</code>. Hover a setting or press <kbd>F1</kbd> to see what it does.</p>
+        <h4>JavaScript</h4>
+        <p>JavaScript files offer keywords, snippets and local names. The HTML preview strips project scripts. Use the local server for custom client code.</p>
+        <p>This reference works offline. Search by API name, for example <button data-api="web.View.button">View.button</button>, or by topic, such as <button data-search="motion">motion</button>.</p>
+      </section>
+      <section id="guide-api" hidden>
+        <div class="doc-kind"></div>
+        <h3></h3>
+        <pre class="doc-signature"></pre>
+        <p class="doc-description"></p>
+        <button id="guide-source" title="Open read-only Blood source"></button>
+      </section>
+      <section id="guide-empty" hidden>
+        <h3>No matching entries</h3>
+        <p>Try a shorter name or <button data-search="">clear the search</button>.</p>
+      </section>
+    </article>
+  </div>
+</div>

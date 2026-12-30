@@ -6,6 +6,12 @@ mkdir -p .build
 stage="$(mktemp -d "$PWD/.build/check.XXXXXX")"
 trap 'rm -rf -- "$stage"' EXIT
 compiler="$stage/blood.wasm"
+python3 -B browser/host/web-tools/test_tools.py
+# The optional native integration suite needs a separate Linux toolchain.
+# Pages builds exercise the launcher, shipped WASM and editor without it.
+if [[ "${BLOIDE_NATIVE_WEB:-}" == 1 ]]; then
+  RUNNER_TEMP="${RUNNER_TEMP:-/tmp}" bash browser/host/web-tools/ci.sh
+fi
 bash pages/compiler.sh "$compiler"
 for test in browser/host/test-*.mjs browser/test_incremental.mjs parser/test.mjs; do
   case "$test" in

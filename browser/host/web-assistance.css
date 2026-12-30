@@ -1,0 +1,29 @@
+#editor .web-help {
+  width: min(390px, 76vw);
+  min-width: 0;
+  max-height: min(340px, 43vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+}
+#editor .cm-completionInfo .web-help {
+  max-width: 100%;
+  max-height: none;
+  overflow: visible;
+}
+.web-help .doc-description p { margin: 0 0 .45em; }
+.web-help .doc-description p:last-child { margin-bottom: 0; }
+.web-help .doc-description .web-syntax {
+  display: block;
+  background: var(--bg);
+  border-left: 2px solid var(--rule);
+  font: 12px/1.5 var(--code);
+  padding: 6px 9px;
+  margin-top: 9px;
+}
+.web-help .web-mdn { color: var(--accent); text-underline-offset: 3px; }
+.web-help .doc-head { gap: 8px; }
+.web-help .doc-origin { overflow-wrap: anywhere; }
+@media (max-width: 740px) {
+  #editor .web-help { width: min(320px, 75vw); }
+}

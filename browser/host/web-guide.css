@@ -1,0 +1,116 @@
+#modal.web-guide {
+  width: min(940px, 96vw);
+  padding: 18px 22px 22px;
+  overflow: hidden;
+  --guide-link: var(--brass, var(--accent));
+}
+#web-reference {
+  .guide-search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--bg);
+    color: var(--dim);
+    border: 1px solid var(--rule);
+    padding: 0 12px;
+  }
+  .guide-search:focus-within { border-color: var(--accent); }
+  input {
+    flex: 1;
+    min-width: 0;
+    height: 39px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    outline: none;
+  }
+  small { font: 12px var(--code); }
+  .guide-layout {
+    display: grid;
+    grid-template-columns: minmax(205px, 33%) minmax(0, 1fr);
+    height: min(61dvh, 585px);
+    margin-top: 12px;
+    border: 1px solid var(--rule);
+  }
+  nav, article { overflow: auto; overscroll-behavior: contain; }
+  nav {
+    border-right: 1px solid var(--rule);
+    padding: 7px;
+    background: color-mix(in srgb, var(--bg) 45%, transparent);
+  }
+  nav button {
+    display: block;
+    text-align: left;
+    width: 100%;
+    padding: 6px 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--sub);
+    border-radius: 0;
+    font: 12px/1.6 var(--code);
+  }
+  nav .guide-topic { font: 500 13px/1.7 var(--ui); }
+  nav button[aria-current] {
+    background: var(--selected);
+    color: var(--text);
+    box-shadow: inset 2px 0 var(--accent);
+  }
+  nav h4 {
+    font: 11px var(--code);
+    text-transform: uppercase;
+    color: var(--dim);
+    letter-spacing: 1px;
+    margin: 11px 9px 5px;
+  }
+  article {
+    padding: 24px;
+    color: var(--sub);
+    line-height: 1.65;
+    user-select: text;
+    overflow-wrap: anywhere;
+  }
+  article h3 {
+    color: var(--text);
+    font-size: 19px;
+    margin: 3px 0 10px;
+    line-height: 1.35;
+  }
+  article h4 { font-size: 14px; color: var(--text); margin: 19px 0 5px; }
+  p { margin: 6px 0 10px; }
+  ol { padding-left: 20px; }
+  li { margin-bottom: 5px; }
+  code { color: var(--t2); }
+  kbd { border: 1px solid var(--rule); padding: 2px 4px; color: var(--text); }
+  pre {
+    color: var(--text);
+    background: var(--bg);
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    font: 13px/1.58 var(--code);
+    margin: 10px 0 14px;
+  }
+  article button, a {
+    display: inline;
+    color: var(--guide-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    white-space: normal;
+    text-align: left;
+  }
+  #guide-source { margin-top: 14px; font: 12px var(--code); }
+}
+@media (max-width: 670px) {
+  #modal.web-guide { padding: 14px; }
+  #web-reference {
+    .guide-layout {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: 30% minmax(0, 1fr);
+    }
+    nav { border-right: none; border-bottom: 1px solid var(--rule); }
+    article { padding: 14px; }
+    small { display: none; }
+  }
+}
+@media (max-height: 570px) {
+  #web-reference .guide-layout { height: calc(90dvh - 155px); }
+}

@@ -1,0 +1,58 @@
+:root {
+  color-scheme: dark;
+  --gold: #efc992;
+  --ink: #fff3e3;
+  --edge: #503040;
+  --ruby: #db2548;
+}
+body {
+  margin: 0;
+  background: radial-gradient(ellipse at 30% 0, #401221, #100a13 65%);
+  color: var(--ink);
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+main { width: min(89%, 32rem); padding: 2rem 0; }
+header, .tally, .counter, .todo__form, .todo__label, .todo__item,
+.todo__foot, .todo__filters { display: flex; align-items: center; gap: .7rem; }
+h1 { margin: 0; font: 2.45rem Georgia, serif; letter-spacing: -.05em; }
+h2 { font: 600 .75rem system-ui; color: var(--gold); letter-spacing: .2em;
+  text-transform: uppercase; margin: 0; }
+section { margin-top: 1.4rem; border-top: 1px solid var(--edge); padding-top: 1.4rem; }
+.tally, .todo__foot, .todo__item { justify-content: space-between; }
+button, input {
+  padding: .6rem .8rem;
+  font: inherit;
+  color: inherit;
+  background: #100813;
+  border: 1px solid var(--edge);
+  border-radius: .35rem;
+}
+button { cursor: pointer; }
+button:hover { border-color: var(--gold); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--gold); }
+.todo__form { margin-top: 1rem; }
+.todo__input { flex: 1; min-width: 0; }
+.todo__add { background: var(--ruby); border-color: #ef4061; padding-inline: 1.2rem; }
+.todo__list { padding: 0; }
+.todo__item { padding: .45rem 0; }
+.todo__label { cursor: pointer; overflow-wrap: anywhere; min-width: 0; }
+.todo__label input { accent-color: var(--ruby); margin: 0; width: 18px; height: 18px; flex: none; }
+.is-done span { text-decoration: line-through; color: #b7a2ab; }
+.todo__del, .todo__filter, .hint {
+  color: #cfb8be;
+  padding: .28rem .4rem;
+  border: 0;
+  background: none;
+}
+.todo__del { font-size: 1.35rem; line-height: 1; }
+.todo__filter.is-active { color: var(--ink); background: #562035; }
+.todo__foot, .hint, #about { color: #cfb8be; font-size: .85rem; }
+.todo__foot { flex-wrap: wrap; }
+.todo__filters { gap: .2rem; }
+.counter__val { min-width: 2rem; text-align: center; font: 1.6rem Georgia; }
+.counter__btn { color: var(--gold); width: 2.5rem; height: 2.5rem; padding: 0; font-size: 1.3rem; }
+.hint { color: var(--gold); text-decoration: underline; text-underline-offset: .3em; padding: 0; margin-top: 1.7rem; }
+.hint:hover, .todo__del:hover, .todo__filter:hover { color: white; }

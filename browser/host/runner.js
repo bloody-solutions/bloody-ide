@@ -579,7 +579,7 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
     if (!due || session || background || document.hidden) return;
     due = false;
     const { files: all, current, syntaxReady } = read();
-    if (!syntaxReady) return;
+    if (!syntaxReady || web.full()) return;
     const { files } = sourceFiles(all, current, 'check');
     const units = files.filter((f) => applicationSource(f.path));
     if (!units.length || units.length > 256 || units.reduce((n, f) => n + f.text.length, 0) > 1500000)
@@ -725,8 +725,8 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
       start(last);
     },
     debug: () => (session?.pause ? resume('continue') : start('debug')),
-    test: () => start('test'),
-    checkProject: () => start('check'),
+    test: () => web.full() ? web.runCommand('test') : start('test'),
+    checkProject: () => web.full() ? web.runCommand('check') : start('check'),
     terminal: () => show(panel.hidden),
     clearConsole: clear,
     breakpoint: toggle,
@@ -739,7 +739,8 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
       popup(b, [
         ['run', web.isProject() ? 'Run Web App' : 'Run project', 'Ctrl F5', 'Play'],
         ...(web.isProject() ? [
-          ['runTerminal', 'Run in terminal', '', 'SquareTerminal'],
+          ...(!web.full() ? [['runTerminal', 'Run in terminal', '', 'SquareTerminal']] : []),
+          ...web.menu(),
           ['exportSite', 'Export site as ZIP', '', 'Download'],
         ] : []),
         ['script', 'Run active file', '', 'FileText'],
@@ -750,7 +751,7 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
         ['test', 'Run tests', '', 'FlaskConical'],
         [
           'checkProject',
-          token ? 'Check project' : hasCompiler ? 'Check with Blood WASM' : 'Check project syntax',
+          web.full() ? 'Check web workspace' : token ? 'Check project' : hasCompiler ? 'Check with Blood WASM' : 'Check project syntax',
           '',
           'CheckCircle2',
         ],

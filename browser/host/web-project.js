@@ -3,8 +3,30 @@ import { strToU8, zipSync } from 'fflate';
 import { applicationSource } from './source-path.js';
 import { valid } from './workspace-paths.js';
 import { parse } from './wasm.js';
+import { compileIslands, settings, islandTargets, configName, encode } from './web-local.js';
 
-export function webFiles(name) {
+export function webFiles(name, template) {
+  if (template !== 'web') {
+    const config = { targets: islandTargets };
+    const filter = template === 'server' ? /^examples\/fullstack-todo\// :
+      template === 'site' ? /^examples\/(?:landing|counter|todo)\// : /^examples\/(?:counter|todo)\//;
+    const items = Object.entries(WEB_EXAMPLES).filter(([p]) => filter.test(p))
+      .map(([path, text]) => ({ path, text }));
+    if (template === 'server') {
+      config.targets = [];
+      config.server = { entry: 'todo.dev.main' };
+    } else if (template === 'site') {
+      config.site = { entry: 'landing.main', dist: 'target/landing-dist' };
+    } else {
+      items.unshift({path: 'index.html', text: WEB_ISLAND_PAGE}, {path: 'style.css', text: WEB_ISLAND_STYLE});
+    }
+    const first = template === 'server' ? 'examples/fullstack-todo/ui/todo_app.blood' :
+      template === 'site' ? 'examples/landing/main.blood' : 'index.html';
+    const files = [items.find((f) => f.path === first),
+      {path: configName, text: JSON.stringify(config, null, 2) + '\n'},
+      ...items.filter((f) => f.path !== first)];
+    return files;
+  }
   return Object.entries(WEB_TEMPLATE).map(([path, text]) => ({
     path, text: path === 'src/main.blood' ? text.replace(/^namespace ruby/, 'namespace ' + name) : text,
   }));
@@ -77,8 +99,27 @@ export function readWeb(files) {
     link.setAttribute('href', './' + path.split('/').map(encodeURIComponent).join('/'));
   }
   const bindings = targets(html);
-  const units = bindings.length ? files.filter((f) => applicationSource(f.path))
-    .map(({ path, text }) => ({ path, text })) : [];
+  const names = new Set();
+  for (const root of html.querySelectorAll('[data-bw-island]')) {
+    if (root.parentElement?.closest('[data-bw-island]') || !root.closest('body'))
+      throw Error('Use separate island roots inside the page body.');
+    const path = (root.getAttribute('data-bw-src') || '').replace(/^\.\//, '');
+    if (!valid(path) || !path.endsWith('.wasm') || !root.getAttribute('data-bw-island'))
+      throw Error('Each island needs a name and a project-relative .wasm file in data-bw-src.');
+    if (!/^(?:[\da-f]{2})*$/i.test(root.getAttribute('data-bw-props') || ''))
+      throw Error('Expected hexadecimal byte pairs in data-bw-props.');
+    root.setAttribute('data-bw-src', path);
+    root.removeAttribute('data-bw-hydrated');
+    names.add(path);
+  }
+  if (names.size && bindings.length)
+    throw Error('Use data-bw-island instead of mixing islands with the Ruby Counter bindings.');
+  const configured = settings(files).targets.length;
+  if (configured && bindings.length)
+    throw Error('Use data-bw-island to mount a configured build target.');
+  const units = files.filter((f) => f.path === configName || f.binary ||
+    (names.size || configured ? f.path.endsWith('.blood') || f.path.endsWith('.lock') :
+      bindings.length && applicationSource(f.path))).map(({path,text,binary}) => ({path,text,binary}));
   const site = html.cloneNode(true);
   for (const link of html.querySelectorAll('link')) {
     const style = html.ownerDocument.createElement('style');
@@ -86,16 +127,19 @@ export function readWeb(files) {
     if (link.media) style.media = link.media;
     link.replaceWith(style);
   }
-  return { html: html.outerHTML, site, sheets, styles, bindings, units };
+  return { html: html.outerHTML, site, sheets, styles, bindings, units, names };
 }
 
 export function sameBlood(a, b) {
   return a && a.units.length === b.units.length &&
-    a.units.every(({ path, text }, i) => path === b.units[i].path && text === b.units[i].text);
+    a.units.every(({ path, text, binary }, i) => path === b.units[i].path && text === b.units[i].text &&
+      binary === b.units[i].binary);
 }
 
 export async function buildWeb(page, signal) {
-  if (!page.bindings.length) return null;
+  if (page.names.size || settings(page.units).targets.length)
+    return compileIslands(page.units, page.names, signal);
+  if (!page.bindings.length) return new Map();
   if (page.units.length > 256 || page.units.reduce((n, f) => n + f.text.length, 0) > 1500000)
     throw Error('Web Apps support 256 Blood files and 1.5 million characters.');
   for (const file of page.units) {
@@ -114,7 +158,7 @@ export async function buildWeb(page, signal) {
       timer = setTimeout(() => reject(Error('Web build timed out')), 15000);
       worker.onerror = (e) => reject(Error(e.message || 'Web worker failed to start'));
       worker.onmessage = ({ data }) => {
-        if (data.type === 'artifact') resolve(data.bytes);
+        if (data.type === 'artifact') resolve(new Map([['app.wasm', data.bytes]]));
         if (data.type === 'failure') {
           const where = data.path ? data.path + ':' + (data.line || 1) + ' · ' : '';
           reject(Error(where + data.text));
@@ -129,14 +173,7 @@ export async function buildWeb(page, signal) {
   }
 }
 
-function base64(bytes) {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 8192)
-    binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-  return btoa(binary);
-}
-
-export function siteArchive({ site, styles }, bytes) {
+export function siteArchive({ site, styles, bindings, names, units }, modules) {
   const out = Object.create(null);
   const doc = site.ownerDocument;
   const head = site.querySelector('head');
@@ -145,16 +182,32 @@ export function siteArchive({ site, styles }, bytes) {
     for (const [k, v] of Object.entries(attrs)) meta.setAttribute(k, v);
     head.prepend(meta);
   }
-  const boot = doc.createElement('script');
-  boot.setAttribute('src', './app.js');
-  boot.defer = true;
-  head.append(boot);
+  const tap = site.querySelector('[data-bw-tap]');
+  const interactive = bindings.length || names.size;
+  if (interactive || tap) {
+    const boot = doc.createElement('script');
+    boot.setAttribute('src', interactive ? './app.js' : './blood-tap.min.js');
+    boot.defer = true;
+    head.append(boot);
+    if (!interactive) out['blood-tap.min.js'] = strToU8(WEB_TAP);
+  }
   out['index.html'] = strToU8('<!doctype html>\n' + site.outerHTML + '\n');
   for (const [name, text] of styles) out[name] = strToU8(text);
-  if (bytes) out['app.wasm'] = bytes;
-  const prelude = 'const BLOIDE_WASM = "' + (bytes ? base64(bytes) : '') + '";\n';
-  out['app.js'] = strToU8(prelude + WEB_SITE_CLIENT);
-  out['blood-web-LICENSE.txt'] = strToU8(WEB_LICENSE);
+  for (const [name, bytes] of modules) out[name] = bytes;
+  if (interactive) {
+    const fallback = [...modules].filter(([p]) => names.has(p) || (bindings.length && p === 'app.wasm'))
+      .map(([name, bytes]) => [name, encode(bytes)]);
+    const prelude = 'const BLOIDE_MODULES = ' + JSON.stringify(fallback) + ';\n';
+    out['app.js'] = strToU8(prelude + WEB_SITE_CLIENT);
+    if (names.size) out['blood-worklet.min.js'] = strToU8(WEB_WORKLET);
+  }
+  const { worker } = settings(units);
+  if (worker) {
+    out['blood-worker.min.js'] = strToU8(WEB_WORKER);
+    out['worker.js'] = strToU8('import {createWorker} from "./blood-worker.min.js";\n' +
+      'import handler from ' + JSON.stringify('./' + worker) + ';\nexport default createWorker(handler);\n');
+  }
+  if (interactive || tap || worker) out['blood-web-LICENSE.txt'] = strToU8(WEB_LICENSE);
   out['.nojekyll'] = new Uint8Array();
   return zipSync(out);
 }

@@ -71,7 +71,7 @@ function docCard(item, action) {
     part(
       'span',
       'doc-origin',
-      item.library ? 'Blood 0.0.26' : item.file ? item.path + ' · ' + item.line : 'Blood',
+      item.web ? 'blood-web v4' : item.library ? 'Blood 0.0.26' : item.file ? item.path + ' · ' + item.line : 'Blood',
     ),
   );
   const parameters = new Set(item.kind === 'parameter' ? [item.name] : []);
@@ -189,7 +189,7 @@ function completion(item, model, addCall) {
         service: 'class',
       }[item.kind] || item.kind,
     detail: item.returns ? '→ ' + item.returns : type && type !== item.name ? type : item.kind,
-    boost:
+    boost: item.named ? 18 :
       item.kind === 'variable' || item.kind === 'parameter'
         ? 14
         : item.file
@@ -201,19 +201,22 @@ function completion(item, model, addCall) {
   };
   if ((call || some) && addCall)
     c.apply = (view, choice, from, to) => {
-      const params = some ? ['value'] : argNames(item.signature, item.instance);
+      const params = some ? ['value'] : item.args
+        ? item.args.slice(item.instance ? 1 : 0)
+        : argNames(item.signature, item.instance);
+      const block = item.instance && item.options === 'web.Attrs' && params.at(-1) === 'body';
+      if (block) params.pop();
+      const args = params.map((x) => '$' + '{' + x + '}').join(', ');
       const template =
         (item.insertName || item.name) +
-        '(' +
-        params.map((x) => '$' + '{' + x + '}').join(', ') +
-        ')' +
-        (params.length ? '$' + '{}' : '');
+        (block && !params.length ? '' : '(' + args + ')') +
+        (block ? ' { v =>\n\t${}\n}' : params.length ? '$' + '{}' : '');
       snippet(template)(view, choice, from, to);
     };
   else if (item.insertName) c.apply = item.insertName;
   return c;
 }
-function mouseSelect(view) {
+export function mouseSelect(view) {
   function choose(e) {
     const row = e.target.closest('.cm-tooltip-autocomplete li[role="option"]');
     if (!row || row.hasAttribute('aria-selected')) return;

@@ -30,20 +30,26 @@ function child(key, label, symbol) {
 function init() {
   if (loaded) return;
   loaded = true;
-  const rows = JSON.parse(new TextDecoder().decode(unpack(STD_INDEX)));
+  const read = (index) => JSON.parse(new TextDecoder().decode(unpack(index)));
+  const rows = read(STD_INDEX);
+  if (typeof WEB_CATALOGUE !== 'undefined') {
+    rows.push({ name: 'web', kind: 'namespace', signature: 'namespace web' }, ...read(WEB_CATALOGUE));
+  }
   for (const entry of rows) {
     const path = entry.name,
       name = last(path);
+    const web = path === 'web' || path.startsWith('web.');
     const item = {
       ...entry,
       name,
       qualified: path,
       library: true,
-      returns: resultType(entry.signature),
+      web,
+      returns: web ? entry.returns : resultType(entry.signature),
     };
     defaults.set(path, item);
     if (entry.receiver) {
-      const receiver = shortType(entry.receiver);
+      const receiver = web ? entry.receiver : shortType(entry.receiver);
       if (!methods.has(receiver)) methods.set(receiver, new Map());
       methods.get(receiver).set(name, { ...item, instance: true });
     }
@@ -57,7 +63,8 @@ function init() {
           name: parts[i],
           qualified: key,
           signature: key,
-          description: 'Blood standard library namespace. Type a dot to see its members.',
+          description: web ? nsDescriptions[key] : 'Blood standard library namespace. Type a dot to see its members.',
+          web,
           kind: 'namespace',
           library: true,
         });
@@ -392,6 +399,14 @@ export function sourceIndex(file, src, tokens, local = false) {
 }
 
 const nsDescriptions = {
+  web: 'Blood web framework for static sites, server rendering and interactive WASM islands.',
+  'web.host': 'Export a bw_call entry point and dispatch browser events to one app or several islands.',
+  'web.slots': 'Render reusable HTML templates and update dynamic slots directly.',
+  'web.build': 'Build a static site with hashed assets and the runtime required by each page.',
+  'web.dev': 'Run a local development server with hot reload for WASM, CSS and server code.',
+  'web.http': 'Serve HTML, compressed assets and event streams from a native Blood server.',
+  'web.worker': 'Handle requests and build responses for Cloudflare Workers.',
+  'web.sync': 'Synchronise client state using HTTP requests, event streams and retries.',
   std: 'Blood standard library.',
   'std.sys': 'System services for files, time, processes and input/output.',
   'std.text': 'UTF-8 text, character and string operations.',
@@ -514,9 +529,10 @@ export function context(file, files, src, tokens, pos, analysis) {
   }
   function resolveType(s, depth = 0) {
     if (!s || depth > 5) return '';
+    if (s.resolved) return s.resolved;
     if (s.type) return s.type;
     if (s.returns) return s.returns;
-    if (tags.has(s.kind)) return s.name;
+    if (tags.has(s.kind)) return s.web ? s.qualified : s.name;
     const v = s.value || '';
     if (!v) return '';
     if (/^(?:r#*)?"/.test(v)) return 'str';
@@ -563,6 +579,8 @@ export function context(file, files, src, tokens, pos, analysis) {
       return [...children.get(libKey(path)).values()];
     const target = resolve(path, depth + 1);
     const fullType = path === '"' ? 'str' : resolveType(target, depth + 1);
+    const webType = fullType.match(/^(?:(?:view|mut|move) )?(web\.[\w.]+)/)?.[1];
+    if (webType) return [...(methods.get(webType)?.values() || [])];
     const type = shortType(fullType);
     if (!type) return [];
     const items = new Map(methods.get(type) || []);
@@ -623,10 +641,25 @@ export function context(file, files, src, tokens, pos, analysis) {
     const chain = left.match(/([A-Za-z_]\w*(?:\.\w+)*(?:\([^()]*\))?)$/)?.[1] || '';
     return chain.replace(/\(.*$/, '');
   }
+  // Blood expands the final default options struct into named arguments.
+  // Use only labels still available inside this call or struct literal.
+  function webOptions(start) {
+    const before = here.code.slice(Math.max(0, start - 1500), start);
+    if (!/[(,{]\s*$/.test(before)) return;
+    const call = before.match(/\b([\w.]+)\s*([({])([^(){}]*)$/);
+    if (!call) return;
+    const owner = call[2] === '{' ? call[1] : call[1].includes('.') && resolve(call[1])?.options;
+    if (!owner || !owner.startsWith('web.')) return;
+    const used = new Set([...call[3].matchAll(/\b(\w+)\s*:/g)].map((m) => m[1]));
+    return [...(methods.get(owner)?.values() || [])]
+      .filter((m) => m.kind === 'property' && !used.has(m.name));
+  }
   function fieldAt(word, start, shorthand) {
     const found = here.members.find((x) => x.pos === start);
     if (found) return found;
     if (!shorthand && !/^\s*:/.test(src.slice(start + word.length, start + word.length + 12))) return;
+    const option = webOptions(start)?.find((item) => item.name === word);
+    if (option) return option;
     const owner = here.code
       .slice(Math.max(0, start - 2000), start)
       .match(/\b([A-Z]\w*)\s*\{[^{}]*$/)?.[1];
@@ -636,7 +669,7 @@ export function context(file, files, src, tokens, pos, analysis) {
     if (!item) return;
     let type = resolveType(item);
     let signature = item.signature,
-      description = nsDescriptions[item.qualified] || item.description || docFor(item.name);
+      description = nsDescriptions[item.qualified] || item.description || (!item.web && docFor(item.name));
     if (item.kind === 'variable') {
       signature = 'let ' + item.name + (type ? ': ' + type : '');
       if (!description)
@@ -653,6 +686,8 @@ export function context(file, files, src, tokens, pos, analysis) {
           (argNames(signature, item.instance).join(', ') || 'no arguments') +
           (type ? ' and returns ' + type : '') +
           '.';
+      else if (item.web)
+        description = 'Declared in ' + item.path + '.';
       else if (item.kind === 'struct')
         description = 'Fields: ' + [...(combine('members', item.name)?.keys() || [])].join(', ');
       else description = 'Declared in ' + (item.path || 'the Blood standard library') + '.';
@@ -741,6 +776,7 @@ export function context(file, files, src, tokens, pos, analysis) {
       return variants;
     }
     const options = new Map();
+    const labels = webOptions(start);
     for (const b of builtins) {
       if (
         [
@@ -762,6 +798,7 @@ export function context(file, files, src, tokens, pos, analysis) {
       options.set(b.name, variant ? { ...variant, insertName: 'Option.' + b.name } : b);
     }
     if (!prefix.startsWith('@')) {
+      if (defaults.has('web')) options.set('web', defaults.get('web'));
       for (const name of [...own.namespaces.keys(), ...others().namespaces.keys()])
         if (name !== here.namespace)
           options.set(name, {
@@ -773,8 +810,10 @@ export function context(file, files, src, tokens, pos, analysis) {
       for (const [name, item] of own.globals) options.set(name, item);
       for (const [name, item] of others().globals) if (!own.globals.has(name)) options.set(name, item);
       for (const [name, item] of locals) if (item.pos !== start) options.set(name, item);
+      if (labels?.length && !/^\s*:/.test(src.slice(start + prefix.length)))
+        for (const item of labels) options.set(item.name, { ...item, insertName: item.name + ': ', named: true });
       if (/(?:->|:)\s*$/.test(previous))
-        return [...options.values()].filter((x) => tags.has(x.kind) || x.name === 'std');
+        return [...options.values()].filter((x) => tags.has(x.kind) || x.name === 'std' || x.name === 'web');
     }
     return [...options.values()];
   }

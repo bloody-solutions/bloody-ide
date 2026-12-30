@@ -21,6 +21,8 @@ from test_execution import check_debugger, check_example, check_terminal
 from test_auto_check import exercise as check_auto
 from test_format import exercise as check_format
 from test_web import exercise as check_web
+from test_web_help import exercise as check_web_help
+from test_islands import exercise as check_islands
 from test_format_scope import exercise as check_format_scope
 from test_editor_zoom import exercise as check_zoom
 from test_mismatch import exercise as check_mismatch
@@ -184,7 +186,7 @@ def main():
             check_touch_icons(browser, url)
             for check in (
                 check_zoom, check_navigation, check_auto, check_mismatch,
-                check_rename, check_format, check_format_scope, check_web, check_generics,
+                check_rename, check_format, check_format_scope, check_web, check_web_help, check_islands, check_generics,
                 check_wasm_modes, check_stdlib, check_debug_hover, check_gothic, check_easter, check_castle_films, check_properties, check_arcade,
             ):
                 page = browser.new_page(viewport={"width": 1360, "height": 900})

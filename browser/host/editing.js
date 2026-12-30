@@ -1,6 +1,7 @@
 import { colourBindings, colourCount, drawColour } from './bindings.js';
 import { debugExtensions, numberEvents } from './breakpoints.js';
 import { languageHelp } from './assistance.js';
+import { webHelp } from './web-assistance.js';
 import { isBlood, isManifest } from './source-path.js';
 import { rememberProjectEdit } from './project-edit.js';
 import sources from '../catalogue/sources.json';
@@ -34,6 +35,7 @@ import {
 } from '@codemirror/commands';
 import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
+import { javascript, javascriptLanguage } from '@codemirror/lang-javascript';
 import { tagHighlighter, tags as t } from '@lezer/highlight';
 import {
   foldService,
@@ -60,7 +62,6 @@ import {
   closeBracketsKeymap,
   completionKeymap,
   acceptCompletion,
-  autocompletion,
   snippet,
 } from '@codemirror/autocomplete';
 import {
@@ -113,8 +114,13 @@ export { isBlood, isManifest };
 export function webLanguage(path) {
   if (/\.html?$/i.test(path)) return 'HTML';
   if (/\.css$/i.test(path)) return 'CSS';
+  if (/\.m?js$/i.test(path)) return 'JavaScript';
+  if (/\.(json|webmanifest)$/i.test(path)) return 'JSON';
   return '';
 }
+
+const json = javascriptLanguage.configure({ top: 'SingleExpression' }, 'JSON');
+const webLanguages = { HTML: html, CSS: css, JavaScript: javascript, JSON: () => json };
 
 // Use the editor's existing theme classes, including inside <style> and style attributes.
 const webColours = syntaxHighlighting(
@@ -416,11 +422,12 @@ export function reconfigure(v, p) {
 export function createState(file, p, update, host) {
   const enabled = isBlood(file.path);
   const web = webLanguage(file.path);
-  const help = enabled ? languageHelp(file, host, analysis, snippets) : null;
+  const help = enabled ? languageHelp(file, host, analysis, snippets) : web ? webHelp(file, host, web) : null;
   return EditorState.create({
     doc: file.text,
     selection: { anchor: Math.min(file.caret || 0, file.text.length) },
     extensions: [
+      file.binary ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [],
       history(),
       rememberProjectEdit,
       preferences.of(settings(p)),
@@ -458,12 +465,12 @@ export function createState(file, p, update, host) {
           ]
         : web
           ? [
-              web === 'HTML' ? html() : css(),
+              webLanguages[web](),
               webColours,
               foldGutter({ markerDOM: foldWidget }),
               indentOnInput(),
               closeBrackets(),
-              autocompletion(),
+              help.extensions,
             ]
           : [],
       keymap.of([
@@ -498,7 +505,7 @@ export {
 // Standard library files are read-only, embedded and decompressed on demand.
 // These documents never enter the workspace, its autosave or its ZIP export.
 export function openReference(parent, item) {
-  const packed = sources[item.path];
+  const packed = sources[item.path] || (typeof WEB_SOURCES !== 'undefined' && WEB_SOURCES[item.path]);
   if (!packed) return;
   const doc = new TextDecoder().decode(unpack(packed));
   const state = EditorState.create({
