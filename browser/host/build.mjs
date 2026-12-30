@@ -94,6 +94,9 @@ const artefact = await build({
       visitor: audio('countess-visitor.mp3'),
       code: audio('countess-code.mp3'),
       bats: audio('countess-bats.mp3'),
+      rupture: audio('countess-rupture.mp3'),
+      ...Object.fromEntries(Object.keys(JSON.parse(read('wrath/lips.json'))).map(id =>
+        [id, audio('wrath/' + id + '.mp3')])),
     }),
     OFFLINE_WORKER: JSON.stringify(worker.outputFiles[0].text),
     WEB_FRAME_CLIENT: JSON.stringify(await webClient(true)),

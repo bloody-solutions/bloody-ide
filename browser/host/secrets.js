@@ -1,16 +1,9 @@
-import { projectFilm } from './film.js';
+import { projectFilm, prepareOpenings, cursePortrait } from './film.js';
+import { rupture } from './rupture.js';
 import { createCountess, perform, duration } from './countess.js';
 import { installPennants } from './pennants.js';
 import { encounters } from './encounters.js';
 import { playChirp } from './arcade.js';
-
-const lines = {
-  laugh: '',
-  visitor: 'Back so soon, little mortal?',
-  code: 'Your code runs... but can you?',
-  bats: 'Those bats were mine!',
-};
-const sequence = ['laugh', 'visitor', 'code'];
 
 // A small pixel canvas only lives at the point of impact. The large backdrop
 // and the editor never participate in its paint loop.
@@ -80,9 +73,25 @@ export function installSecrets(scene, read) {
   const strikes = new Map();
   const caption = scene.querySelector('.taunt');
   const pennants = installPennants(scene);
-  let next = encounters();
-  let film, stopFilm;
-  let portrait, voice, fade, visits = 0, provoked = false;
+  let story = encounters();
+  let film, projection;
+  let portrait, voice, fade, stopBurst;
+  const castle = scene.querySelector('.castle-hit');
+  function cue(id, level) {
+    scene.dataset.cue = id;
+    if (level) scene.dataset.rage = level;
+    castle.setAttribute('aria-label', 'Interrupt the Countess');
+  }
+  function finish() {
+    story('finish');
+    dismiss();
+  }
+  function interrupt(moving, sound) {
+    const { rage } = story('interrupt');
+    dismiss();
+    stopBurst?.();
+    stopBurst = rupture(scene, moving, sound, rage);
+  }
   let tracks = [];
   function stopExpression() {
     for (const track of tracks) track.cancel();
@@ -94,8 +103,8 @@ export function installSecrets(scene, read) {
       // start audio over a new visit or after a file has been opened.
       const old = film;
       film = undefined;
-      stopFilm?.();
-      stopFilm = undefined;
+      projection?.stop();
+      projection = undefined;
       old.onended = old.onerror = null;
       old.pause();
       old.removeAttribute('src');
@@ -106,21 +115,25 @@ export function installSecrets(scene, read) {
     clearTimeout(fade);
     portrait?.remove();
     delete scene.dataset.cue;
+    delete scene.dataset.rage;
+    castle.setAttribute('aria-label', 'Haunted castle');
     caption.textContent = '';
     voice?.pause();
   }
-  function embedded(cue, sound, moving) {
-    scene.dataset.cue = cue;
+  function embedded({ portrait: { id, text }, rage }, sound, moving) {
+    cue(id, rage);
     portrait ??= createCountess();
+    const length = rage ? 4000 : duration;
+    portrait.style.setProperty('--apparition-duration', length + 'ms');
+    cursePortrait(portrait, rage);
     scene.append(portrait);
-    caption.textContent = lines[cue];
-    if (moving) tracks = perform(portrait, cue);
-    fade = setTimeout(dismiss, duration);
+    caption.textContent = text;
+    if (moving) tracks = perform(portrait, id, length);
+    fade = setTimeout(finish, length);
     if (sound) {
       voice ??= new Audio();
-      voice.src = COUNTESS_AUDIO[cue];
-      // Start immediately even if audio is muted or blocked. On slow
-      // decoders align the two expression tracks once playback begins.
+      voice.src = COUNTESS_AUDIO[id];
+      // The silent version shares the same timings and remains interruptible.
       const current = tracks;
       voice.play().then(() => {
         if (tracks !== current) return;
@@ -129,58 +142,60 @@ export function installSecrets(scene, read) {
     }
   }
   function summon(sound, moving) {
-    dismiss();
-    const angry = visits > 0 && provoked;
-    const fallback = angry ? 'bats' : sequence[visits++ % sequence.length];
-    const [id, text] = next(angry);
-    if (angry) provoked = false;
+    clearBurst();
+    const visit = story('summon');
     if (!COUNTESS_FILMS || !moving || !navigator.onLine || location.protocol === 'file:') {
-      return embedded(fallback, sound, moving);
+      return embedded(visit, sound, moving);
     }
-
-    // One same-origin request per encounter. Use the embedded portrait
-    // if the clip cannot load, decode or play on this device.
     const video = document.createElement('video');
     if (!video.canPlayType('video/mp4; codecs="avc1.64001f, mp4a.40.2"')) {
-      return embedded(fallback, sound, moving);
+      return embedded(visit, sound, moving);
     }
     film = video;
-    scene.dataset.cue = id;
+    cue(visit.film.id, visit.rage);
     video.className = 'film-source';
     video.setAttribute('aria-hidden', 'true');
     video.playsInline = true;
     video.disablePictureInPicture = true;
     video.muted = !sound;
+    // A failed download is still the same encounter. Late media events from
+    // an interrupted clip must never resurrect it or cool the next visit.
     const recover = () => {
       if (film !== video) return;
       dismiss();
       const prefs = read();
-      embedded(fallback, prefs.buttonSounds, prefs.motion && !reduce.matches);
+      embedded(visit, prefs.buttonSounds, prefs.motion && !reduce.matches);
     };
+    projection = projectFilm(video, scene, recover);
+    if (!projection) return recover();
     video.onerror = recover;
-    video.onended = dismiss;
-    video.src = id + '.rgba.mp4';
+    video.onended = () => { if (film === video) finish(); };
+    video.src = visit.film.id + '.rgba.mp4';
     scene.append(video);
-    fade = setTimeout(recover, 6000);
+    fade = setTimeout(recover, 1500);
     video.play().then(() => {
       if (film !== video) return;
       clearTimeout(fade);
-      stopFilm = projectFilm(video, scene, recover);
-      if (!stopFilm) return recover();
-      caption.textContent = text;
+      caption.textContent = visit.film.text;
+      projection.start();
     }).catch(recover);
+  }
+  function clearBurst() {
+    stopBurst?.();
+    stopBurst = undefined;
   }
   function clear() {
     dismiss();
-    next = encounters();
-    visits = 0;
-    provoked = false;
+    clearBurst();
+    story = encounters();
     for (const restore of strikes.values()) restore();
   }
   function wind() {
     const prefs = read();
-    pennants(prefs.colour === 'blood dracula' && prefs.motion && !reduce.matches &&
-      !document.hidden && scene.getClientRects().length > 0);
+    const active = prefs.colour === 'blood dracula' && prefs.motion && !reduce.matches &&
+      !document.hidden && scene.getClientRects().length > 0;
+    if (active && COUNTESS_FILMS) prepareOpenings();
+    pennants(active);
   }
   // The welcome screen also changes size when switching focus mode or
   // dragging the terminal divider. The hidden castle must never repaint.
@@ -190,12 +205,16 @@ export function installSecrets(scene, read) {
     const prefs = read();
     if (prefs.colour !== 'blood dracula') clear();
     if (!prefs.buttonSounds) voice?.pause();
+    if (!prefs.motion || !prefs.buttonSounds) clearBurst();
     if (film) {
       film.muted = !prefs.buttonSounds;
       if (!prefs.motion) dismiss();
     }
     if (!prefs.motion) stopExpression();
   }
+  castle.addEventListener('keydown', event => {
+    if (event.repeat && event.key === 'Enter') event.preventDefault();
+  });
   scene.addEventListener('click', (event) => {
     const button = event.target.closest('button');
     const prefs = read();
@@ -203,7 +222,7 @@ export function installSecrets(scene, read) {
     const moving = prefs.motion && !reduce.matches;
     if (button.matches('.bat')) {
       if (strikes.has(button)) return;
-      provoked = true;
+      story('bat');
       const dispose = burst(scene, button, moving);
       button.classList.add('struck');
       const timer = setTimeout(restore, moving ? 2800 : 850);
@@ -216,7 +235,8 @@ export function installSecrets(scene, read) {
       strikes.set(button, restore);
       if (prefs.buttonSounds) playChirp();
     } else if (button.matches('.castle-hit')) {
-      summon(prefs.buttonSounds, moving);
+      if (scene.dataset.cue) interrupt(moving, prefs.buttonSounds);
+      else summon(prefs.buttonSounds, moving);
     }
   });
   reduce.addEventListener('change', () => { clear(); wind(); });

@@ -2,6 +2,7 @@ import smile from './countess-smile.webp';
 import laugh from './countess-laugh.webp';
 import speech from './countess-speech.webp';
 import blink from './countess-blink.webp';
+import wrath from './wrath/lips.json' with { type: 'json' };
 
 export const duration = 3250;
 
@@ -70,23 +71,26 @@ export function createCountess() {
   return portrait;
 }
 
-export function perform(portrait, cue) {
-  const { lips, blink } = performances[cue];
+export function perform(portrait, cue, length = duration) {
+  const { lips, blink } = performances[cue] ?? {
+    lips: Array.from(wrath[cue], (shape, i) => [i * 100, shape]),
+    blink: 2100,
+  };
   const frames = lips.map(([ms, shape]) => ({
-    offset: ms / duration,
+    offset: ms / length,
     backgroundPositionX: poses[shape] || '0%',
     opacity: shape === '-' ? 0 : 1,
     easing: 'step-end',
   }));
   frames.push({ ...frames.at(-1), offset: 1 });
-  const mouth = portrait.querySelector('.countess-mouth').animate(frames, duration);
+  const mouth = portrait.querySelector('.countess-mouth').animate(frames, length);
   const eyes = portrait.querySelector('.countess-blink').animate([
     { offset: 0, opacity: 0 },
-    { offset: (blink - 55) / duration, opacity: 0 },
-    { offset: blink / duration, opacity: 1 },
-    { offset: (blink + 45) / duration, opacity: 1 },
-    { offset: (blink + 115) / duration, opacity: 0 },
+    { offset: (blink - 55) / length, opacity: 0 },
+    { offset: blink / length, opacity: 1 },
+    { offset: (blink + 45) / length, opacity: 1 },
+    { offset: (blink + 115) / length, opacity: 0 },
     { offset: 1, opacity: 0 },
-  ], duration);
+  ], length);
   return [mouth, eyes];
 }

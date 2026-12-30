@@ -27,7 +27,8 @@ def check_hair(source):
             video.src = url;
             await loaded;
             // The hair against the red moon used to flash at 30 fps here.
-            for (const n of [57, 58, 59]) {
+            // The first 18 frames of silence were trimmed from this clip.
+            for (const n of [39, 40, 41]) {
                 const ready = wait('seeked');
                 video.currentTime = (n + 0.5) / 30;
                 await ready;
@@ -91,7 +92,14 @@ def exercise(page):
         expect(scene.locator(".vampire")).to_be_visible()
         return
 
+    def finish():
+        # Seek to the end and let the actual ended event dismiss the film.
+        if source.count():
+            source.evaluate("v => {if (isFinite(v.duration)) v.currentTime = v.duration}")
+        expect(source).to_have_count(0, timeout=7500)
+
     def play(name, text):
+        finish()
         castle.press("Enter")
         expect(scene).to_have_attribute("data-cue", name)
         expect(film).to_have_count(1)
@@ -131,7 +139,27 @@ def exercise(page):
         assert castle.evaluate("b => getComputedStyle(b).outlineStyle === 'none'")
         assert scene.locator(".taunt").evaluate("t => getComputedStyle(t).backgroundImage === 'none'")
 
-    play("laugh", "")
+    # Hold the network response. The first face must come entirely from the
+    # local bundle and stay on screen until the decoded frame is opaque.
+    pending = []
+    page.route("**/*.mp4", lambda route: pending.append(route), times=1)
+    with page.expect_request("**/laugh.rgba.mp4"):
+        castle.click()
+    opening = scene.locator("canvas.entrance")
+    expect(opening).to_be_visible(timeout=1000)
+    page.wait_for_function("""() => {
+        const c = document.querySelector('.citadel canvas.entrance');
+        return c && c.getContext('2d').getImageData(198, 180, 1, 1).data[3] === 255;
+    }""", timeout=1000)
+    still = opening.element_handle()
+    assert still.evaluate("c => c.getContext('2d').getImageData(12, 12, 1, 1).data[3] === 0")
+    assert pending
+    pending.pop().fallback()
+    expect(film).to_be_visible(timeout=7000)
+    expect(scene).to_have_attribute("data-cue", "laugh")
+    assert source.evaluate("v => 4.15 < v.duration && v.duration < 4.25")
+    assert still.evaluate("c => c === document.querySelector('.citadel .encounter')")
+    page.wait_for_function("() => document.querySelector('.film-source').currentTime > .6")
     check_alpha()
     check_hair(source)
     assert all(url.endswith("/laugh.rgba.mp4") for url in requests) and requests
@@ -142,12 +170,52 @@ def exercise(page):
     play("little-shit", "You little shit. I liked that one.")
     play("code", "Your code runs... but can you?")
     for _ in range(5):
+        finish()
         castle.press("Enter")
+        expect(film).to_be_visible(timeout=7000)
     play("beating", "Listen. It's still beating.")
     check_alpha()
+    # An interruption stops the old video and leaves no transparent rectangle.
+    # Return immediately and interrupt again until the fifth stage.
+    for stage, name, text in [
+        (1, "manners", "I was speaking, you little shit."),
+        (2, "dress", "That's my blood on the fucking ceiling."),
+        (3, "finger", "One more click and I keep the finger."),
+        (4, "curse", "I curse your filthy little hands, you bastard."),
+        (5, "silence", "Shut the fuck up and bleed, blood bag!"),
+        (5, "inside-out", "You little fuck. I can hear your bones praying."),
+    ]:
+        old = source.element_handle()
+        castle.click()
+        expect(scene.locator("canvas.rupture")).to_be_visible(timeout=1000)
+        expect(scene.locator(".taunt")).to_be_empty()
+        assert old.evaluate("v => v.paused && !v.isConnected && !v.hasAttribute('src')")
+        expect(film).to_have_count(0)
+        play("wrath-" + name, text)
+        expect(scene).to_have_attribute("data-rage", str(stage))
+        expect(scene.locator(".rupture")).to_have_count(0)
+    check_alpha()
+    play("wrath-grave", "May your own fucking shadow dig your grave.")
+    expect(scene).to_have_attribute("data-rage", "4")
     page.emulate_media(reduced_motion="reduce")
     expect(film).to_have_count(0)
     expect(source).to_have_count(0)
+    expect(flags).to_have_count(0)
+    page.emulate_media(reduced_motion="no-preference")
+    expect(flags).to_be_visible()
+
+    # Interrupt while still loading. A late response cannot resurrect her.
+    page.route("**/*.mp4", lambda route: pending.append(route), times=1)
+    with page.expect_request("**/laugh.rgba.mp4"):
+        castle.press("Enter")
+    expect(opening).to_be_visible()
+    assert pending
+    castle.press("Enter")
+    expect(opening).to_have_count(0)
+    expect(source).to_have_count(0)
+    expect(scene.locator(".rupture")).to_have_count(1)
+    pending.pop().abort()
+    page.emulate_media(reduced_motion="reduce")
     expect(flags).to_have_count(0)
     page.emulate_media(reduced_motion="no-preference")
     expect(flags).to_be_visible()
@@ -158,7 +226,14 @@ def exercise(page):
     expect(scene.locator(".vampire")).to_be_visible()
     expect(film).to_have_count(0)
     expect(source).to_have_count(0)
+    castle.press("Enter")
+    castle.press("Enter")
+    expect(scene.locator(".vampire .blight")).to_have_count(1)
+    expect(scene).to_have_attribute("data-cue", "wrath-manners")
+    expect(scene).to_have_attribute("data-rage", "1")
+    castle.press("Enter")
     page.locator('#empty > button[data-act="quick"]').click()
     page.keyboard.press("Enter")
     expect(scene).to_be_hidden()
     expect(flags).to_have_count(0)
+    expect(scene.locator(".rupture, .film-source, .vampire, .entrance, .encounter")).to_have_count(0)

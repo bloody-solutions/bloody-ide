@@ -111,14 +111,15 @@ def exercise(page):
     assert page.evaluate("""cues[0].src.startsWith('data:audio/mpeg')""")
     expect(scene.locator(".gore")).to_have_count(0, timeout=3500)
     expect(scene.locator(".bat.struck")).to_have_count(0, timeout=5000)
-    page.wait_for_function("!apparition()", timeout=6000)
+    expect(scene.locator(".vampire")).to_have_count(0, timeout=6000)
 
     # The first visit is always the laugh. A hit changes the next response
-    # once, then the ordinary sequence continues, even on rapid clicks.
+    # once, then the ordinary sequence continues after each complete line.
     for count, (cue, line) in enumerate([
         ("bats", "Those bats were mine!"), ("visitor", "Back so soon, little mortal?"),
         ("code", "Your code runs... but can you?"),
     ], start=2):
+        expect(scene.locator(".vampire")).to_have_count(0, timeout=6000)
         castle.press("Enter")
         expect(scene.locator(".taunt")).to_have_text(line)
         check_portrait(cue)
@@ -126,6 +127,21 @@ def exercise(page):
     assert page.evaluate("""new Set(cues.map(c => c.src)).size === 4 &&
         new Set(cues.map(c => c.node)).size === 1""")
     expect(scene.locator(".vampire")).to_have_count(1)
+
+    # Interrupt the real offline voice, then return while the splash is live.
+    hit(castle)
+    expect(scene.locator(".rupture")).to_have_count(1, timeout=900)
+    expect(scene.locator(".vampire")).to_have_count(0)
+    expect(scene.locator(".taunt")).to_be_empty()
+    page.wait_for_function("cues.length === 5 && cues[4].started")
+    assert page.evaluate("cues[3].node.paused && cues[4].node !== cues[3].node")
+    castle.press("Enter")
+    expect(scene).to_have_attribute("data-rage", "1")
+    expect(scene.locator(".taunt")).to_have_text("I was speaking, you little shit.")
+    expect(scene.locator(".vampire .blight")).to_have_count(1)
+    expect(scene.locator(".rupture")).to_have_count(0)
+    page.wait_for_function("cues.length === 6 && cues[5].started")
+    assert page.evaluate("cues[4].node.paused && cues[5].src !== cues[3].src")
 
     # With motion and sound disabled the artwork still accepts both hits.
     page.click('#rail [data-act="settings"]')
@@ -149,10 +165,17 @@ def exercise(page):
     castle.click()
     page.wait_for_function("apparition()", timeout=1500)
     check_portrait()
-    assert page.evaluate("cues.length === 4 && chirps === 0")
+    # The static, silent version still reacts, including on narrow screens.
+    for level in range(1, 6):
+        castle.click()
+        expect(scene.locator(".vampire")).to_have_count(0)
+        castle.click()
+        expect(scene).to_have_attribute("data-rage", str(level))
+        expect(scene.locator(".taunt")).not_to_be_empty()
+    assert page.evaluate("cues.length === 6 && chirps === 0")
     assert scene.evaluate("e => !e.getAnimations({subtree: true}).length")
     expect(page.locator("#tabs .tab")).to_have_count(0)
     page.locator('#empty > button[data-act="quick"]').click()
     page.keyboard.press("Enter")
     expect(scene).to_be_hidden()
-    expect(scene.locator(".vampire, .gore, .struck")).to_have_count(0)
+    expect(scene.locator(".vampire, .gore, .struck, .rupture")).to_have_count(0)
