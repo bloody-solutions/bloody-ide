@@ -1,7 +1,8 @@
 // Offline language services share the same parse tree as the editor.
 import { snippet } from './blood-editor/popups.js';
+import { draw } from './blood-ui/bridge.js';
 import { syntaxTree, parsers, localOptions } from './blood-editor/web-syntax.js';
-import { getLanguageService, newHTMLDataProvider } from 'vscode-html-languageservice';
+import { getLanguageService, getDefaultHTMLDataProvider, newHTMLDataProvider } from 'vscode-html-languageservice';
 import { getCSSLanguageService, getDefaultCSSDataProvider } from 'vscode-css-languageservice';
 import { TextDocument } from 'vscode-languageserver-textdocument';
 
@@ -57,15 +58,54 @@ const clientCapabilities = { textDocument: {
   completion: { completionItem: { documentationFormat: ['plaintext'] } },
   hover: { contentFormat: ['plaintext'] },
 } };
-let html, css, properties, pseudos;
-function service(isCSS) {
-  if (isCSS) return css ??= getCSSLanguageService({ clientCapabilities });
-  return html ??= getLanguageService({
-    clientCapabilities,
+let html, svg, css, properties, pseudos;
+// Parse HTML once. Choose the provider per request, since a single document
+// can contain both an HTML <title> and the accessible name of an SVG.
+function svgContext(tree, pos) {
+  const current = tree.findNodeAt(pos);
+  for (let n = current; n; n = n.parent) {
+    const tag = n.tag?.toLowerCase();
+    if (tag === 'svg') return true;
+    if (tag === 'foreignobject' && current !== n) return false;
+  }
+  return false;
+}
+
+function markupService(tags, globalAttributes, useDefaultDataProvider) {
+  return getLanguageService({
+    clientCapabilities, useDefaultDataProvider,
     customDataProviders: [newHTMLDataProvider('blood-web', {
-      version: 1.1, tags: [], globalAttributes: bindings,
+      version: 1.1, tags, globalAttributes: [...bindings, ...globalAttributes],
     })],
   });
+}
+
+function service(isCSS) {
+  if (isCSS) return css ??= getCSSLanguageService({ clientCapabilities });
+  if (!html) {
+    const data = JSON.parse(draw('svgCatalogue'));
+    const reference = (item, kind) => ({ ...item, references: [{ name: 'MDN Reference',
+      url: 'https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/' + kind + '/' + item.name }] });
+    const attributes = new Map(data.attributes.map(a => [a.name, reference(a, 'Attribute')]));
+    const tags = data.tags.map(tag => ({ ...reference(tag, 'Element'),
+      attributes: tag.attributes.map(name => attributes.get(name)) }));
+    const globals = getDefaultHTMLDataProvider();
+    const shared = globals.provideAttributes('svg').map(a => a.valueSet ?
+      { ...a, values: globals.provideValues('svg', a.name) } : a);
+    svg = markupService(tags, [...data.presentation.map(a => reference(a, 'Attribute')), ...shared], false);
+    html = markupService(tags.filter(t => t.name === 'svg'), [], true);
+  }
+  return html;
+}
+
+// A mouse position is a caret boundary. Prefer a name over the preceding
+// bracket, whitespace or colon, while keeping the final caret on the name.
+function helpToken(state, pos) {
+  const tree = syntaxTree(state);
+  const left = tree.resolveInner(pos, -1);
+  if (left.to === pos && left.name.endsWith('Name')) return left;
+  const right = tree.resolveInner(pos, 1);
+  return right.from === pos && right.name.endsWith('Name') ? right : left;
 }
 
 function node(tag, cls, text) {
@@ -305,7 +345,8 @@ export function webHelp(file, host, language) {
     if (project) return project;
     const left = state.sliceDoc(Math.max(0, pos - 2), pos);
     if (!ctx.explicit && (!left || /[>;})]$/.test(left))) return null;
-    const { ls, text, tree, position, offset } = lookup(state, area);
+    const { ls: base, text, tree, position, offset } = lookup(state, area);
+    const ls = !area.css && svgContext(tree, pos) ? svg : base;
     const { items } = ls.doComplete(text, position(pos), tree);
     const first = items.find((item) => item.textEdit?.range);
     if (!first) return null;
@@ -317,7 +358,7 @@ export function webHelp(file, host, language) {
       if (!textEdit?.range || from !== offset(textEdit.range.start) || to !== offset(textEdit.range.end)) continue;
       const kind = category(item, area.css);
       const bw = label.startsWith('data-bw-') || area.attr?.name.startsWith('data-bw-');
-      const origin = bw ? 'blood-web' : area.css ? 'CSS' : 'HTML';
+      const origin = bw ? 'blood-web' : area.css ? 'CSS' : ls === svg || label === 'svg' ? 'SVG' : 'HTML';
       const insert = textEdit.newText;
       const apply = item.insertTextFormat === 2 && insert.includes('$')
         ? snippet(insert.replace(/\$(\d+)/g, (_, num) => '$' + '{' + num + '}')) : insert;
@@ -337,8 +378,9 @@ export function webHelp(file, host, language) {
     if (state.doc.length > 1500000) return;
     if (language === 'JSON') return configDocs(state, pos, card);
     const area = region(state, pos, language === 'HTML');
-    const { ls, text, tree, position, offset } = lookup(state, area);
-    const token = syntaxTree(state).resolveInner(pos, -1);
+    const { ls: base, text, tree, position, offset } = lookup(state, area);
+    const ls = !area.css && svgContext(tree, pos) ? svg : base;
+    const token = helpToken(state, pos);
     const hit = ls.doHover(text, position(pos), tree);
     let from = hit?.range ? Math.max(area.from, offset(hit.range.start)) : token.from;
     let to = hit?.range ? Math.min(area.to, offset(hit.range.end)) : token.to;
@@ -381,12 +423,17 @@ export function webHelp(file, host, language) {
             render: () => card(symbol, 'variable', match.detail, source.path) };
         }
       }
+    } else if (!description && area.attr) {
+      // Free-form values such as path commands have no separate vocabulary.
+      // Show the governing attribute instead of repeating a long path.
+      const key = token.parent?.getChild('AttributeName');
+      if (key) return describe(state, key.from);
     } else if (kind === 'attribute') {
       description ||= Object.hasOwn(fallback, name) ? fallback[name] : null;
     }
     if (!description || from >= to || from < area.from || to > area.to) return;
     const origin = name.startsWith('data-bw-') || area.attr?.name.startsWith('data-bw-')
-      ? 'blood-web' : area.css ? 'CSS' : 'HTML';
+      ? 'blood-web' : area.css ? 'CSS' : ls === svg ? 'SVG' : 'HTML';
     return { from, to, render: () => card(name, kind, description, origin) };
   }
 

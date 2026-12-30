@@ -46,6 +46,8 @@ bash browser/host/blood-ui/build.sh
 
 For reproducible [document benchmarks](browser/host/blood-editor/README.md) keep the comparison packages in a separate directory. For an end-to-end comparison, supply the HTML files from the two Pages builds to `python3 browser/benchmark_editor.py old/index.html new/index.html`. This measures typing into a Blood file, including Playwright and a synchronous browser layout read, with a warm-up and alternating run order. It verifies the displayed line and the entire saved file. It excludes network and compiler downloads and does not measure screen presentation.
 
+Run the same comparison with `--browser-time` to isolate the interval inside Chromium from `beforeinput` until the edited line contains the expected text and layout has been synchronised. Both modes extend the first identifier in 50- and 5,000-line files. They exclude delayed completion, type checking and the next screen refresh.
+
 ## Editing
 
 Use the **Back** and **Forward** arrows beside the tabs or press **Alt+Left** and **Alt+Right** to revisit files, definitions, search matches and diagnostics. A new jump after going back starts a new path.
@@ -100,6 +102,8 @@ Choose **File → New project**. Export your current project first if you need t
 | Full Stack | Run a server with SSR, SQLite, event streams and live updates | Local compiler |
 
 **Help → Web documentation** opens the offline guides and searchable [blood-web v4](https://github.com/anomalyco/blood-web/tree/7455e0ebf55a8fe4691380ed100dc1eef2054687) API. Try searching `web.View.button` and opening its source. Use Ctrl+Space in HTML, CSS and Blood, F1 for contextual help and F12 on Blood declarations. Suggestions include inline CSS, custom properties, classes, IDs, file paths, `data-bw-*` attributes and configured WASM outputs.
+
+Inside inline SVG, hover a name such as `viewBox`, `path` or `stroke-width` for its description. F1, right-click help and Ctrl+Space use the same offline SVG catalogue. HTML suggestions resume inside `foreignObject`.
 
 ### Browser preview
 

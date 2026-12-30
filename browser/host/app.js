@@ -352,7 +352,7 @@ function symbols() {
     outlineDoc = analysis;
     let rows = outlineCache.get(analysis);
     if (!rows) {
-      rows = analysis?.outline.filter((o) => o.kind !== 'namespace') || [];
+      rows = analysis?.symbols || analysis?.outline.filter((o) => o.kind !== 'namespace') || [];
       if (analysis) outlineCache.set(analysis, rows);
     }
     outlineRows = rows;
@@ -365,7 +365,7 @@ function currentSymbol(line) {
     hi = rows.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    if (rows[mid].line <= line) lo = mid + 1;
+    if (rows.at(mid).line <= line) lo = mid + 1;
     else hi = mid;
   }
   return lo - 1;
@@ -406,8 +406,8 @@ function visibleSymbols() {
   if (resized)
     box.style.padding = start * rowHeight + 'px 0 ' + (rows.length - end) * rowHeight + 'px';
   for (let i = start; i < end; i++) {
-    const row = rows[i],
-      old = previous[previousStart + i - start];
+    const row = rows.at(i),
+      old = previous.at(previousStart + i - start);
     if (
       previousStart === start &&
       old &&
@@ -513,7 +513,7 @@ function locationBar() {
     doc = view.state.doc;
   const line = doc.lineAt(sel.head),
     index = currentSymbol(line.number),
-    symbol = outlineRows[index];
+    symbol = index < 0 ? undefined : outlineRows.at(index);
   if (
     project !== crumbProject ||
     current.path !== crumbPath ||
@@ -531,7 +531,8 @@ function locationBar() {
   const positionText =
     'Ln ' + line.number + ', Col ' + column + (sel.empty ? '' : ' (' + (sel.to - sel.from) + ')');
   const el = $('#position');
-  if (el.textContent !== positionText) el.textContent = positionText;
+  if (el.firstChild?.nodeType !== Node.TEXT_NODE) el.textContent = positionText;
+  else if (el.firstChild.data !== positionText) el.firstChild.data = positionText;
   markSymbol(index);
 }
 function status() {
@@ -1810,7 +1811,7 @@ document.addEventListener('click', (e) => {
     visit(m.file, m.from, m.to);
   }
   if ('symbol' in d) {
-    const target = symbols()[Number(d.symbol)];
+    const target = symbols().at(Number(d.symbol));
     if (target) visit(current, target.pos);
   }
   if ('issue' in d) {
@@ -1850,7 +1851,7 @@ window.addEventListener(
     }
     e.preventDefault();
     e.stopPropagation();
-    if (action === 'renameOutline') renameAtCursor(view, symbols()[Number(row.dataset.symbol)].pos);
+    if (action === 'renameOutline') renameAtCursor(view, symbols().at(Number(row.dataset.symbol)).pos);
     else if (action !== 'handled') dispatch(action);
   },
   true,

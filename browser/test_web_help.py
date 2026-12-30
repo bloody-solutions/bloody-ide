@@ -26,6 +26,56 @@ def exercise(page):
         expect(choice).to_be_visible()
         choice.click()
 
+    # The Ruby template embeds both HTML and SVG. Test the first pixel of a
+    # one-letter name, mixed-case attributes, and the closing tag too.
+    page.locator("#tabs .tab").filter(has_text="index.html").locator("[data-file]").click()
+    help_card = page.locator('.cm-tooltip-hover .web-help')
+    for label, hint in [('svg', 'scalable vector graphic'), ('viewBox', 'min-x min-y'),
+                        ('fill', 'inside'), ('stroke', 'outline'), ('aria-hidden', 'accessibility'),
+                        ('path', 'commands'), ('d', 'moves'), ('stroke-width', 'thickness')]:
+        token = editor.get_by_text(label, exact=True).first
+        token.hover(position={'x': 1, 'y': 8})
+        expect(help_card.locator('.doc-origin')).to_have_text('SVG')
+        expect(help_card).to_contain_text(hint)
+        page.keyboard.press('Escape')
+    edit('index.html', '<sv')
+    complete('svg')
+    page.keyboard.press('F1')
+    expect(help_card.locator('.doc-signature')).to_have_text('<svg>')
+    expect(help_card.locator('a.web-mdn')).to_have_attribute('href',
+        'https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Element/svg')
+    page.keyboard.press('Escape')
+    page.keyboard.insert_text(' viewB')
+    complete('viewBox')
+    expect(editor).to_have_text('<svg viewBox=""')
+    edit('index.html', '<svg><cir')
+    complete('circle')
+    page.keyboard.insert_text(' stroke-dasha')
+    complete('stroke-dasharray')
+    expect(editor).to_contain_text('<circle stroke-dasharray=""')
+    edit('index.html', '<svg><g stroke="currentColor"><circle r="82"/></g></svg>')
+    for label, hint in [('g', 'Group elements'), ('circle', 'radius'), ('r', 'radius'),
+                        ('"currentColor"', 'computed CSS'), ('svg', 'scalable vector graphic')]:
+        editor.get_by_text(label, exact=True).last.hover()
+        expect(help_card).to_contain_text(hint)
+        page.keyboard.press('Escape')
+    editor.get_by_text('r', exact=True).click(button="right")
+    page.click('#pop [data-act="ctxHelp"]')
+    expect(help_card).to_contain_text('radius')
+    page.keyboard.press('Escape')
+    edit('index.html', '<title>Page</title><svg><title>Icon</title><path d="M0 0Z"/></svg>')
+    editor.get_by_text('title', exact=True).first.hover()
+    expect(help_card.locator('.doc-origin')).to_have_text('HTML')
+    page.keyboard.press('Escape')
+    editor.get_by_text('title', exact=True).last.hover()
+    expect(help_card).to_contain_text('accessible name')
+    page.keyboard.press('Escape')
+    editor.get_by_text('"M0 0Z"', exact=True).hover()
+    expect(help_card).to_contain_text('path commands')
+    page.keyboard.press('Escape')
+    edit('index.html', '<svg><foreignObject><bu')
+    complete('button')
+
     edit('style.css', ':root { --ruby: red; } .starlet { disp')
     complete('display')
     expect(editor).to_contain_text('display: ')

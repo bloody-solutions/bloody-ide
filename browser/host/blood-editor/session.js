@@ -107,7 +107,7 @@ export class Session {
     this.onUpdate = update;
     this.inspect = inspect;
     this.analysis = inspect?.(this.doc);
-    this.structure = web ? webStructure(this) : this.analysis;
+    this.structure = web ? webStructure(this) : this.analysis?.structure ?? this.analysis;
     this.help = help;
     this.points = debug ? (file.breakpoints || []).filter(n => n >= 1 && n <= this.doc.lines) : undefined;
     this.paused = 0;
@@ -173,7 +173,7 @@ export class Session {
           inserted += text.slice(at,c.from) + c.insert;
           at = c.to;
         }
-        buffer.select(sel.anchor,sel.head);
+        if (buffer.anchor !== sel.anchor || buffer.head !== sel.head) buffer.select(sel.anchor,sel.head);
         buffer.replace(first,end,inserted,after.main.anchor,after.main.head,id);
         text = text.slice(0,first) + inserted + text.slice(end);
       }
@@ -196,7 +196,7 @@ export class Session {
       next.doc = new Revision(buffer,text);
       old.buffer = null;
     }
-    if (input) next.selection = selection(input, next.doc.length);
+    if (input) next.selection = input === history.last?.after ? input : selection(input, next.doc.length);
     if (!changed && spec.selection && !spec.motion) {
       buffer.select(next.selection.main.anchor,next.selection.main.head);
       history.last = null;
@@ -205,7 +205,7 @@ export class Session {
       selectionSet:!!input, scroll:spec.effects?.scroll ?? spec.scrollIntoView, userEvent:event};
     if (changed) {
       next.analysis = this.inspect?.(next.doc,this.analysis,tr);
-      next.structure = this.web ? webStructure(next,old,edits) : next.analysis;
+      next.structure = this.web ? webStructure(next,old,edits) : next.analysis?.structure ?? next.analysis;
       next.paused = 0;
       if (this.issues.length) next.issues = [];
       next.pendingDiagnostics = this.issues.length > 0 || this.pendingDiagnostics;

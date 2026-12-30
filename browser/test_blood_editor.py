@@ -9,6 +9,26 @@ def exercise(page):
     keyboard = page.keyboard
     rows = editor.locator(".cm-line")
     keyboard.press("Control+a")
+    # Keep the caret inside a styled token through repeated inserts, deletes
+    # and UTF-16 boundaries. Check the browser selection as well as the model.
+    keyboard.insert_text("namespace test")
+    keyboard.press("ArrowLeft")
+    keyboard.press("ArrowLeft")
+    for action, prefix in [("a", "tea"), ("bc", "teabc"), ("Backspace", "teab"),
+                           ("🌒", "teab🌒"), ("n", "teab🌒n"), ("Backspace", "teab🌒")]:
+        if action == "Backspace":
+            keyboard.press(action)
+        else:
+            keyboard.insert_text(action)
+        expect(rows.first).to_have_text("namespace " + prefix + "st")
+        before = rows.first.evaluate("""row => {
+            const s = getSelection(), range = document.createRange();
+            range.setStart(row, 0);
+            range.setEnd(s.focusNode, s.focusOffset);
+            return s.isCollapsed && range.toString();
+        }""")
+        assert before == "namespace " + prefix, before
+    keyboard.press("Control+a")
     # Start with fewer rows than the window threshold and jump past it in one edit.
     doc = "\n".join(f"// note {i}" for i in range(5000))
     keyboard.insert_text(doc)

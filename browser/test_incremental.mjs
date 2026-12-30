@@ -96,6 +96,49 @@ for (const text of cases) {
   }
 }
 
+// Fast paths expose a shifted outline and fold index to the visible editor.
+// Check those *before* forcing the contiguous diagnostic/minimap snapshot.
+const dense = 'namespace sample\n' + Array.from({length: 65}, (_, n) =>
+  `pub fn sample_${n}(x: u64) -> u64 {\n    let label = "🌒 $x"\n    x + ${n}u64\n}\n`
+).join('');
+function verifyRegion(state) {
+  const full = make(state.doc.source), quick = state.field(analysis);
+  const expected = full.analysis.outline.filter(item => item.kind !== 'namespace');
+  assert.deepEqual(Array.from({length: quick.symbols.length}, (_, i) => quick.symbols.at(i)), expected);
+  const {folds, pairs} = state.structure;
+  assert.deepEqual([...folds.keys()], [...full.structure.folds.keys()]);
+  for (const [pos, fold] of full.structure.folds) assert.deepEqual(folds.get(pos), fold);
+  for (let i = 0; i < state.doc.length; i++) {
+    assert.equal(pairs.has(i), full.structure.pairs.has(i));
+    assert.equal(pairs.get(i), full.structure.pairs.get(i));
+  }
+  assert.deepEqual(snapshot(state), snapshot(full));
+}
+let current = make(dense);
+const header = dense.indexOf('\n');
+current = current.update({ changes: { from: header, insert: '_renamed\n' } }).state;
+verifyRegion(current);
+const retained = current;
+const mid = current.doc.source.indexOf('sample_29(');
+for (let i = 0; i < 50; i++) {
+  current = current.update({ changes: { from: mid + i, insert: 'y' } }).state;
+}
+verifyRegion(current);
+const use = current.doc.source.indexOf('x: u64', mid);
+current = current.update({ changes: { from: use, to: use + 1, insert: 'amount' } }).state;
+verifyRegion(current);
+current = current.update({ replay: 'undo' }).state;
+verifyRegion(current);
+current = current.update({ replay: 'redo' }).state;
+verifyRegion(current);
+const body = current.doc.source.lastIndexOf('x + ');
+current = current.update({ changes: { from: body, insert: 'let more = 25\n    ' } }).state;
+verifyRegion(current);
+verifyRegion(retained);
+const broken = current.update({ changes: { from: body, insert: '(' } }).state;
+assert.ok(broken.analysis.errors.length);
+assert.deepEqual(snapshot(broken), snapshot(make(broken.doc.source)));
+
 // Editing a signature refreshes uses in its own body, including contracts.
 // Field labels and accesses must never adopt the colour of a parameter.
 const annotated = `fn example(value : u64)

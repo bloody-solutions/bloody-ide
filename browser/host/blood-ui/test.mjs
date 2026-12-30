@@ -7,6 +7,29 @@ const mod = new WebAssembly.Module(bytes);
 assert.deepEqual(WebAssembly.Module.imports(mod), []);
 const ui = renderer(bytes);
 
+// Keep completion and hover coverage in sync with both web templates.
+const catalogue = JSON.parse(ui('svgCatalogue'));
+const svgTags = new Map(catalogue.tags.map(tag => [tag.name, tag.attributes]));
+const svgAttributes = new Set(catalogue.attributes.map(attr => attr.name));
+const presentation = new Set(catalogue.presentation.map(attr => attr.name));
+assert.equal(svgTags.size, catalogue.tags.length);
+for (const item of [...catalogue.tags, ...catalogue.attributes, ...catalogue.presentation])
+  assert.ok(item.description?.trim(), item.name);
+for (const [name, attrs] of svgTags)
+  for (const attr of attrs) assert.ok(svgAttributes.has(attr), name + ' ' + attr);
+for (const file of ['index.html', 'islands.html']) {
+  const template = readFileSync(new URL('../web-template/' + file, import.meta.url), 'utf8');
+  for (const [art] of template.matchAll(/<svg\b[^]*?<\/svg>/g)) {
+    for (const [, name, attrs] of art.matchAll(/<(\w+)([^>]*)>/g)) {
+      assert.ok(svgTags.has(name), name);
+      for (const [, key] of attrs.matchAll(/\s([\w-]+)=/g)) {
+        if (/^(class|id|aria-.*)$/.test(key)) continue; // Global HTML attributes.
+        assert.ok(presentation.has(key) || svgTags.get(name).includes(key), name + ' ' + key);
+      }
+    }
+  }
+}
+
 const shell = ui('shell');
 const ids = [...shell.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]);
 assert.equal(ids.length, new Set(ids).size);

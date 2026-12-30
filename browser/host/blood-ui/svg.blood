@@ -1,0 +1,123 @@
+namespace chrome
+
+/// Shared offline metadata for hover, contextual help and completion.
+@derive(std.Json)
+struct SvgTag { name: str, description: str, attributes: Vec<str> }
+
+@derive(std.Json)
+struct SvgValue { name: str, description: str }
+
+@derive(std.Json)
+struct SvgAttribute { name: str, description: str, values: Vec<SvgValue> }
+
+@derive(std.Json)
+struct SvgCatalogue {
+    tags: Vec<SvgTag>
+    attributes: Vec<SvgAttribute>
+    presentation: Vec<SvgAttribute>
+}
+
+priv fn svg_tag(name: str, description: str, attributes: Vec<str> = []) -> SvgTag {
+    SvgTag { name: name.clone(), description: description.clone(), attributes: attributes.clone() }
+}
+
+priv fn svg_attr(name: str, description: str, values: Vec<SvgValue> = []) -> SvgAttribute {
+    SvgAttribute { name: name.clone(), description: description.clone(), values: values.clone() }
+}
+
+priv fn svg_value(name: str, description: str) -> SvgValue {
+    SvgValue { name: name.clone(), description: description.clone() }
+}
+
+priv fn svg_catalogue() -> str {
+    let paint: Vec<SvgValue> = [
+        svg_value("currentColor", "Use the computed CSS `color` of this element. The graphic can follow its surrounding text colour."),
+        svg_value("none", "Leave this part of the shape unpainted.")
+    ]
+    let catalogue = SvgCatalogue {
+        tags: [
+            svg_tag("svg", "Embed a scalable vector graphic. Use `viewBox` to map drawing coordinates to the space available.", ["viewBox", "width", "height", "x", "y", "preserveAspectRatio"]),
+            svg_tag("g", "Group elements to transform them together or share styles such as `fill` and `stroke`."),
+            svg_tag("path", "Draw a shape with the commands in `d`. A path can include straight lines, curves, arcs and closed outlines.", ["d", "pathLength"]),
+            svg_tag("circle", "Draw a circle with radius `r` and centre `cx`, `cy`. The centre defaults to the origin.", ["r", "cx", "cy", "pathLength"]),
+            svg_tag("ellipse", "Draw an ellipse with horizontal and vertical radii `rx` and `ry`.", ["cx", "cy", "rx", "ry", "pathLength"]),
+            svg_tag("rect", "Draw a rectangle at `x`, `y`. Set `rx` or `ry` to round its corners.", ["x", "y", "width", "height", "rx", "ry", "pathLength"]),
+            svg_tag("line", "Draw a straight line from `x1`, `y1` to `x2`, `y2`. Set a `stroke` to make it visible.", ["x1", "y1", "x2", "y2", "pathLength"]),
+            svg_tag("polyline", "Join the coordinates in `points` with straight segments, leaving the outline open.", ["points", "pathLength"]),
+            svg_tag("polygon", "Join the coordinates in `points` and close the shape by returning to the first point.", ["points", "pathLength"]),
+            svg_tag("use", "Draw another instance of the graphic referenced by `href`. Position it with `x`, `y` or `transform`.", ["href", "x", "y", "width", "height"]),
+            svg_tag("defs", "Store reusable shapes, gradients or other definitions without drawing them here."),
+            svg_tag("symbol", "Define a reusable graphic with its own coordinate system. Draw each instance with `<use>`.", ["viewBox", "width", "height", "x", "y", "preserveAspectRatio"]),
+            svg_tag("title", "Give the graphic or group a short accessible name. Browsers often show it as a tooltip."),
+            svg_tag("desc", "Provide a longer text description of the graphic for assistive technologies."),
+            svg_tag("a", "Make the enclosed text or shapes a link to the destination in `href`.", ["href", "target"]),
+            svg_tag("style", "Embed CSS rules to style elements in the drawing.", ["media", "type"]),
+            svg_tag("script", "Embed a script or use `href` to reference an external script.", ["href", "type"]),
+            svg_tag("image", "Place an image in a rectangular area of the drawing.", ["href", "x", "y", "width", "height", "preserveAspectRatio"]),
+            svg_tag("text", "Draw text starting at `x`, `y`. The vertical position normally marks the baseline.", ["x", "y", "dx", "dy", "text-anchor"]),
+            svg_tag("tspan", "Style or reposition a run of text within a `<text>` element.", ["x", "y", "dx", "dy", "text-anchor"]),
+            svg_tag("linearGradient", "Blend colours along a line between two points. Add `<stop>` elements to define the colours.", ["x1", "y1", "x2", "y2", "gradientUnits", "gradientTransform", "href"]),
+            svg_tag("radialGradient", "Blend colours outwards from a focal point to a circle.", ["cx", "cy", "r", "fx", "fy", "gradientUnits", "gradientTransform", "href"]),
+            svg_tag("stop", "Place a colour at an offset along a gradient.", ["offset", "stop-color", "stop-opacity"]),
+            svg_tag("clipPath", "Define a shape that limits the visible area of another element. Refer to it with `clip-path`."),
+            svg_tag("mask", "Use the brightness or alpha of this content to control which parts of another element are visible.", ["x", "y", "width", "height"]),
+            svg_tag("pattern", "Define a repeating tile for a fill or stroke. Reference it with `url(#id)`.", ["x", "y", "width", "height", "viewBox", "preserveAspectRatio", "href"]),
+            svg_tag("foreignObject", "Place content from another namespace, such as HTML, in a region of the drawing.", ["x", "y", "width", "height"])
+        ]
+        attributes: [
+            svg_attr("viewBox", "Map a rectangle in drawing units to the viewport. The four numbers are `min-x min-y width height`, for example `0 0 20 20`."),
+            svg_attr("preserveAspectRatio", "Control how the `viewBox` fits the viewport. The default `xMidYMid meet` centres the whole drawing without stretching it."),
+            svg_attr("width", "Set the horizontal extent of the element."),
+            svg_attr("height", "Set the vertical extent of the element."),
+            svg_attr("x", "Set the horizontal position. For `<use>`, shift the referenced graphic horizontally."),
+            svg_attr("y", "Set the vertical position. For `<use>`, shift the referenced graphic vertically."),
+            svg_attr("dx", "Shift the text horizontally relative to its current position."),
+            svg_attr("dy", "Shift the text vertically relative to its current position."),
+            svg_attr("r", "Set the radius of the circle. A radius of zero draws no circle."),
+            svg_attr("rx", "Set the horizontal radius of an ellipse or a rounded rectangle corner."),
+            svg_attr("ry", "Set the vertical radius of an ellipse or a rounded rectangle corner."),
+            svg_attr("cx", "Set the horizontal coordinate of the centre."),
+            svg_attr("cy", "Set the vertical coordinate of the centre."),
+            svg_attr("x1", "Set the horizontal coordinate of the starting point."),
+            svg_attr("x2", "Set the horizontal coordinate of the end point."),
+            svg_attr("y1", "Set the vertical coordinate of the starting point."),
+            svg_attr("y2", "Set the vertical coordinate of the end point."),
+            svg_attr("fx", "Set the horizontal coordinate of the gradient focal point."),
+            svg_attr("fy", "Set the vertical coordinate of the gradient focal point."),
+            svg_attr("d", "Define the path commands. `M` moves, `L` draws a line, `C` draws a cubic curve and `Z` closes the outline. Lowercase commands use relative coordinates."),
+            svg_attr("points", "List coordinate pairs separated by spaces, for example `0,0 20,0 10,20`."),
+            svg_attr("pathLength", "Set a reference length for distance calculations, such as positioning dashes along this outline."),
+            svg_attr("href", "Reference a resource or element by URL. Use a fragment such as `#wing` to refer to an ID in this document."),
+            svg_attr("target", "Choose where the link opens. Use `_self` for the current page or `_blank` for a new tab or window."),
+            svg_attr("media", "Limit these styles to a media query such as `print`."),
+            svg_attr("type", "Specify the content type of the embedded stylesheet or script."),
+            svg_attr("text-anchor", "Align the start, middle or end of the text with its position."),
+            svg_attr("gradientUnits", "Choose coordinates relative to the painted object (`objectBoundingBox`) or the drawing (`userSpaceOnUse`)."),
+            svg_attr("gradientTransform", "Transform the gradient coordinate system before painting the shape."),
+            svg_attr("offset", "Place this colour along the gradient, from `0%` at the start to `100%` at the end."),
+            svg_attr("stop-color", "Choose the colour of this gradient stop."),
+            svg_attr("stop-opacity", "Set how opaque this gradient stop is, from `0` to `1`.")
+        ]
+        presentation: [
+            svg_attr("fill", "Paint the inside of a shape or text. Use a colour, a paint server such as `url(#gradient)`, or `none`.", paint),
+            svg_attr("stroke", "Paint the outline of a shape or text. Use `currentColor` to match the CSS text colour.", paint),
+            svg_attr("stroke-width", "Set the thickness of the outline. A number without a unit uses the current drawing coordinates."),
+            svg_attr("stroke-dasharray", "Alternate dash lengths and gap lengths around the outline. For example, `1 5` draws one unit and skips five."),
+            svg_attr("stroke-dashoffset", "Shift the starting point of the dash pattern along the outline."),
+            svg_attr("stroke-linecap", "Choose the end shape for open strokes.", [
+                svg_value("butt", "Stop exactly at the end of the path."),
+                svg_value("round", "Add a semicircle at each end."),
+                svg_value("square", "Extend each end by half the stroke width.")
+            ]),
+            svg_attr("stroke-linejoin", "Choose how stroke segments meet at corners, for example `round` or `bevel`."),
+            svg_attr("fill-rule", "Choose how overlapping outlines determine the interior of a shape, using `nonzero` or `evenodd`."),
+            svg_attr("opacity", "Set the opacity of the whole element or group, from `0` (transparent) to `1` (opaque)."),
+            svg_attr("fill-opacity", "Set the opacity of the interior independently of the outline."),
+            svg_attr("stroke-opacity", "Set the opacity of the outline independently of the interior."),
+            svg_attr("transform", "Apply transformations such as `translate(10 5)`, `rotate(45)` or `scale(-1 1)`. A negative horizontal scale mirrors the graphic."),
+            svg_attr("clip-path", "Limit the visible area using a clipping shape such as `url(#clip)`."),
+            svg_attr("mask", "Apply a mask to the element, for example `url(#fade)`.")
+        ]
+    }
+    std.json.encode(catalogue)
+}

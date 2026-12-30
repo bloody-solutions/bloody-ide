@@ -5,6 +5,11 @@ import { highlightWeb } from './web-syntax.js';
 import { togglePoint } from '../breakpoints.js';
 
 function pt(node,offset) {
+  const end = node.lastChild;
+  if (end && offset === node.text?.length && offset && !node.folded) {
+    const leaf = end.nodeType === 3 ? end : end.firstChild;
+    if (leaf?.nodeType === 3) return [leaf,leaf.length];
+  }
   const walker = document.createTreeWalker(node,NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) {
     if (offset <= walker.currentNode.length) return [walker.currentNode,offset];
@@ -24,18 +29,21 @@ function rowOf(node) {
 
 // Split only where token colours, diagnostics, selection or bracket markers
 // change. Project text is always written via textContent, never parsed as HTML.
-function decorate(el,line,parts,folded) {
+function decorate(el,line,parts,folded,caret) {
   const text = line.text;
   const signature = parts.join('|');
   if (el.text === text && el.styles === signature && el.folded === folded) return;
+  // Keep the contenteditable text nodes, and with them the native caret,
+  // while a token changes length. Rebuild only if its style boundaries
+  // require a different DOM structure (including folds and composition).
+  const reuse = !!(el.text && text && !folded && !el.folded);
   el.text = text;
   el.styles = signature;
   el.folded = folded;
-  const fragment = document.createDocumentFragment();
+  const runs = [];
   function write(a,b,cls) {
     if (a >= b) return;
-    if (cls) element(fragment,cls,'span',text.slice(a,b));
-    else fragment.append(text.slice(a,b));
+    runs.push({cls, value:text.slice(a,b)});
   }
   let at = 0;
   if (parts.length) {
@@ -53,6 +61,37 @@ function decorate(el,line,parts,folded) {
     }
   }
   write(at,text.length,'');
+  if (reuse && runs.length === el.childNodes.length) {
+    let node = el.firstChild;
+    for (const {cls,value} of runs) {
+      if (cls ? node.className !== cls || node.firstChild?.nodeType !== 3 : node.nodeType !== 3) break;
+      const leaf = cls ? node.firstChild : node;
+      if (leaf.data !== value) {
+        const p = caret?.[0] === leaf ? caret[1] : 0;
+        const delta = value.length - leaf.length;
+        if (p && delta > 0 && !/[\uD800-\uDFFF]/.test(value[p-1]) &&
+            leaf.data.slice(0,p) === value.slice(0,p) && leaf.data.slice(p) === value.slice(p+delta)) {
+          // A live DOM range moves with an insertion strictly before its
+          // boundary. Include the preceding character, then remove its old
+          // copy just after the new caret. sync() still verifies both ends.
+          leaf.insertData(p-1,value.slice(p-1,p+delta));
+          leaf.deleteData(p+delta,1);
+        } else if (p && delta < 0 && p+delta >= 0 &&
+            leaf.data.slice(0,p+delta) + leaf.data.slice(p) === value) {
+          leaf.deleteData(p+delta,-delta);
+        } else if (value.startsWith(leaf.data)) leaf.appendData(value.slice(leaf.length));
+        else if (leaf.data.startsWith(value)) leaf.deleteData(value.length,leaf.length-value.length);
+        else leaf.data = value;
+      }
+      node = node.nextSibling;
+    }
+    if (!node) return;
+  }
+  const fragment = document.createDocumentFragment();
+  for (const {cls,value} of runs) {
+    if (cls) element(fragment,cls,'span',value);
+    else fragment.append(value);
+  }
   if (folded) element(fragment,'cm-foldPlaceholder','span','…').contentEditable = 'false';
   if (!text) element(fragment,'','br');
   el.replaceChildren(fragment);
@@ -149,7 +188,11 @@ export class EditorView {
     on(content,'mousemove',e => {
       if (e.buttons) return;
       content.classList.toggle('go-mod',e.ctrlKey||e.metaKey);
-      if (!e.movementX && !e.movementY) return;
+      // Fractional browser zoom can round a real pointer move to zero.
+      // Ignore only a repeat at the same client coordinates.
+      if (!e.movementX && !e.movementY && e.clientX === this.hoverX && e.clientY === this.hoverY) return;
+      this.hoverX = e.clientX;
+      this.hoverY = e.clientY;
       this.state.help?.moved?.();
       clearTimeout(this.hoverTimer);
       const x = e.clientX, y = e.clientY;
@@ -160,6 +203,7 @@ export class EditorView {
       },175);
     });
     on(content,'mouseleave',() => {
+      this.hoverX = this.hoverY = undefined;
       clearTimeout(this.hoverTimer);
       this.hoverTimer = setTimeout(()=>{if (!this.menu) this.hidePopups();},130);
     });
@@ -204,7 +248,7 @@ export class EditorView {
           this.stops = this.stops.map(r => ({anchor:tr.changes.mapPos(r.anchor,1),head:tr.changes.mapPos(r.head,1)}));
         else this.stops = [];
       }
-      const {doc,selection} = this.state;
+      const {selection} = this.state;
       const center = tr.scroll?.pos;
       // Draw the target first. The old DOM's scrollHeight may be much smaller
       // than the new document after a paste, undo or project-wide edit.
@@ -216,6 +260,8 @@ export class EditorView {
         }
       }
       this.draw(true,tr);
+      this.state.onUpdate({...tr,view:this});
+      this.sync();
       if (tr.scroll && this.dom.isConnected) this.reveal(center);
       if (tr.docChanged && tr.userEvent === 'type') {
         this.completionTimer = setTimeout(()=> {
@@ -224,7 +270,6 @@ export class EditorView {
         },75);
       }
       this.tip?.update?.();
-      this.state.onUpdate({...tr,view:this});
     }
   }
   requestMeasure() {
@@ -282,6 +327,8 @@ export class EditorView {
   readSelection() {
     if (!this.hasFocus || this.composing || this.syncing || this.clippedSelection) return;
     const s = getSelection();
+    const caret = this.syncedCaret;
+    if (caret && s.isCollapsed && s.anchorNode === caret[0] && s.anchorOffset === caret[1]) return;
     const a = rowOf(s.anchorNode), b = rowOf(s.focusNode);
     if (!a || !b || !this.contentDOM.contains(a) || !this.contentDOM.contains(b)) return;
     const anchor = a.start+offsetIn(s.anchorNode,s.anchorOffset,a);
@@ -297,7 +344,7 @@ export class EditorView {
   sync() {
     if (!this.hasFocus || this.composing) return;
     const {anchor,head} = this.state.selection.main;
-    let a = this.point(anchor), b = this.point(head);
+    let a = this.point(anchor), b = anchor === head ? a : this.point(head);
     const s = getSelection();
     // Chromium can send delayed selectionchange events when it recycles a
     // visible line. Mirror just the visible extent and retain the whole
@@ -311,12 +358,18 @@ export class EditorView {
       a ??= clamp(anchor);
       b ??= clamp(head);
     }
+    this.syncedCaret = anchor === head ? a : null;
     if (s.anchorNode === a[0] && s.anchorOffset === a[1] && s.focusNode === b[0] && s.focusOffset === b[1]) return;
     this.syncing = true;
-    try { s.setBaseAndExtent(...a,...b); } finally { this.syncing = false; }
+    try {
+      if (anchor === head) s.collapse(...a);
+      else s.setBaseAndExtent(...a,...b);
+    } finally { this.syncing = false; }
   }
   coordsAtPos(pos) {
-    const at = this.point(pos);
+    const at = pos === this.state.selection.main.head && this.syncedCaret &&
+      this.hasFocus && !this.clippedSelection && this.syncedCaret[0].isConnected
+      ? this.syncedCaret : this.point(pos);
     if (!at) return null;
     const range = new Range();
     range.setStart(...at);
@@ -405,6 +458,9 @@ export class EditorView {
       if (!issueAt.has(n)) issueAt.set(n,issue);
     }
     const previous = tr?.startState;
+    const caret = (tr?.userEvent === 'type' || tr?.userEvent === 'backspace') &&
+      selection.main.empty && previous.selection.main.empty && previous.selection.ranges.length === 1 &&
+      this.hasFocus && !this.clippedSelection && this.syncedCaret;
     const oldPair = this.prevPair;
     this.prevPair = other;
     const changed = analysis?.changed;
@@ -493,7 +549,7 @@ export class EditorView {
           if (a !== from) add(a,a+marked.length,'cm-selectionMatch');
         }
       }
-      decorate(el,line,parts,folded);
+      decorate(el,line,parts,folded,n === active && caret);
     }
     this.active = active;
     for (const [n,row] of this.rows) if (!rows.has(n)) {
@@ -523,6 +579,6 @@ export class EditorView {
       }
       this.wrapped = prefs.wrap;
     }
-    this.sync();
+    if (!tr) this.sync();
   }
 }

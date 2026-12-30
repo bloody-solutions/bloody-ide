@@ -126,13 +126,21 @@ def exercise(page):
     page.uncheck('[data-pref="buttonSounds"]')
     assert page.evaluate("cues.at(-1).node.paused")
     page.keyboard.press("Escape")
-    page.evaluate("window.chirps = 0")
+    # The media query change clears the previous scene, including bat hits.
+    # Wait for that event before clicking a stationary bat at mobile size.
+    page.evaluate("""() => {
+        window.chirps = 0;
+        const motion = matchMedia('(prefers-reduced-motion: reduce)');
+        window.motionChanged = false;
+        motion.addEventListener('change', e => window.motionChanged = e.matches, {once: true});
+    }""")
     page.emulate_media(reduced_motion="reduce")
+    page.wait_for_function("window.motionChanged", timeout=3000)
     page.set_viewport_size({"width": 390, "height": 780})
     expect(scene).to_be_visible()
-    hit(bats.last)
+    bats.last.click()
     expect(scene.locator(".bat.struck")).to_have_count(1, timeout=1000)
-    hit(castle)
+    castle.click()
     page.wait_for_function("apparition()", timeout=1500)
     check_portrait()
     assert page.evaluate("cues.length === 4 && chirps === 0")

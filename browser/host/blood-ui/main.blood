@@ -18,6 +18,7 @@ priv fn draw_region(mut wire: web.WireIn) -> str {
     if name == "completionPanel" { return web.render_html(completion_panel) }
     if name == "completionRows" { return completion_rows(mut wire) }
     if name == "hoverPanel" { return hover_panel(mut wire) }
+    if name == "svgCatalogue" { return svg_catalogue() }
     if name == "layout" { return transition(mut wire) }
     if name == "shortcut" { return shortcut(mut wire) }
     if name == "chooseTemplate" { return choose_template(mut wire) }

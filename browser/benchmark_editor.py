@@ -10,7 +10,7 @@ from time import perf_counter_ns
 from playwright.sync_api import sync_playwright
 
 
-def trial(browser, build, lines, count):
+def trial(browser, build, lines, count, browser_time=False):
     page = browser.new_page(viewport={"width": 1360, "height": 900}, service_workers="block")
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -33,6 +33,26 @@ def trial(browser, build, lines, count):
         page.keyboard.press("Control+Home")
         page.keyboard.press("End")
         page.wait_for_timeout(250)
+        if browser_time:
+            # Start before the editor sees the event. An editor may update the
+            # contenteditable itself or let the browser do it after beforeinput.
+            # Observe the resulting text and synchronise layout in either case.
+            editor.evaluate("""el => {
+                let expected = el.firstElementChild.textContent;
+                let started;
+                window.benchSamples = [];
+                el.addEventListener('beforeinput', e => {
+                    if (started != null) throw Error('Previous input not displayed');
+                    started = performance.now();
+                    expected += e.data;
+                }, true);
+                new MutationObserver(() => {
+                    if (started == null || el.firstElementChild.textContent !== expected) return;
+                    el.firstElementChild.getBoundingClientRect();
+                    window.benchSamples.push(performance.now() - started);
+                    started = null;
+                }).observe(el, {characterData:true,childList:true,subtree:true});
+            }""")
         samples = []
         for i in range(10 + count):
             start = perf_counter_ns()
@@ -40,6 +60,9 @@ def trial(browser, build, lines, count):
             page.evaluate("document.querySelector('#editor .cm-line').getBoundingClientRect().width")
             if i >= 10:
                 samples.append((perf_counter_ns() - start) / 1e6)
+        if browser_time:
+            samples = page.evaluate("window.benchSamples.slice(10)")
+            assert len(samples) == count, (build, len(samples), count)
         # Reject dropped characters, stale editor views and broken persistence.
         expected = prefix + "x" * (10 + count) + source[len(prefix):]
         assert page.locator("#editor .cm-line").first.text_content() == expected.split("\n", 1)[0]
@@ -58,16 +81,19 @@ def main():
     parser.add_argument("--rows", nargs="+", type=int, default=[50, 5000])
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--keys", type=int, default=60)
+    parser.add_argument("--browser-time", action="store_true",
+                        help="Measure beforeinput to DOM text and layout inside Chromium, excluding Playwright")
     args = parser.parse_args()
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
         print("Chromium", browser.version)
+        print("beforeinput to DOM layout" if args.browser_time else "wall time including Playwright")
         for lines in args.rows:
             results = {args.baseline: [], args.candidate: []}
             for run in range(args.runs):
                 order = list(results)[::1 if run % 2 == 0 else -1]
                 for build in order:
-                    results[build].extend(trial(browser, build, lines, args.keys))
+                    results[build].extend(trial(browser, build, lines, args.keys, args.browser_time))
             for build, samples in results.items():
                 p95 = sorted(samples)[int(0.95 * len(samples))]
                 print(f"{build}  {lines} rows  {len(samples)} keys  median {median(samples):.2f} ms  p95 {p95:.2f} ms")
