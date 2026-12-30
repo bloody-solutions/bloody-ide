@@ -46,12 +46,61 @@ def exercise(page):
         assert box
         page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
 
+    def check_portrait(cue=None):
+        # Sample between transitions. The three M frames in "code" span the
+        # pause between "runs" and "but". A dash leaves the portrait uncovered.
+        blink, lips = {
+            "laugh": (1240, "E-E-EEE-"),
+            "bats": (1550, "OEAE-MAA"),
+            "visitor": (1300, "EOEO--MM"),
+            "code": (1510, "-OAEMMMA"),
+            None: (1300, "--------"),
+        }[cue]
+        result = scene.locator(".vampire").evaluate("""(face, blink) => {
+            const clocks = face.getAnimations({subtree: true}).map(a => [a, a.currentTime]);
+            function seek(ms) {
+                for (const [a] of clocks) a.currentTime = ms;
+            }
+            const mouth = getComputedStyle(face.querySelector('.countess-mouth'));
+            const eyes = getComputedStyle(face.querySelector('.countess-blink'));
+            const lips = [400, 600, 940, 1200, 1350, 1600, 1800, 1870].map(ms => {
+                seek(ms);
+                if (mouth.opacity === '0') return '-';
+                return 'MOEA'[Math.round(parseFloat(mouth.backgroundPositionX) * .03)];
+            }).join('');
+            const lids = [blink - 100, blink + 20, blink + 140].map(ms => {
+                seek(ms);
+                return eyes.opacity;
+            }).join('');
+            const visible = [...face.querySelectorAll('img')].filter(img =>
+                img.checkVisibility({opacityProperty: true, visibilityProperty: true}));
+            const image = visible[0];
+            const box = face.getBoundingClientRect();
+            const left = (image.getBoundingClientRect().left - box.left) / box.width;
+            const single = visible.length === 1 && getComputedStyle(image).opacity === '1';
+            for (const [a, time] of clocks) a.currentTime = time;
+            return {single, pose: image.className, left, lips, lids};
+        }""", blink)
+        assert result["single"], result
+        assert result["lips"] == lips and result["lids"] == ("010" if cue else "000"), result
+        if cue == "laugh":
+            assert result["pose"] == "countess-laugh" and .06 < result["left"] < .08, result
+        elif cue:
+            assert result["pose"] == "countess-smile" and abs(result["left"]) < .01, result
+
     hit(bats.first)
     expect(scene.locator(".bat.struck")).to_have_count(1, timeout=1000)
     expect(scene.locator(".gore").first).to_be_visible(timeout=1000)
     assert page.evaluate("!apparition() && cues.length === 0 && chirps === 1")
     hit(castle)
     page.wait_for_function("apparition()", timeout=2000)
+    assert scene.locator(".vampire img").evaluate_all("""async images => {
+        await Promise.all(images.map(img => img.decode()));
+        return images.length === 2 && images[0].src !== images[1].src &&
+            images.every(img => img.src.startsWith('data:image/') &&
+                img.naturalWidth > 0 && img.naturalHeight > 0);
+    }""")
+    check_portrait("laugh")
     page.wait_for_function("cues.length === 1 && cues[0].started", timeout=3000)
     assert page.evaluate("""cues[0].src.startsWith('data:audio/mpeg')""")
     expect(scene.locator(".gore")).to_have_count(0, timeout=3500)
@@ -60,11 +109,13 @@ def exercise(page):
 
     # The first visit is always the laugh. A hit changes the next response
     # once, then the ordinary sequence continues, even on rapid clicks.
-    for count, line in enumerate([
-        "Those bats were mine!", "Back so soon, little mortal?", "Your code runs... but can you?",
+    for count, (cue, line) in enumerate([
+        ("bats", "Those bats were mine!"), ("visitor", "Back so soon, little mortal?"),
+        ("code", "Your code runs... but can you?"),
     ], start=2):
         castle.press("Enter")
         expect(scene.locator(".taunt")).to_have_text(line)
+        check_portrait(cue)
         page.wait_for_function(f"cues.length === {count} && cues.at(-1).started", timeout=3000)
     assert page.evaluate("""new Set(cues.map(c => c.src)).size === 4 &&
         new Set(cues.map(c => c.node)).size === 1""")
@@ -83,6 +134,7 @@ def exercise(page):
     expect(scene.locator(".bat.struck")).to_have_count(1, timeout=1000)
     hit(castle)
     page.wait_for_function("apparition()", timeout=1500)
+    check_portrait()
     assert page.evaluate("cues.length === 4 && chirps === 0")
     assert scene.evaluate("e => !e.getAnimations({subtree: true}).length")
     expect(page.locator("#tabs .tab")).to_have_count(0)

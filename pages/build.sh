@@ -17,4 +17,9 @@ fi
   cd browser/host
   BLOIDE_TARGET="$stage/index.html" BLOIDE_COMPILER="$compiler" BLOIDE_INLINE=0 node build.mjs
 )
-python3 -B pages/package.py "$stage/index.html" -o "$archive" --asset "$stage/"*.wasm.gz
+# Media stays out of the editor bundle. Each castle click downloads one clip.
+assets=()
+for asset in "$stage/"*.wasm.gz browser/host/countess/*.mp4; do
+  assets+=(--asset "$asset")
+done
+python3 -B pages/package.py "$stage/index.html" -o "$archive" "${assets[@]}"

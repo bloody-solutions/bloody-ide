@@ -60,6 +60,7 @@ const worker = await build({
 });
 const artefact = await build({
   entryPoints: ['app.js'],
+  loader: { '.webp': 'dataurl' },
   bundle: true,
   format: 'iife',
   target: 'es2022',
@@ -68,6 +69,7 @@ const artefact = await build({
   legalComments: 'none',
   define: {
     BLOIDE_COMPILER: JSON.stringify(compiler),
+    COUNTESS_FILMS: JSON.stringify(process.env.BLOIDE_INLINE === '0'),
     COUNTESS_AUDIO: JSON.stringify({
       laugh: audio('countess.mp3'),
       visitor: audio('countess-visitor.mp3'),

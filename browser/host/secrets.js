@@ -1,4 +1,6 @@
-import { countess } from './countess.js';
+import { createCountess, perform, duration } from './countess.js';
+import { installPennants } from './pennants.js';
+import { encounters } from './encounters.js';
 import { playChirp } from './arcade.js';
 
 const lines = {
@@ -76,39 +78,120 @@ export function installSecrets(scene, read) {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   const strikes = new Map();
   const caption = scene.querySelector('.taunt');
-  let voice, fade, visits = 0, provoked = false;
+  const pennants = installPennants(scene);
+  let next = encounters();
+  let film;
+  let portrait, voice, fade, visits = 0, provoked = false;
+  let tracks = [];
+  function stopExpression() {
+    for (const track of tracks) track.cancel();
+    tracks = [];
+  }
   function dismiss() {
+    if (film) {
+      // Detach first. A rejected play() from the previous click must never
+      // start audio over a new visit or after a file has been opened.
+      const old = film;
+      film = undefined;
+      old.onended = old.onerror = null;
+      old.pause();
+      old.removeAttribute('src');
+      old.load();
+      old.remove();
+    }
+    stopExpression();
     clearTimeout(fade);
-    scene.querySelector('.vampire')?.remove();
+    portrait?.remove();
     delete scene.dataset.cue;
     caption.textContent = '';
     voice?.pause();
   }
-  function summon(sound) {
-    dismiss();
-    // Keep the first laugh, then react once to a hit before resuming the cycle.
-    const cue = visits && provoked ? 'bats' : sequence[visits++ % sequence.length];
-    if (cue === 'bats') provoked = false;
+  function embedded(cue, sound, moving) {
     scene.dataset.cue = cue;
-    scene.insertAdjacentHTML('beforeend', countess);
+    portrait ??= createCountess();
+    scene.append(portrait);
     caption.textContent = lines[cue];
-    fade = setTimeout(dismiss, 3250);
+    if (moving) tracks = perform(portrait, cue);
+    fade = setTimeout(dismiss, duration);
     if (sound) {
       voice ??= new Audio();
       voice.src = COUNTESS_AUDIO[cue];
-      voice.play().catch(() => {});
+      // Start immediately even if audio is muted or blocked. On slow
+      // decoders align the two expression tracks once playback begins.
+      const current = tracks;
+      voice.play().then(() => {
+        if (tracks !== current) return;
+        for (const track of current) track.currentTime = voice.currentTime * 1000;
+      }).catch(() => {});
     }
+  }
+  function summon(sound, moving) {
+    dismiss();
+    const angry = visits > 0 && provoked;
+    const fallback = angry ? 'bats' : sequence[visits++ % sequence.length];
+    const [id, text] = next(angry);
+    if (angry) provoked = false;
+    if (!COUNTESS_FILMS || !moving || !navigator.onLine || location.protocol === 'file:') {
+      return embedded(fallback, sound, moving);
+    }
+
+    // One same-origin request per encounter. Use the embedded portrait
+    // if the clip cannot load, decode or play on this device.
+    const video = document.createElement('video');
+    if (!video.canPlayType('video/mp4; codecs="avc1.64001f, mp4a.40.2"')) {
+      return embedded(fallback, sound, moving);
+    }
+    film = video;
+    scene.dataset.cue = id;
+    video.className = 'encounter';
+    video.setAttribute('aria-hidden', 'true');
+    video.playsInline = true;
+    video.disablePictureInPicture = true;
+    video.muted = !sound;
+    video.style.visibility = "hidden";
+    const recover = () => {
+      if (film !== video) return;
+      dismiss();
+      const prefs = read();
+      embedded(fallback, prefs.buttonSounds, prefs.motion && !reduce.matches);
+    };
+    video.onerror = recover;
+    video.onended = dismiss;
+    video.src = id + '.mp4';
+    scene.append(video);
+    fade = setTimeout(recover, 6000);
+    video.play().then(() => {
+      if (film !== video) return;
+      clearTimeout(fade);
+      video.style.visibility = "";
+      caption.textContent = text;
+    }, recover);
   }
   function clear() {
     dismiss();
+    next = encounters();
     visits = 0;
     provoked = false;
     for (const restore of strikes.values()) restore();
   }
+  function wind() {
+    const prefs = read();
+    pennants(prefs.colour === 'blood dracula' && prefs.motion && !reduce.matches &&
+      !document.hidden && scene.getClientRects().length > 0);
+  }
+  // The welcome screen also changes size when switching focus mode or
+  // dragging the terminal divider. The hidden castle must never repaint.
+  new ResizeObserver(wind).observe(scene);
   function settings() {
+    wind();
     const prefs = read();
     if (prefs.colour !== 'blood dracula') clear();
     if (!prefs.buttonSounds) voice?.pause();
+    if (film) {
+      film.muted = !prefs.buttonSounds;
+      if (!prefs.motion) dismiss();
+    }
+    if (!prefs.motion) stopExpression();
   }
   scene.addEventListener('click', (event) => {
     const button = event.target.closest('button');
@@ -130,11 +213,15 @@ export function installSecrets(scene, read) {
       strikes.set(button, restore);
       if (prefs.buttonSounds) playChirp();
     } else if (button.matches('.castle-hit')) {
-      summon(prefs.buttonSounds);
+      summon(prefs.buttonSounds, moving);
     }
   });
-  reduce.addEventListener('change', clear);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
-  window.addEventListener('pagehide', clear);
+  reduce.addEventListener('change', () => { clear(); wind(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clear();
+    wind();
+  });
+  window.addEventListener('pagehide', () => { clear(); pennants(false); });
+  window.addEventListener('pageshow', wind);
   return { clear, settings };
 }

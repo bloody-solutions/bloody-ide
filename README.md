@@ -24,13 +24,15 @@ unzip Bloide-Pages.zip -d dist
 python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
-Open [the local preview](http://127.0.0.1:8000/). Keep `index.html` beside its compressed compiler. The [project workflow](../../.github/workflows/bloide-pages.yml) tests pull requests. After a merge to main, it sends the tested site to the [shared publisher](../../.github/workflows/publish-site.yml) for `site/bloide`. The main Pages workflow serves that branch at `/bloide/`.
+Open [the local preview](http://127.0.0.1:8000/). Keep `index.html` beside its compressed compiler and the MP4 clips. The [project workflow](../../.github/workflows/bloide-pages.yml) tests pull requests. After a merge to main, it sends the tested site to the [shared publisher](../../.github/workflows/publish-site.yml) for `site/bloide`. The main Pages workflow serves that branch at `/bloide/`.
 
 ## Editing
 
 Use the **Back** and **Forward** arrows beside the tabs or press **Alt+Left** and **Alt+Right** to revisit files, definitions, search matches and diagnostics. A new jump after going back starts a new path.
 
 Close all tabs in **Blood Dracula** to see the animated castle. The animation continues in **Focus mode** (Ctrl+Shift+Enter) and stops when you open a file. Turn off **Dracula animations** in **Editor settings** or enable reduced motion on your device for the still version. The side buttons, Run and Debug have short arcade sounds in this theme. **Dracula button sounds** controls these effects and the welcome screen audio separately from the heartbeat.
+
+Click the castle for the Countess. Her first visit is a laugh. Click again for a new line or strike a bat to change her next reply. The two torn flags move with the wind. Pages loads one short film per encounter, with 52 clips in all, including eight profane taunts. Offline, in the standalone HTML or when playback fails, four embedded performances keep working. Reduced motion uses a still portrait with captions.
 
 Click inside the code and hold **Ctrl** while scrolling down to enlarge the text or up to shrink it. On macOS, Command works too. Bloide saves the size locally across editor tabs. You can also choose it in **Editor settings**.
 
