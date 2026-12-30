@@ -80,52 +80,39 @@ export function installSecrets(scene, read) {
   const pennants = installPennants(scene);
   let story = encounters();
   let film, projection;
-  const ritual = installInferno(read, advance, wind);
-  let stageRoot = scene;
+  const ritual = installInferno(() => {
+    story('credits');
+    castle.focus({ preventScroll: true });
+    wind();
+  });
   let portrait, voice, fade, stopBurst, curseTimer;
   const castle = scene.querySelector('.castle-hit');
   function cue(id, level) {
-    stageRoot.dataset.cue = id;
+    scene.dataset.cue = id;
     if (level >= 19) prepareInferno();
     if (level) {
-      stageRoot.dataset.rage = level;
-      stageRoot.dataset.stage = stage(level);
+      scene.dataset.rage = level;
+      scene.dataset.stage = stage(level);
     }
-    if (!ritual.active) castle.setAttribute('aria-label', 'Interrupt the Countess');
+    castle.setAttribute('aria-label', 'Interrupt the Countess');
   }
   function finish() {
-    // The haunt outlives the voice. Only a relic can advance or end it.
-    if (!ritual.active) story('finish');
+    story('finish');
     dismiss();
   }
   function interrupt(moving, sound) {
     const visit = story('interrupt');
     dismiss();
     clearBurst();
-    if (visit.relic) {
-      ritual.open();
-      return descend(visit);
+    if (visit.shots.length) {
+      ritual.open(visit.shots, moving, sound);
+      wind();
+      return;
     }
     stopBurst = rupture(scene, moving, sound, stage(visit.rage));
     caption.classList.add('curse');
     caption.textContent = visit.curse;
     curseTimer = setTimeout(clearBurst, 3200);
-  }
-  function advance(relic) {
-    const visit = story(relic);
-    dismiss();
-    if (!visit.relic) {
-      ritual.close();
-      castle.focus({ preventScroll: true });
-      return;
-    }
-    descend(visit);
-  }
-  function descend(visit) {
-    const prefs = read();
-    const moving = prefs.motion && !reduce.matches;
-    ritual.show(visit, moving);
-    present(visit, prefs.buttonSounds, moving);
   }
   let tracks = [];
   function stopExpression() {
@@ -149,10 +136,9 @@ export function installSecrets(scene, read) {
     stopExpression();
     clearTimeout(fade);
     portrait?.remove();
-    delete stageRoot.dataset.cue;
-    delete stageRoot.dataset.rage;
-    delete stageRoot.dataset.stage;
-    stageRoot = scene;
+    delete scene.dataset.cue;
+    delete scene.dataset.rage;
+    delete scene.dataset.stage;
     castle.setAttribute('aria-label', 'Haunted castle');
     caption.textContent = '';
     voice?.pause();
@@ -163,8 +149,8 @@ export function installSecrets(scene, read) {
     const length = rage ? 4000 : duration;
     portrait.style.setProperty('--apparition-duration', length + 'ms');
     cursePortrait(portrait, stage(rage), rage);
-    stageRoot.append(portrait);
-    if (!ritual.active) caption.textContent = text;
+    scene.append(portrait);
+    caption.textContent = text;
     if (moving) tracks = perform(portrait, id, length);
     fade = setTimeout(finish, length);
     if (sound) {
@@ -183,7 +169,6 @@ export function installSecrets(scene, read) {
     present(story('summon'), sound, moving);
   }
   function present(visit, sound, moving) {
-    stageRoot = ritual.active ? ritual.summoner : scene;
     if (!COUNTESS_FILMS || !moving || !navigator.onLine || location.protocol === 'file:') {
       return embedded(visit, sound, moving);
     }
@@ -203,21 +188,20 @@ export function installSecrets(scene, read) {
     const recover = () => {
       if (film !== video) return;
       dismiss();
-      stageRoot = ritual.active ? ritual.summoner : scene;
       const prefs = read();
       embedded(visit, prefs.buttonSounds, prefs.motion && !reduce.matches);
     };
-    projection = projectFilm(video, stageRoot, recover);
+    projection = projectFilm(video, scene, recover);
     if (!projection) return recover();
     video.onerror = recover;
     video.onended = () => { if (film === video) finish(); };
     video.src = visit.film.id === 'laugh' ? COUNTESS_LAUGH : visit.film.id + '.rgba.mp4';
-    stageRoot.append(video);
+    scene.append(video);
     fade = setTimeout(recover, visit.rage ? 750 : 1500);
     video.play().then(() => {
       if (film !== video) return;
       clearTimeout(fade);
-      if (!ritual.active) caption.textContent = visit.film.text;
+      caption.textContent = visit.film.text;
       projection.start();
     }).catch(recover);
   }
@@ -294,17 +278,13 @@ export function installSecrets(scene, read) {
     }
   });
   reduce.addEventListener('change', () => {
-    if (ritual.active) {
-      dismiss();
-      if (reduce.matches) ritual.freeze();
-    } else clear();
+    if (!ritual.active) clear();
+    else if (reduce.matches) ritual.freeze();
     wind();
   });
   document.addEventListener('visibilitychange', () => {
-    if (ritual.active) {
-      if (document.hidden) dismiss();
-      ritual.visibility();
-    } else if (document.hidden) clear();
+    if (ritual.active) ritual.visibility();
+    else if (document.hidden) clear();
     wind();
   });
   window.addEventListener('pagehide', () => { clear(); pennants(false); });

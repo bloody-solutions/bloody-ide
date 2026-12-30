@@ -36,43 +36,42 @@ def check_reply(scene, level, name, text):
 
 
 def check_inferno(page, *, silent=False):
-    """Only activating the displayed artefact can advance or end the ritual."""
+    """The short runs without objects, captions, controls or a dismissal gesture."""
     dialog = page.locator("#inferno")
-    relic = dialog.locator(".relic")
     expect(dialog).to_be_visible(timeout=2000)
-    curses, relics = set(), set()
-    for level in range(20, 41):
-        expect(dialog).to_have_attribute("data-level", str(level), timeout=2000)
-        expect(relic).to_be_visible()
-        relics.add(relic.get_attribute("data-relic"))
-        curses.add(dialog.locator(".threat").text_content())
-        if level in (20, 24, 40):
-            for _ in range(3):
-                page.keyboard.press("Escape")
-            page.mouse.click(10, 10)
-            page.keyboard.press("Control+p")
-            expect(dialog).to_be_visible()
-            expect(dialog).to_have_attribute("data-level", str(level))
-            assert dialog.evaluate("""d => {
-                const r = d.getBoundingClientRect();
-                return d.matches(':modal') && r.width >= innerWidth - 1 && r.height >= innerHeight - 1;
-            }""")
-        if level == 40:
-            expect(relic).to_have_attribute("data-relic", "heart")
-            if silent:
-                assert dialog.evaluate("d => !d.getAnimations({subtree:true}).length")
-            else:
-                changed = dialog.locator("canvas.bloodfall").evaluate("""async c => {
-                    const before = c.toDataURL();
-                    await new Promise(resolve => setTimeout(resolve, 210));
-                    return before !== c.toDataURL();
-                }""")
-                assert changed
-        relic.click()
-    assert len(curses) == 21 and "" not in curses
-    assert relics == {"chalice", "key", "skull", "heart"}
-    expect(dialog).not_to_be_visible()
-    expect(dialog.locator(".film-source,.vampire,.encounter,.entrance")).to_have_count(0)
+    canvas = dialog.locator("canvas.apparitions")
+    expect(canvas).to_be_visible()
+    assert dialog.evaluate("""d => {
+        const r = d.getBoundingClientRect();
+        return d.matches(':modal') && r.width >= innerWidth - 1 && r.height >= innerHeight - 1
+            && d.children.length === 1 && !d.textContent.trim() && getComputedStyle(d).cursor === 'none';
+    }""")
+    for _ in range(3):
+        page.keyboard.press("Escape")
+    page.mouse.click(10, 10)
+    page.keyboard.press("Enter")
+    expect(dialog).to_be_visible()
+    if silent:
+        assert dialog.evaluate("d => !d.getAnimations({subtree:true}).length")
+    else:
+        # Sample the actual canvas. Darkness, physical camera movement and
+        # the automatic ending must also work without the network.
+        assert canvas.evaluate("""c => {
+            const data = c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+            return !data.some((v,i) => i%4 !== 3 && v !== 0);
+        }""")
+        page.wait_for_function("""() => {
+            const c = document.querySelector('#inferno canvas');
+            const data = c.getContext('2d').getImageData(c.width/2-48, c.height/2-48,96,96).data;
+            return data.some((v,i) => i%4 !== 3 && v > 30);
+        }""", timeout=9500)
+        assert canvas.evaluate("""async c => {
+            const sample = () => c.getContext('2d').getImageData(c.width/2-64,c.height/2-64,128,128).data;
+            const a = sample();
+            await new Promise(resolve => setTimeout(resolve,240));
+            return sample().some((v,i) => Math.abs(a[i]-v) > 10);
+        }""")
+    expect(dialog).not_to_be_visible(timeout=42000 if not silent else 5500)
     expect(page.locator("#empty .castle-hit")).to_be_focused()
 
 
@@ -223,9 +222,9 @@ def exercise(page):
         assert page.evaluate("cues.at(-2).node.paused && cues.at(-1).src.startsWith('data:audio/mpeg')")
     assert len(curses) == 19 and "" not in curses
     hit(castle)
-    page.wait_for_function("cues.length >= 45 && cues.slice(-3).every(c => c.started)")
-    assert page.evaluate("new Set(cues.filter(c => c.node === cues[0].node).map(c => c.src)).size === 24")
-    expect(page.locator("#inferno .whisper")).to_have_text(RETALIATION[-1][1])
+    page.wait_for_function("cues.length === 43 && cues.at(-1).started", timeout=2500)
+    assert page.evaluate("35.9 < cues.at(-1).node.duration && cues.at(-1).node.duration < 36.1")
+    assert page.evaluate("new Set(cues.filter(c => c.node === cues[0].node).map(c => c.src)).size === 23")
     check_inferno(page)
     assert page.evaluate("cues.every(c => c.node.paused)")
     castle.press("Enter")

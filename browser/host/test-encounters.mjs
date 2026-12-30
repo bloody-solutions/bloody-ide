@@ -35,31 +35,27 @@ assert.equal(story('summon').film.id, 'bats');
 
 // A bat hit during an interruption chain waits for the next calm visit.
 for (let i = 1; i <= 19; i++) {
-  const { rage, curse, relic } = story('interrupt');
-  assert.equal(relic, '');
+  const { rage, curse, shots } = story('interrupt');
+  assert.deepEqual(shots, []);
   assert.equal(rage, i);
   assert(curse.trim());
   curses.add(curse);
   if (i === 3) story('bat');
   take();
 }
-const spells = new Set(), voices = new Set();
-let visit = story('interrupt');
-for (let level = 20; level <= 40; level++) {
-  assert.equal(visit.rage, level);
-  assert.match(visit.relic, /^(key|skull|heart|chalice)$/);
-  assert(visit.curse.trim());
-  assert.equal(story('finish').rage, level);
-  assert.equal(story('interrupt').rage, level);
-  assert.equal(story(visit.relic === 'key' ? 'skull' : 'key').rage, level);
-  spells.add(visit.curse);
-  voices.add(visit.film.id);
-  if (level === 20) assert.equal(take(), 'wrath-silence');
-  visit = story(visit.relic);
+const { rage, shots } = story('interrupt');
+assert.equal(rage, 20);
+assert.equal(shots.length, 20);
+assert.equal(shots.at(-1).until, 36000);
+assert.equal(shots[0].scene, 'black');
+assert.equal(shots.at(-1).scene, 'black');
+assert(shots.every(({ until }, i) => until > (shots[i - 1]?.until || 0)));
+for (const event of ['finish', 'interrupt', 'summon', 'heart', 'bat']) {
+  assert.equal(story(event).rage, 20);
 }
-assert.equal(visit.rage, 0);
-assert.equal(spells.size, 21);
-assert.equal(voices.size, 20);
+assert.equal(story('credits').rage, 0);
+// The twentieth interruption now cuts straight to black.
+assert.deepEqual([...clips], ['wrath-silence.rgba.mp4']);
 assert.equal(curses.size, 19);
 assert.equal(story('summon').film.id, 'little-shit');
 assert.equal(story('summon').film.id, 'code');
@@ -68,6 +64,5 @@ story('interrupt');
 story('interrupt');
 assert.equal(story('finish').rage, 1);
 assert.equal(story('finish').rage, 0);
-assert.equal(clips.size, 0);
 assert.equal(Object.keys(mouth).length, 20);
-console.log('64 Countess encounters, escalation, recovery and offline cue coverage passed.');
+console.log('Countess encounters, escalation, recovery and offline cue coverage passed.');

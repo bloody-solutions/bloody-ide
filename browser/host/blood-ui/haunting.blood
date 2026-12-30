@@ -106,33 +106,34 @@ priv fn curses() -> Vec<str> {
     ]
 }
 
-/// The threshold and the twenty encounters that follow it. Voice indexes
-/// point into retaliation, so captions always match the original recordings.
-struct Encounter { relic: str, threat: str, voice: u64, cue: str, monster: u64 }
+/// Twenty edits timed in milliseconds against the 36-second stereo master.
+/// The world goes dark between takes. One uninterrupted clock drives every
+/// cut, including when the user has muted the soundtrack.
+@derive(std.Json)
+struct Shot { scene: str, until: u64 }
 
-priv fn procession() -> Vec<Encounter> {
+priv fn night() -> Vec<Shot> {
     [
-        Encounter { relic: "chalice", threat: "Rise, my dead. Drag this fucker down.", voice: 19u64, cue: "inferno", monster: 1u64 },
-        Encounter { relic: "skull", threat: "Did you hear that, little shit? I told them where to dig.", voice: 0u64, cue: "twigs", monster: 2u64 },
-        Encounter { relic: "key", threat: "Knock again, arsehole. Something will answer.", voice: 1u64, cue: "door", monster: 1u64 },
-        Encounter { relic: "heart", threat: "Now hold your breath, you nosy little bastard. Listen.", voice: 7u64, cue: "gasp", monster: 0u64 },
-        Encounter { relic: "chalice", threat: "That rustling isn't the wind. It's your fucking funeral march.", voice: 6u64, cue: "twigs", monster: 2u64 },
-        Encounter { relic: "key", threat: "You woke the whole graveyard, you stupid prick.", voice: 4u64, cue: "inferno", monster: 1u64 },
-        Encounter { relic: "skull", threat: "Keep running, vermin. I'll turn the path back on itself.", voice: 14u64, cue: "twigs", monster: 3u64 },
-        Encounter { relic: "heart", threat: "Hear that second pulse? It'll stop when I say so.", voice: 8u64, cue: "gasp", monster: 0u64 },
-        Encounter { relic: "key", threat: "I'll let the blind one hunt you by the sound of your teeth.", voice: 5u64, cue: "twigs", monster: 3u64 },
-        Encounter { relic: "chalice", threat: "That stain was the last bastard who tried to leave.", voice: 2u64, cue: "rupture", monster: 2u64 },
-        Encounter { relic: "skull", threat: "Look up, shithead. I'll hang you beside him.", voice: 3u64, cue: "door", monster: 3u64 },
-        Encounter { relic: "heart", threat: "I'll take that twitching finger. Then I'll take the hand.", voice: 10u64, cue: "rupture", monster: 4u64 },
-        Encounter { relic: "chalice", threat: "You mouthy little fuck. I'll feed your tongue to the choir.", voice: 11u64, cue: "gasp", monster: 2u64 },
-        Encounter { relic: "key", threat: "I'll string your teeth round his neck, one by bloody one.", voice: 12u64, cue: "twigs", monster: 4u64 },
-        Encounter { relic: "skull", threat: "Pray louder, you gutless bastard. I'll tear the prayer out.", voice: 13u64, cue: "door", monster: 3u64 },
-        Encounter { relic: "chalice", threat: "That knocking is inside your ribs. I gave them the key.", voice: 9u64, cue: "door", monster: 5u64 },
-        Encounter { relic: "heart", threat: "I want your heart still kicking when I pass the cup.", voice: 15u64, cue: "rupture", monster: 4u64 },
-        Encounter { relic: "key", threat: "I'll stitch your filthy hands to the thing behind you.", voice: 16u64, cue: "twigs", monster: 5u64 },
-        Encounter { relic: "skull", threat: "Your grave's too small, motherfucker. I'll make you fit.", voice: 17u64, cue: "rupture", monster: 4u64 },
-        Encounter { relic: "heart", threat: "I'll turn you inside out and make the dead wear you.", voice: 18u64, cue: "gasp", monster: 5u64 },
-        Encounter { relic: "heart", threat: "Crush it, you miserable fuck. I'll raise you every night and start again.", voice: 19u64, cue: "inferno", monster: 5u64 }
+        Shot { scene: "black", until: 3800u64 },
+        Shot { scene: "search", until: 4850u64 },
+        Shot { scene: "far", until: 7210u64 },
+        Shot { scene: "black", until: 8690u64 },
+        Shot { scene: "turn", until: 9950u64 },
+        Shot { scene: "black", until: 10980u64 },
+        Shot { scene: "near", until: 13580u64 },
+        Shot { scene: "black", until: 14200u64 },
+        Shot { scene: "rush", until: 14920u64 },
+        Shot { scene: "black", until: 17160u64 },
+        Shot { scene: "run", until: 20700u64 },
+        Shot { scene: "black", until: 21300u64 },
+        Shot { scene: "watch", until: 24150u64 },
+        Shot { scene: "grab", until: 24760u64 },
+        Shot { scene: "black", until: 27000u64 },
+        Shot { scene: "breath", until: 29800u64 },
+        Shot { scene: "black", until: 31700u64 },
+        Shot { scene: "strike", until: 32040u64 },
+        Shot { scene: "scream", until: 33400u64 },
+        Shot { scene: "black", until: 36000u64 }
     ]
 }
 
@@ -167,9 +168,7 @@ struct Haunting {
     bats: u64
     provoked: bool
     rage: u64
-    relic: str
-    cue: str
-    monster: u64
+    shots: Vec<Shot>
     curse: str
     film: Line
     portrait: Line
@@ -179,35 +178,23 @@ priv fn counter(mut wire: web.WireIn) -> u64 {
     std.text.parse_u64(read(mut wire)) ?? 0u64
 }
 
-/// The castle burns on the twentieth interruption. While the dead are
-/// present, only the visible relic advances the story. The final heart
-/// breaks the curse and restores the ordinary castle.
+/// Only the end of the film releases the castle. A stale portrait callback
+/// or repeated keystroke must never start a second copy.
 priv fn haunting(mut wire: web.WireIn) -> str {
     let event = read(mut wire)
     let visits = counter(mut wire)
     let bats = counter(mut wire)
     let provoked = flag(mut wire)
-    let level = std.num.min(counter(mut wire), 40u64)
+    let level = std.num.min(counter(mut wire), 20u64)
     let state = Haunting {
-        visits, bats, provoked, rage: level, relic: "", cue: "", monster: 0u64,
+        visits, bats, provoked, rage: level, shots: [],
         curse: "", film: line("", ""), portrait: line("", "")
     }
-    if level >= 20u64 || (level == 19u64 && event == "interrupt") {
-        let steps = procession()
-        if level == 19u64 {
-            state.rage = 20u64
-        } else if event == steps[level - 20u64].relic {
-            state.rage = if level == 40u64 { 0u64 } else { level + 1u64 }
-        }
-        if state.rage > 0u64 {
-            let step = steps[state.rage - 20u64].clone()
-            state.relic = step.relic.clone()
-            state.cue = step.cue.clone()
-            state.monster = step.monster
-            state.curse = step.threat.clone()
-            state.film = retaliation()[step.voice].clone()
-            state.portrait = state.film.clone()
-        }
+    if level == 20u64 {
+        if event == "credits" { state.rage = 0u64 }
+    } else if level == 19u64 && event == "interrupt" {
+        state.rage = 20u64
+        state.shots = night()
     } else if event == "interrupt" {
         state.rage += 1u64
         state.curse = curses()[state.rage - 1u64].clone()
