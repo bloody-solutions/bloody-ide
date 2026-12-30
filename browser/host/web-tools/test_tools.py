@@ -1,4 +1,4 @@
-"""Loopback and command integration tests. No compiler or network installation needed."""
+"""Verify the release kit and exercise its Blood server when BLOIDE_LAUNCHER is set."""
 
 import base64
 from contextlib import closing
@@ -6,6 +6,7 @@ import http.client
 import io
 import json
 from pathlib import Path
+import os
 import tempfile
 import threading
 import time
@@ -13,7 +14,8 @@ import unittest
 from urllib.parse import urlsplit
 import zipfile
 
-from bloide_web import Builder, Server
+from launcher_client import Client
+from package import package
 
 # A stand-in for the command-line boundary, not a simulator of the Blood language.
 CLI = r'''#!/usr/bin/env python3
@@ -87,6 +89,25 @@ TARGET = {"path": "counter.wasm", "entry": "counter.bw_call"}
 SOURCE = "examples/counter/source.blood"
 
 
+class TestDistribution(unittest.TestCase):
+    def test_native_kit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "index.html").write_text("Bloide")
+            (root / "blood-compiler.wasm.gz").write_bytes(b"compiler")
+            with zipfile.ZipFile(package(root)) as kit:
+                self.assertIsNone(kit.testzip())
+                self.assertEqual(len(kit.namelist()), len(set(kit.namelist())))
+                self.assertFalse(any(name.endswith(".py") for name in kit.namelist()))
+                self.assertEqual(kit.read("Bloide.html"), b"Bloide")
+                self.assertEqual(kit.read("blood-compiler.wasm.gz"), b"compiler")
+                self.assertIn(b'members: ["launcher",', kit.read("workspace.blood"))
+                self.assertIn(b'bloide.launcher.main', kit.read("launcher/package.blood"))
+                for item in (Path(__file__).parent / "launcher").glob("*.blood"):
+                    self.assertEqual(kit.read("launcher/" + item.name), item.read_bytes())
+
+
+@unittest.skipUnless(os.environ.get("BLOIDE_LAUNCHER"), "Set BLOIDE_LAUNCHER to the compiled binary")
 class TestTools(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -105,8 +126,8 @@ class TestTools(unittest.TestCase):
             file.write_text(text)
         blood = self.root / "blood"
         blood.chmod(0o700)
-        self.builder = Builder(self.root, blood, 5)
-        self.addCleanup(self.builder.stop)
+        self.builder = Client(self.root, blood, 2)
+        self.addCleanup(self.builder.close)
 
     def test_build(self):
         result = self.builder.request({
@@ -160,6 +181,18 @@ class TestTools(unittest.TestCase):
                 conn.connect()
             self.assertFalse(self.builder.request({"mode": "sync", "files": []})["ok"])
 
+    def test_paths_and_names(self):
+        for path in ("../escape", "/absolute", "folder/../file", "target/data", ".git/config",
+                     "C:/file", "examples//file", "examples/NUL.txt", "a\\b", "foo..", "name "):
+            self.assertFalse(self.builder.request({"mode": "check", "files": [{"path": path, "text": ""}]})["ok"])
+        self.assertFalse(self.builder.request({"mode": "check", "files": [
+            {"path": "main.blood", "text": ""}, {"path": "MAIN.blood", "text": ""}]})["ok"])
+        for entry in ("a.1", "x..y", "", "2x", "foo()"):
+            self.assertFalse(self.builder.request({"mode": "serve", "entry": entry})["ok"])
+        symlink = self.root / "pkg" / "web" / "extra.blood"
+        symlink.symlink_to(self.root / "Bloide.html")
+        self.assertFalse(self.builder.request({"mode": "check"})["ok"])
+
     def test_failed_calls(self):
         for item in ({"mode": "run"}, {"mode": "build", "targets": []},
                      {"mode": "check", "files": [{"path": "../bad", "text": ""}]},
@@ -168,7 +201,6 @@ class TestTools(unittest.TestCase):
                      {"mode": "build", "targets": [dict(TARGET, path="../bad.wasm")]},
                      {"mode": "build", "targets": [dict(TARGET, entry="error.main")]}):
             self.assertFalse(self.builder.request(item)["ok"], item)
-        self.builder.timeout = .15
         result = self.builder.request({"mode": "serve", "entry": "timeout.main"})
         self.assertIn("timed out", result["message"])
 
@@ -185,10 +217,7 @@ class TestTools(unittest.TestCase):
         self.assertEqual(replies[0]["message"], "Build stopped.")
 
     def test_local_api(self):
-        server = Server(self.builder)
-        self.addCleanup(server.server_close)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.shutdown)
+        server = self.builder
 
         def request(path, data=None, **headers):
             with closing(http.client.HTTPConnection(server.authority, timeout=2)) as conn:
@@ -206,6 +235,14 @@ class TestTools(unittest.TestCase):
         for k, v in (("Host", "elsewhere"), ("Origin", "https://other.invalid"), ("X-Bloide-Web", "")):
             self.assertEqual(request("/build", {"mode": "check"}, **{**args, k: v})[0], 403)
             self.assertEqual(request("/project", {}, **{**args, k: v})[0], 403)
+        with closing(http.client.HTTPConnection(server.authority, timeout=2)) as conn:
+            conn.putrequest("POST", "/build")
+            for key, value in args.items():
+                conn.putheader(key, value)
+            conn.putheader("X-Bloide-Web", server.token)
+            conn.putheader("Content-Length", "2")
+            conn.endheaders(b"{}")
+            self.assertEqual(conn.getresponse().status, 403)
         self.assertIsNone(json.loads(request("/project", {}, **args)[1])["project"])
         payload = {"name": "web", "files": [{"path": SOURCE, "text": "edited"}]}
         (self.root / "Bloide-project.json").write_text(json.dumps(payload))

@@ -1,0 +1,205 @@
+namespace chrome
+
+priv fn side_title(mut v: web.View<()>, title: str) {
+    v.div(class: "sideTitle") { v =>
+        v.text(title)
+        grow(mut v)
+        if title == "Explorer" {
+            button(mut v, "new", "FilePlus", "New file")
+            button(mut v, "openFolder", "FolderPlus", "Open folder")
+            button(mut v, "collapse", "ChevronsDownUp", "Collapse folders")
+        }
+    }
+}
+
+priv fn side_panel(mut wire: web.WireIn) -> str {
+    let pane = read(mut wire)
+    web.render_html { v =>
+        if pane == "search" {
+            let query = read(mut wire)
+            let scope = read(mut wire)
+            side_title(mut v, "Search")
+            v.div(id: "searchBox") { v =>
+                v.el("input", id: "searchText", label: "Search files") { v =>
+                    v.attr("placeholder", "Search files")
+                    v.attr("value", query)
+                }
+                button(mut v, "case", "CaseSensitive", "Match case", 19u32)
+            }
+            if !scope.is_empty() {
+                v.el("button", id: "scope", title: "Search the whole project") { v =>
+                    v.attr("data-act", "clearScope")
+                    icon(mut v, "Folder", 14u32)
+                    v.span { v => v.text(scope) }
+                    icon(mut v, "X", 13u32)
+                }
+            }
+            v.leaf("div", id: "matches", class: "scroll")
+        } else if pane == "snips" {
+            side_title(mut v, "Snippets")
+            v.div(class: "scroll") { v =>
+                let i: u64 = 0u64
+                while wire.remaining() >= 4u64 {
+                    let name = read(mut wire)
+                    let detail = read(mut wire)
+                    let code = read(mut wire)
+                    v.el("button", class: "snippet", title: code) { v =>
+                        v.attr("data-snippet", "${i}")
+                        icon(mut v, "Braces", 15u32, "sym")
+                        v.span { v => v.text(detail) }
+                        v.code { v => v.text(name) }
+                    }
+                    i += 1u64
+                }
+            }
+        } else {
+            side_title(mut v, "Explorer")
+            v.leaf("div", class: "scroll", id: "tree")
+            v.div(class: "watch") { v =>
+                v.div(class: "relic") { v =>
+                    v.el("button", id: "altar") { v => v.attr("type", "button") }
+                }
+            }
+        }
+    }
+}
+
+priv fn outline(mut wire: web.WireIn) -> str {
+    let folded = flag(mut wire)
+    web.render_html { v =>
+        v.el("button", class: "section") { v =>
+            v.attr("data-act", "outline")
+            v.aria(.Expanded(!folded))
+            icon(mut v, if folded { "ChevronRight" } else { "ChevronDown" }, 15u32)
+            v.text("Outline")
+        }
+        if !folded { v.div(class: "scroll") { v => v.leaf("div") } }
+    }
+}
+
+priv fn folder(mut v: web.View<()>, path: str, level: str, expanded: bool, project: str) {
+    let root = path.is_empty()
+    let cls = if root { "node root" } else { "node folder" }
+    v.el("button", class: cls) { v =>
+        v.attr("style", "--level:${level}")
+        v.attr("data-dir", path)
+        v.aria(.Expanded(expanded))
+        icon(mut v, if expanded { "ChevronDown" } else { "ChevronRight" }, 15u32, "chev")
+        if !root {
+            icon(mut v, if expanded { "FolderOpen" } else { "Folder" }, 17u32,
+                if path == "src" { "srcFolder" } else { "testFolder" })
+        }
+        v.span { v => if root { v.text(project) } else { v.text(base(path)) } }
+    }
+}
+
+priv fn file_row(mut v: web.View<()>, path: str, level: str, index: str, active: bool) {
+    let cls = if active { "node file active" } else { "node file" }
+    v.div(class: cls) { v =>
+        v.attr("style", "--level:${level}")
+        v.el("button", title: path) { v =>
+            v.attr("data-file", index)
+            file_icon(mut v, path)
+            v.span { v => v.text(base(path)) }
+        }
+        v.el("button", class: "context", label: "File actions", title: "File actions") { v =>
+            v.attr("data-more", index)
+            icon(mut v, "Ellipsis")
+        }
+    }
+}
+
+priv fn tree(mut wire: web.WireIn) -> str {
+    let project = read(mut wire)
+    let selected = read(mut wire)
+    web.render_html { v =>
+        while wire.remaining() >= 4u64 {
+            let path = read(mut wire)
+            let depth = read(mut wire)
+            let index = read(mut wire)
+            if index.is_empty() {
+                folder(mut v, path, depth, flag(mut wire), project)
+            } else {
+                file_row(mut v, path, depth, index, path == selected)
+            }
+        }
+    }
+}
+
+priv fn problems(mut wire: web.WireIn) -> str {
+    let kind = read(mut wire)
+    let count = read(mut wire)
+    web.render_html { v =>
+        v.div(class: "section") { v =>
+            v.text("Problems ")
+            v.span(class: "count") { v => v.text(count) }
+            grow(mut v)
+            button(mut v, "issues", "X", "Close problems")
+        }
+        if count == "0" {
+            v.p(class: "caption") { v =>
+                if kind == "Syntax" { v.text("No syntax errors in this file.") }
+                else if kind == "Brackets" { v.text("No unmatched brackets.") }
+                else { v.text("Syntax checks unavailable for this file.") }
+            }
+        }
+        let i: u64 = 0u64
+        while wire.remaining() >= 4u64 {
+            let path = read(mut wire)
+            let line = read(mut wire)
+            let message = read(mut wire)
+            v.el("button", class: "diagnostic") { v =>
+                v.attr("data-issue", "${i}")
+                icon(mut v, "CircleX", 15u32, "warning")
+                v.el("strong") { v =>
+                    if path.is_empty() { v.text("Line ") } else { v.text(path); v.text(":") }
+                    v.text(line)
+                }
+                v.span { v => v.text(message) }
+            }
+            i += 1u64
+        }
+    }
+}
+
+priv fn matches(mut wire: web.WireIn) -> str {
+    let searching = flag(mut wire)
+    let usage = flag(mut wire)
+    let count = read(mut wire)
+    let scope = read(mut wire)
+    let files = read(mut wire)
+    web.render_html { v =>
+        v.p(class: "caption") { v =>
+            if searching {
+                if count == "500" { v.text("First 500 results") }
+                else {
+                    v.text(count)
+                    v.text(if usage { " usage" } else { " result" })
+                    if count != "1" { v.text("s") }
+                }
+            } else if !scope.is_empty() { v.text("Search in ${scope}") }
+            else { v.text("Search across ${files} files") }
+        }
+        let i: u64 = 0u64
+        while wire.remaining() >= 4u64 {
+            let path = read(mut wire)
+            let row = read(mut wire)
+            let prefix = read(mut wire)
+            let hit = read(mut wire)
+            let suffix_text = read(mut wire)
+            if !path.is_empty() {
+                v.div(class: "matchFile") { v => file_icon(mut v, path); v.text(path) }
+            }
+            v.el("button", class: "hit") { v =>
+                v.attr("data-hit", "${i}")
+                v.el("small") { v => v.text(row) }
+                v.span { v =>
+                    v.text(prefix)
+                    v.el("mark") { v => v.text(hit) }
+                    v.text(suffix_text)
+                }
+            }
+            i += 1u64
+        }
+    }
+}

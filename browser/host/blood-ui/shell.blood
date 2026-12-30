@@ -1,0 +1,251 @@
+namespace chrome
+
+/// SVG paths are compile-time assets. The key selects a constant, never raw
+/// project data. Use typed view attributes for all user-controlled values.
+priv fn icon(mut v: web.View<()>, key: str, size: u32 = 16u32, style: str = "") {
+    v.el("svg", class: style, decorative: true) { v =>
+        v.attr("xmlns", "http://www.w3.org/2000/svg")
+        v.attr("viewBox", "0 0 24 24")
+        v.attr("width", "${size}")
+        v.attr("height", "${size}")
+        v.attr("fill", "none")
+        v.attr("stroke", "currentColor")
+        v.attr("stroke-width", "1.7")
+        v.attr("stroke-linecap", "round")
+        v.attr("stroke-linejoin", "round")
+        v.html(web.Html.trusted(glyph(key)))
+    }
+}
+
+priv fn emblem(mut v: web.View<()>, action: str) {
+    v.el("svg", class: "sigil", decorative: true) { v =>
+        v.attr("viewBox", "0 0 24 24")
+        v.attr("fill", "none")
+        v.attr("stroke", "currentColor")
+        v.attr("stroke-width", "1.45")
+        v.attr("stroke-linecap", "round")
+        v.attr("stroke-linejoin", "round")
+        v.html(web.Html.trusted(sigil(action)))
+    }
+}
+
+priv fn activity(mut v: web.View<()>, action: str, key: str, label: str, size: u32) {
+    v.el("button", class: "ico", title: label, label: label) { v =>
+        v.attr("data-act", action)
+        icon(mut v, key, size)
+        emblem(mut v, action)
+    }
+}
+
+priv fn welcome_action(mut v: web.View<()>, action: str, label: str, keys: str) {
+    v.el("button") { v =>
+        v.attr("data-act", action)
+        emblem(mut v, if action == "quick" { "search" } else { action })
+        v.text(label)
+        v.el("kbd", decorative: true) { v => v.text(keys) }
+    }
+}
+
+priv fn button(mut v: web.View<()>, action: str, glyph: str, label: str, size: u32 = 16u32) {
+    v.el("button", class: "ico", title: label, label: label) { v =>
+        v.attr("data-act", action)
+        icon(mut v, glyph, size)
+    }
+}
+
+priv fn grow(mut v: web.View<()>) { v.leaf("div", class: "grow") }
+
+priv fn brand(mut v: web.View<()>, pulse: bool) {
+    v.div(class: "brand", title: if pulse { "Bloide | Blood editor" } else { "" }) { v =>
+        if pulse {
+            v.el("button", id: "heartbeat") { v =>
+                v.attr("type", "button")
+                v.leaf("span", decorative: true)
+            }
+        }
+        v.html(web.Html.trusted("<svg viewBox=\"0 0 24 32\" width=\"21\" height=\"28\" aria-hidden=\"true\"><path fill=\"currentColor\" d=\"M10.9 1.4a1.27 1.27 0 0 1 2.2 0L22 16.3a11.5 11.5 0 1 1-20 0Z\"/></svg>"))
+        v.text("Bloide")
+    }
+}
+
+priv fn heading(mut v: web.View<()>, name: str) {
+    v.el("button") { v =>
+        v.attr("data-act", name)
+        v.attr("aria-controls", "pop")
+        v.aria(.Expanded(false))
+        v.text(name)
+    }
+}
+
+priv fn tools(mut v: web.View<()>) {
+    v.div(class: "tools") { v =>
+        v.el("button", class: "open") { v =>
+            v.attr("data-act", "open")
+            icon(mut v, "FolderOpen")
+            v.span { v => v.text("Open") }
+        }
+        v.div(class: "savegroup") { v =>
+            v.el("button", title: "Save locally (Ctrl+S)") { v =>
+                v.attr("data-act", "save")
+                icon(mut v, "Save")
+                v.text("Save")
+            }
+            v.el("button", title: "More save options", label: "More save options") { v =>
+                v.attr("data-act", "saveOptions")
+                icon(mut v, "ChevronDown")
+            }
+        }
+        v.div(class: "run-group") { v =>
+            v.el("button", id: "run-now", title: "Run project (Ctrl+F5)") { v =>
+                v.attr("data-act", "run")
+                icon(mut v, "Play")
+                v.span { v => v.text("Run") }
+            }
+            v.el("button", title: "Run options", label: "Run options") { v =>
+                v.attr("data-act", "runMenu")
+                icon(mut v, "ChevronDown")
+            }
+        }
+        v.el("button", id: "debug-now", title: "Start debugging (F5)", label: "Debug") { v =>
+            v.attr("data-act", "debug")
+            icon(mut v, "Bug")
+            v.span { v => v.text("Debug") }
+        }
+    }
+}
+
+priv fn top_bar(mut v: web.View<()>) {
+    v.header { v =>
+        v.leaf("span", class: "rivulet", decorative: true)
+        v.el("button", class: "phoneMenu", label: "File menu") { v =>
+            v.attr("data-act", "File")
+            icon(mut v, "Menu", 18u32)
+        }
+        brand(mut v, true)
+        v.div(id: "menubar") { v =>
+            heading(mut v, "File")
+            heading(mut v, "Edit")
+            heading(mut v, "View")
+            heading(mut v, "Help")
+        }
+        v.el("button", id: "quick") { v =>
+            v.attr("data-act", "quick")
+            icon(mut v, "Search")
+            v.span { v => v.text("Go to file...") }
+            v.el("kbd") { v => v.text("Ctrl P") }
+        }
+        tools(mut v)
+    }
+}
+
+priv fn rail(mut v: web.View<()>) {
+    v.nav(id: "rail", label: "Activity") { v =>
+        activity(mut v, "files", "Files", "Explorer (Ctrl+Shift+E)", 22u32)
+        activity(mut v, "search", "Search", "Search files (Ctrl+Shift+F)", 22u32)
+        activity(mut v, "snips", "Braces", "Blood snippets", 22u32)
+        activity(mut v, "issues", "CircleAlert", "Problems (Ctrl+Shift+M)", 22u32)
+        activity(mut v, "terminal", "SquareTerminal", "Terminal (Ctrl+`)", 22u32)
+        grow(mut v)
+        activity(mut v, "help", "BookOpen", "Shortcuts and help", 21u32)
+        activity(mut v, "settings", "Settings", "Editor settings", 22u32)
+    }
+}
+
+priv fn welcome(mut v: web.View<()>) {
+    v.div(id: "empty", hidden: true) { v =>
+        v.div(class: "citadel") { v =>
+            for i in 1..4 {
+                let name = "Bat ${i}"
+                v.el("button", class: "bat", label: name) { v =>
+                    v.attr("type", "button")
+                    v.leaf("i")
+                }
+            }
+            for _i in 0..4 { v.leaf("i", class: "flame") }
+            v.el("button", class: "castle-hit", label: "Haunted castle") { v => v.attr("type", "button") }
+            v.leaf("span", class: "taunt", role: "status")
+        }
+        brand(mut v, false)
+        welcome_action(mut v, "new", "New file", "Ctrl Alt N")
+        welcome_action(mut v, "open", "Open file", "Ctrl O")
+        welcome_action(mut v, "quick", "Go to file", "Ctrl P")
+    }
+}
+
+priv fn terminal(mut v: web.View<()>) {
+    v.section(id: "terminal", hidden: true, label: "Terminal and debugger") { v =>
+        v.div(id: "split-output", role: "separator", label: "Resize terminal") { v =>
+            v.attr("aria-orientation", "horizontal")
+        }
+        v.div(class: "term-bar") { v =>
+            v.span(class: "term-title") { v => icon(mut v, "SquareTerminal"); v.text("Terminal") }
+            v.span(id: "run-state", role: "status") { v => v.text("Ready") }
+            grow(mut v)
+            v.div(id: "debug-commands") { v => debug_controls(mut v) }
+            v.leaf("div", id: "console-tools")
+        }
+        v.div(class: "term-body") { v =>
+            v.div(id: "console-stream") { v =>
+                v.leaf("div", id: "output", role: "log", tab: .Yes, label: "Program output")
+                v.el("form", id: "console-entry", hidden: true) { v =>
+                    v.span { v => v.text("❯") }
+                    v.el("input", id: "stdin", label: "Program input") { v =>
+                        v.attr("placeholder", "Send input to program")
+                        v.attr("autocomplete", "off")
+                        v.attr("spellcheck", "false")
+                    }
+                    v.el("button", label: "Send input", title: "Send input") { v =>
+                        v.attr("type", "submit")
+                        icon(mut v, "SendHorizontal")
+                    }
+                }
+            }
+            v.leaf("div", id: "inspector", hidden: true)
+        }
+    }
+}
+
+priv fn workspace(mut v: web.View<()>) {
+    v.div(id: "space") { v =>
+        rail(mut v)
+        v.aside { v =>
+            v.leaf("div", id: "side")
+            v.leaf("div", id: "outline")
+            v.leaf("div", id: "resize")
+        }
+        v.main { v =>
+            v.div(id: "tabrow") { v =>
+                v.leaf("div", id: "tabs")
+                v.leaf("div", id: "tabTools")
+            }
+            v.leaf("div", id: "crumbs")
+            v.section(id: "surface") { v =>
+                v.div(id: "flight", decorative: true) { v => v.leaf("i"); v.leaf("i") }
+                v.leaf("div", id: "editor")
+                v.div(id: "minimap") { v => v.leaf("canvas"); v.leaf("div", id: "window") }
+                preview_panel(mut v)
+            }
+            welcome(mut v)
+            v.leaf("div", id: "problems", hidden: true)
+            terminal(mut v)
+        }
+    }
+}
+
+priv fn shell(mut v: web.View<()>) {
+    top_bar(mut v)
+    workspace(mut v)
+    v.footer { v => v.leaf("div", id: "status"); v.leaf("div", id: "location") }
+    v.leaf("div", id: "pop", hidden: true)
+    v.leaf("dialog", id: "modal")
+    v.leaf("div", id: "toast", role: "status", hidden: true)
+    v.el("input", id: "openfiles", hidden: true) { v =>
+        v.attr("type", "file")
+        v.attr("multiple", "")
+    }
+    v.el("input", id: "openfolder", hidden: true) { v =>
+        v.attr("type", "file")
+        v.attr("multiple", "")
+        v.attr("webkitdirectory", "")
+    }
+}

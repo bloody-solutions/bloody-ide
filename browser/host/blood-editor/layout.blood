@@ -1,0 +1,64 @@
+// The browser supplies geometry in rows. Blood chooses the window, maps history
+// positions, and decides indentation and pairing independently of DOM events.
+namespace editor
+
+@export("doc_window")
+pub fn window(lines: u32, top: u32, height: u32, wrap: u32) -> u64 {
+    let first = 0u32
+    let end = lines
+    if lines > 160u32 && wrap == 0u32 {
+        if top > 12u32 { first = top - 12u32 }
+        end = std.num.min(lines, top + height + 12u32)
+    }
+    (first.to_u64() << 32u64) | end.to_u64()
+}
+
+@export("doc_map_position")
+pub fn map_position(pos: u32, start: u32, end: u32, length: u32, after: u32) -> u32 {
+    if pos < start || (pos == start && after == 0u32) { return pos }
+    if pos >= end { return pos - (end - start) + length }
+    if after == 0u32 { start } else { start + length }
+}
+
+fn closing(ch: u32) -> u32 {
+    match ch {
+        40u32 => 41u32,
+        91u32 => 93u32,
+        123u32 => 125u32,
+        34u32 => 34u32,
+        39u32 => 39u32,
+        96u32 => 96u32,
+        _ => 0u32,
+    }
+}
+
+// Encode the number of spaces and whether a second line is required.
+fn indentation(left: u32, right: u32, spaces: u32, step: u32) -> u32 {
+    let wants_indent = left == 40u32 || left == 91u32 || left == 123u32
+    if wants_indent {
+        return (spaces + step) * 2u32 + (if closing(left) == right { 1u32 } else { 0u32 })
+    }
+    if right == 41u32 || right == 93u32 || right == 125u32 {
+        return (spaces - std.num.min(step, spaces)) * 2u32
+    }
+    spaces * 2u32
+}
+
+// A negative result skips a closer that is already at the caret. Zero
+// inserts only the typed unit, positive results supply the paired closer.
+@export("doc_pair_action")
+pub fn pair_action(ch: u32, prev: u32, next: u32, selected: bool) -> i32 {
+    if !selected && next == ch {
+        if ch == 41u32 || ch == 93u32 || ch == 125u32 || ch == 34u32 || ch == 39u32 || ch == 96u32 {
+            return -1i32
+        }
+    }
+    let pair = closing(ch)
+    if pair == 0u32 { return 0i32 }
+    if pair == ch && (prev == 92u32 || category(prev) == 1u32) { return 0i32 }
+    if selected || next == 0u32 || category(next) == 0u32 ||
+       next == 41u32 || next == 93u32 || next == 125u32 || next == 44u32 || next == 59u32 || next == 62u32 {
+        return pair.to_i32()
+    }
+    0i32
+}

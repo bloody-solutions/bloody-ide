@@ -1,0 +1,152 @@
+namespace chrome
+
+priv fn toggle(mut v: web.View<()>, key: str, label: str, checked: bool) {
+    v.label { v =>
+        v.text(label)
+        v.el("input") { v =>
+            v.attr("type", "checkbox")
+            v.attr("data-pref", key)
+            if checked { v.attr("checked", "") }
+        }
+    }
+}
+
+priv fn option(mut v: web.View<()>, key: str, name: str, selected: str) {
+    v.el("option") { v =>
+        v.attr("value", key)
+        if key == selected { v.attr("selected", "") }
+        v.text(name)
+    }
+}
+
+priv fn settings(mut wire: web.WireIn) -> str {
+    let colour = read(mut wire)
+    let font = read(mut wire)
+    let indent = read(mut wire)
+    web.render_html { v =>
+        v.div(class: "options") { v =>
+            v.label { v =>
+                v.text("Theme")
+                v.el("select") { v =>
+                    v.attr("data-pref", "colour")
+                    option(mut v, "blood dracula", "Blood Dracula", colour)
+                    option(mut v, "blood", "Blood", colour)
+                    option(mut v, "light", "Light", colour)
+                }
+            }
+            v.label { v =>
+                v.text("Font size")
+                v.el("select") { v =>
+                    v.attr("data-pref", "font")
+                    for i in 10..37 {
+                        let size = "${i}"
+                        option(mut v, size, size, font)
+                    }
+                }
+            }
+            v.label { v =>
+                v.text("Indent size")
+                v.el("select") { v =>
+                    v.attr("data-pref", "indent")
+                    option(mut v, "2", "2", indent)
+                    option(mut v, "4", "4", indent)
+                    option(mut v, "8", "8", indent)
+                }
+            }
+            toggle(mut v, "formatOnSave", "Format on save", flag(mut wire))
+            toggle(mut v, "lines", "Line numbers", flag(mut wire))
+            toggle(mut v, "wrap", "Word wrap", flag(mut wire))
+            toggle(mut v, "minimap", "Minimap", flag(mut wire))
+            toggle(mut v, "motion", "Dracula animations", flag(mut wire))
+            toggle(mut v, "buttonSounds", "Dracula button sounds", flag(mut wire))
+        }
+        v.el("small") { v =>
+            v.text("Click the heart beside Bloide to toggle heartbeat sound in Blood Dracula. The minimap hides when lines wrap or space is limited.")
+        }
+    }
+}
+
+priv fn key(mut v: web.View<()>, label: str, keys: str) {
+    v.div { v =>
+        v.text(label)
+        v.el("kbd") { v => v.text(keys) }
+    }
+}
+
+priv fn help(mut v: web.View<()>) {
+    v.p { v =>
+        v.text("Bloide checks syntax as you type. Blood WASM checks types automatically after a short pause, without running your code. Press F8 to go to the next issue.")
+    }
+    v.div(class: "keys") { v =>
+        key(mut v, "Go to file", "Ctrl P")
+        key(mut v, "Go to symbol", "Ctrl Shift O")
+        key(mut v, "Go to line", "Ctrl G")
+        key(mut v, "Zoom in / out", "Ctrl + wheel down / up")
+        key(mut v, "Find and replace", "Ctrl F")
+        key(mut v, "Search files", "Ctrl Shift F")
+        key(mut v, "Comment line", "Ctrl /")
+        key(mut v, "Format document", "Shift Alt F")
+        key(mut v, "Format selection", "Ctrl Alt F")
+        key(mut v, "Run project", "Ctrl F5")
+        key(mut v, "Debug / continue", "F5")
+        key(mut v, "Stop", "Shift F5")
+        key(mut v, "Toggle breakpoint", "Line number or F9")
+        key(mut v, "Step over / into / out", "F10 / F11 / Shift F11")
+        key(mut v, "Toggle terminal", "Ctrl `")
+        key(mut v, "Suggest code", "Control Space")
+        key(mut v, "View description", "Hover or F1")
+        key(mut v, "Rename symbol", "F2")
+        key(mut v, "Symbol menu", "Right-click or Shift F10")
+        key(mut v, "Next / previous issue", "F8 / Shift F8")
+        key(mut v, "Go to definition", "Ctrl click a reference or F12")
+        key(mut v, "Find usages", "Ctrl click a declaration")
+        key(mut v, "Back / forward", "Alt ← / →")
+        key(mut v, "Reorder tabs", "Drag or Alt Shift ← / →")
+        key(mut v, "Close a tab", "Middle-click or Alt W")
+        key(mut v, "Select next match", "Ctrl D")
+        key(mut v, "Indent / outdent", "Tab / Shift Tab")
+        key(mut v, "Move line", "Alt ↑ / ↓")
+        key(mut v, "Save locally", "Ctrl S")
+    }
+    v.p { v =>
+        v.text("Save keeps your edits in this browser. Use Download file for a copy on disk or Export project as ZIP for all files.")
+    }
+    v.el("button", class: "link") { v =>
+        v.attr("data-act", "licences")
+        v.text("Open-source licences")
+    }
+}
+
+priv fn storage(mut wire: web.WireIn) -> str {
+    let available = flag(mut wire)
+    let saving = flag(mut wire)
+    web.render_html { v =>
+        if available {
+            icon(mut v, "HardDrive", 14u32)
+            v.text(if saving { "Saving locally..." } else { "Saved locally" })
+        } else {
+            icon(mut v, "TriangleAlert", 14u32)
+            v.text("Session only")
+        }
+    }
+}
+
+priv fn rename_list(mut wire: web.WireIn) -> str {
+    let summary = read(mut wire)
+    let warning = read(mut wire)
+    web.render_html { v =>
+        v.div(class: "rename-count") { v => v.text(summary) }
+        v.ul(class: "rename-files") { v =>
+            while wire.remaining() >= 4u64 {
+                let path = read(mut wire)
+                let count = read(mut wire)
+                v.li { v =>
+                    file_icon(mut v, path)
+                    v.span { v => v.text(path) }
+                    v.el("small") { v => v.text(count) }
+                }
+            }
+        }
+        if !warning.is_empty() { v.p(class: "warning", role: "note") { v => v.text(warning) } }
+    }
+}

@@ -1,6 +1,6 @@
 // Alternate marks for the Dracula rail and welcome actions. Use the same
 // buttons (and the same accessible names and commands) in every theme.
-const marks = {
+export const marks = {
   files: `<path d="M4.5 18H2V3h3V1.75h10V4M7 6h10l4 4v12H7zM16.5 6v4.5H21M10 13.5h8M10 16.5h4"/>
     <path class="ruby" d="M18 15.5l2 3-2 2-2-2z"/>`,
   search: `<circle cx="9.5" cy="9.5" r="7"/><path d="M5 10q0-5 5-5M14.5 14.5l2 2m.5-2-2.5 2.5m2-1 5 4-1.5 1.5-4-5"/>
@@ -18,23 +18,9 @@ const marks = {
   new: `<path d="M4 3h10l5.5 5.5V21H4zM14 3v6h5M8 14h7m-3.5-3v6"/>`,
   open: `<path d="M2 19V5h7l3 3h9v3M2 19l3-8h18l-3 8z"/><path class="ruby" d="M13.5 12l2 3-2 3-2-3z"/>`,
 };
-function mark(id) {
-  return `<svg class="sigil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${marks[id]}</svg>`;
-}
-export function installSigils(rail, welcome, shortcut) {
-  for (const button of rail.querySelectorAll('button'))
-    button.insertAdjacentHTML('beforeend', mark(button.dataset.act));
-  const keys = { new: 'Ctrl Alt N', open: 'Ctrl O', quick: 'Ctrl P' };
-  for (const button of welcome.querySelectorAll(':scope > button')) {
-    const id = button.dataset.act;
-    button.insertAdjacentHTML('afterbegin', mark(id === 'quick' ? 'search' : id));
-    button.insertAdjacentHTML('beforeend', `<kbd aria-hidden="true">${shortcut(keys[id])}</kbd>`);
-  }
-}
-
 // Both sets of paths live in the same 24-unit viewBox. Switching themes
 // leaves hit areas, keyboard focus and the responsive icon sizes unchanged.
-const ornaments = {
+export const ornaments = {
   ArrowLeft: `<path d="M5 12h15M10 5l-8 7 8 7-3-7z" fill="currentColor"/><path class="ruby" d="M19 8l3 4-3 4-3-4z"/>`,
   ArrowRight: `<path d="M19 12H4M14 5l8 7-8 7 3-7z" fill="currentColor"/><path class="ruby" d="M5 8l3 4-3 4-3-4z"/>`,
   PanelLeftClose: `<path d="M2 5l3-3h14l3 3v14l-3 3H5l-3-3zM9 2v20M17 8l-4 4 4 4"/><path class="ruby" d="M5.5 8l2 4-2 4-2-4z"/>`,
@@ -74,7 +60,3 @@ const ornaments = {
   X: `<path d="M4 4l16 16M20 4 4 20M3 7l4-4m10 0 4 4M3 17l4 4m10 0 4-4"/>
     <path class="ruby" d="M12 8l3 4-3 4-3-4z"/>`,
 };
-export function inlay(name, svg) {
-  const shape = ornaments[name];
-  return shape ? svg.replace('</svg>', '<g class="inlay">' + shape + '</g></svg>') : svg;
-}

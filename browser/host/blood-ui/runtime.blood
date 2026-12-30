@@ -1,0 +1,126 @@
+namespace chrome
+
+priv fn debug_controls(mut v: web.View<()>) {
+    v.el("button", title: "Continue (F5)", label: "Continue") { v =>
+        v.attr("data-act", "continueRun")
+        icon(mut v, "Play", 14u32)
+        v.span { v => v.text("Continue") }
+    }
+    button(mut v, "stepOver", "CornerDownRight", "Step over (F10)", 17u32)
+    button(mut v, "stepIn", "ArrowDownToLine", "Step into (F11)", 17u32)
+    button(mut v, "stepOut", "ArrowUpFromLine", "Step out (Shift+F11)", 17u32)
+}
+
+priv fn console_tools(mut wire: web.WireIn) -> str {
+    let active = flag(mut wire)
+    web.render_html { v =>
+        button(mut v, "restart", "RotateCw", if active { "Restart" } else { "Run again" })
+        if active { button(mut v, "stop", "Square", "Stop (Shift+F5)") }
+        button(mut v, "clearConsole", "Trash2", "Clear output")
+        button(mut v, "terminal", "X", "Hide terminal")
+    }
+}
+
+priv fn execution(mut wire: web.WireIn, debug: bool) -> str {
+    let active = flag(mut wire)
+    web.render_html { v =>
+        if debug {
+            icon(mut v, if active { "Play" } else { "Bug" })
+            v.span { v => v.text(if active { "Continue" } else { "Debug" }) }
+        } else {
+            icon(mut v, if active { "Square" } else { "Play" }, 15u32)
+            v.span { v => v.text(if active { "Stop" } else { "Run" }) }
+        }
+    }
+}
+
+priv fn inspector(mut wire: web.WireIn) -> str {
+    let selected = read(mut wire)
+    web.render_html { v =>
+        v.div(class: "call-stack") { v =>
+            v.h3 { v => v.text("Call stack") }
+            let i: u64 = 0u64
+            while wire.remaining() >= 4u64 {
+                let name = read(mut wire)
+                if name.is_empty() { break }
+                let path = read(mut wire)
+                let line = read(mut wire)
+                let label = "${path} · ${line}"
+                let cls = if selected == "${i}" { "frame selected" } else { "frame" }
+                v.el("button", class: cls, title: label) { v =>
+                    v.attr("data-frame", "${i}")
+                    v.span { v => v.text(name) }
+                    v.el("small") { v => v.text(base(path)); v.text(":${line}") }
+                }
+                i += 1u64
+            }
+        }
+        v.div(class: "locals") { v =>
+            v.h3 { v => v.text("Locals") }
+            if wire.remaining() == 0u64 { v.div(class: "no-locals") { v => v.text("No local values yet") } }
+            while wire.remaining() >= 4u64 {
+                let name = read(mut wire)
+                let val = read(mut wire)
+                v.div(class: "local-value") { v =>
+                    v.span { v => v.text(name) }
+                    v.code { v => v.text(val) }
+                }
+            }
+        }
+    }
+}
+
+priv fn runtime_help(mut wire: web.WireIn) -> str {
+    let native = flag(mut wire)
+    let wasm = flag(mut wire)
+    web.render_html { v =>
+        if native {
+            v.p { v => v.text("Run, Check and Test use the local Blood compiler. Debug builds a native executable with source locations and pause points. All commands work on a temporary copy of your workspace, including unsaved edits.") }
+        } else if wasm {
+            v.p { v =>
+                v.el("b") { v => v.text("Blood WASM") }
+                v.text(" runs the Blood 0.0.26 compiler and VM in this tab. Run, Check and Debug use the project entry point. Run tests compiles each test once, including seeded tests and properties. A failure shows the seed and replay token when available. All four share the bundled Blood standard library. APIs that need host files, sockets, processes or native libraries require native Blood, as do external packages.")
+            }
+            v.p { v => v.text("Interactive console input in Run and the explicit Run with interpreter command use the Bloide interpreter. Export produces a standalone WebAssembly module for a subset of Blood. The terminal identifies the active engine.") }
+        } else {
+            v.p { v => v.text("This browser build uses a limited interpreter. Open the Linux edition for the full compiler and native debugger.") }
+        }
+        v.p { v => v.text("Click a line number or press F9 to set a breakpoint. Start or continue with F5. With no breakpoint the debugger pauses on the first executable line. Step over with F10, into with F11 and out with Shift+F11.") }
+        v.p { v => v.text("Only run native projects you trust. They use your local permissions. Offline builds need your project dependencies available locally.") }
+    }
+}
+
+priv fn preview_panel(mut v: web.View<()>) {
+    v.section(id: "web-preview", label: "Live preview", hidden: true) { v =>
+        v.div(class: "web-bar") { v =>
+            icon(mut v, "PanelsTopLeft")
+            v.el("strong") { v => v.text("Preview") }
+            v.leaf("span", id: "web-status", role: "status")
+            grow(mut v)
+            button(mut v, "webDocs", "BookOpen", "Web documentation")
+            button(mut v, "restartWeb", "RotateCw", "Restart Web App")
+            button(mut v, "expandWeb", "Maximize", "Expand preview")
+            v.el("button", title: "Export site as ZIP") { v =>
+                v.attr("data-act", "exportSite")
+                icon(mut v, "Download", 15u32)
+                v.text("Export")
+            }
+            button(mut v, "closeWeb", "X", "Close preview")
+        }
+        v.leaf("div", id: "web-error", role: "alert", hidden: true)
+        v.div(id: "web-launch", hidden: true) { v =>
+            v.div { v =>
+                icon(mut v, "PanelsTopLeft", 25u32)
+                v.h2 { v => v.text("Blood Web Tools") }
+                v.leaf("p")
+                v.el("a", hidden: true) { v =>
+                    v.attr("target", "_blank")
+                    v.attr("rel", "noopener noreferrer")
+                    v.text("Open in browser")
+                }
+                v.el("button") { v => v.attr("data-act", "webTools"); v.text("Download tools with project") }
+                v.code { v => v.text("blood run bloide.launcher.main -- --trust-projects") }
+            }
+        }
+    }
+}

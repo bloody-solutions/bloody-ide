@@ -2,6 +2,14 @@
 
 [Open Bloide](https://natalie-o-perret.github.io/bloide/) to write and run Blood in the browser. The example calculates how long sunlight takes to reach each planet. Delete a row in `src/catalog.blood` to see the array length diagnostic, then undo the change and run the project.
 
+## How Bloide runs
+
+The browser loads the [blood-web interface](browser/host/blood-ui), [Blood editor](browser/host/blood-editor) and [formatter](browser/host/blood-format) as WebAssembly. The interface renders navigation, menus, editor tools, settings, diagnostics and the debugger with blood-web. Each tab has its own indexed text buffer and undo history. Use Ctrl+D to select the next occurrence, Alt+click for another caret, and Ctrl+F for search and replace. CodeMirror is no longer a dependency.
+
+The local [Web Tools launcher](browser/host/web-tools/launcher) is a native Blood program. From the extracted kit, start it with `blood run bloide.launcher.main -- --trust-projects` for projects you trust. It needs no Python installation.
+
+JavaScript still connects the browser to the modules, paints visible text, coordinates the project, implements language services and provides the optional interpreter and standalone subset exporter. The HTML, CSS and JavaScript grammars use Lezer. Python is used in repository tests and packaging.
+
 ## Build and test
 
 Run these commands from `projects/bloide` on Linux with Node.js 24, npm, Python 3.10+, Bash, gzip and sha256sum. The repository includes the Blood 0.0.26 WebAssembly compiler, parser, lexer, standard library and reference catalogue. The build reassembles the compiler and its sealed library components from `wasm-port/prebuilt/` and verifies the module before use. You can build the web editor without a native Blood installation.
@@ -25,6 +33,18 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
 Open [the local preview](http://127.0.0.1:8000/). Keep `index.html` beside its compressed compiler, `Bloide-Web.zip` and the MP4 clips. The [project workflow](../../.github/workflows/bloide-pages.yml) tests pull requests. After a merge to main, it sends the tested site to the [shared publisher](../../.github/workflows/publish-site.yml) for `site/bloide`. The main Pages workflow serves that branch at `/bloide/`.
+
+### Rebuild Blood modules
+
+The normal build uses the checked-in WebAssembly modules. To regenerate them, install Blood 0.0.26, Clang, wasm-ld and unzip, then run these commands after installing npm dependencies.
+
+```sh
+bash browser/host/blood-editor/build.sh
+bash browser/host/blood-format/build.sh
+bash browser/host/blood-ui/build.sh
+```
+
+For reproducible [document benchmarks](browser/host/blood-editor/README.md) keep the comparison packages in a separate directory. For an end-to-end comparison, supply the HTML files from the two Pages builds to `python3 browser/benchmark_editor.py old/index.html new/index.html`. This measures typing into a Blood file, including Playwright and a synchronous browser layout read, with a warm-up and alternating run order. It verifies the displayed line and the entire saved file. It excludes network and compiler downloads and does not measure screen presentation.
 
 ## Editing
 
@@ -94,7 +114,7 @@ Open a folder with an `index.html` at its root, or choose **View → Live previe
 
 ### Native builds
 
-Choose **Run → Download Web Tools + project** to include the current sources, or [download the blank kit](https://natalie-o-perret.github.io/bloide/Bloide-Web.zip). Extract it and follow [the Web Tools guide](browser/host/web-tools/WEB-TOOLS.md) for Blood 0.0.26, Python 3.10+, Clang and wasm-ld. Only launch trusted projects. Native builds, tests, generators and servers run with your computer's permissions.
+Choose **Run → Download Web Tools + project** to include the current sources, or [download the blank kit](https://natalie-o-perret.github.io/bloide/Bloide-Web.zip). Extract it and follow [the Web Tools guide](browser/host/web-tools/WEB-TOOLS.md) for Blood 0.0.26, Clang and wasm-ld. Only launch trusted projects. Native builds, tests, generators and servers run with your computer's permissions.
 
 The kit overlays your files on the pinned workspace. `blood-web.json` maps WASM paths to Blood entry points, selects a site generator or configures a server. Use **Run → Check web workspace** or **Run → Run tests** to check the native workspace. Export the sources before stopping the launcher. Each session has a temporary server database and can use a different local storage origin.
 

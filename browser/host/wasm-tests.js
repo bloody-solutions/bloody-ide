@@ -37,7 +37,7 @@ function discover(mod, units) {
   for (const { path, text } of units) {
     const bytes = encode.encode(text);
     // Blood reports ordered UTF-8 byte ranges. Walk the file just once to
-    // convert to CodeMirror's UTF-16 indices, including for non-BMP names.
+    // convert to the editor's UTF-16 indices, including for non-BMP names.
     let cursor = 0,
       line = 1,
       offset = 0;

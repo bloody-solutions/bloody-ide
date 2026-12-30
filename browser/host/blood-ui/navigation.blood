@@ -1,0 +1,171 @@
+namespace chrome
+
+priv fn base(path: str) -> view str {
+    let pos = path.len()
+    while pos > 0u64 && path.byte(pos - 1u64) != '/' { pos -= 1u64 }
+    path[pos..path.len()]
+}
+
+priv fn suffix(path: str, ext: str) -> bool {
+    if path.len() < ext.len() { return false }
+    let off = path.len() - ext.len()
+    for i in 0..ext.len() {
+        if web.to_lower_ascii(path.byte(off + i)) != ext.byte(i) { return false }
+    }
+    true
+}
+
+priv fn drop_icon(mut v: web.View<()>) {
+    v.html(web.Html.trusted("<svg viewBox=\"0 0 16 19\" class=\"drop\" width=\"13\" height=\"16\" aria-hidden=\"true\"><path fill=\"currentColor\" d=\"M8 0C6.5 3.2 1.5 8 1.5 11.6a6.5 6.5 0 0013 0C14.5 8 9.5 3.2 8 0Z\"/><path d=\"M4.2 11.4a3.7 3.7 0 002.7 3.7\" fill=\"none\" stroke=\"#ffd0d8\" stroke-linecap=\"round\" stroke-width=\"1.25\"/></svg>"))
+}
+
+priv fn file_icon(mut v: web.View<()>, path: str) {
+    let filename = base(path)
+    if web.eq_ci(filename, "package.blood") || web.eq_ci(filename, "workspace.blood") {
+        icon(mut v, "Package", 16u32, "pkg")
+    } else if suffix(filename, ".blood") {
+        drop_icon(mut v)
+    } else if suffix(filename, ".html") || suffix(filename, ".htm") {
+        icon(mut v, "Code", 16u32, "web-html")
+    } else if suffix(filename, ".css") {
+        icon(mut v, "Hash", 16u32, "web-css")
+    } else if suffix(filename, ".md") {
+        icon(mut v, "BookOpen", 16u32, "markdown")
+    } else {
+        icon(mut v, "FileText")
+    }
+}
+
+priv fn symbol_icon(mut v: web.View<()>, kind: str) {
+    if kind == "function" {
+        v.span(class: "func") { v => v.text("ƒ") }
+        return
+    }
+    let key = if kind == "struct" { "Box" }
+        else if kind == "enum" { "Braces" }
+        else if kind == "namespace" { "AtSign" }
+        else if kind == "constant" { "Hash" }
+        else if kind == "test" { "CheckCircle2" }
+        else { "Code" }
+    icon(mut v, key, 15u32, "sym ${kind}")
+}
+
+priv fn tab(mut v: web.View<()>, path: str, file: str, i: u64) {
+    let filename = base(path)
+    let label = "Close ${filename}"
+    v.div(class: "tab", title: path) { v =>
+        v.el("button") { v =>
+            v.attr("data-file", file)
+            v.aria(.Pressed(false))
+            file_icon(mut v, path)
+            v.span { v => v.text(filename) }
+        }
+        v.el("button", class: "close", label: label) { v =>
+            v.attr("data-close", "${i}")
+            icon(mut v, "X", 14u32)
+        }
+    }
+}
+
+priv fn tabs(mut wire: web.WireIn) -> str {
+    web.render_html { v =>
+        let i: u64 = 0u64
+        while wire.remaining() >= 4u64 {
+            let path = read(mut wire)
+            let file = read(mut wire)
+            tab(mut v, path, file, i)
+            i += 1u64
+        }
+        button(mut v, "new", "Plus", "New file", 17u32)
+    }
+}
+
+priv fn toolbar(mut wire: web.WireIn) -> str {
+    let preview = flag(mut wire)
+    let focus = flag(mut wire)
+    web.render_html { v =>
+        v.div(class: "history", role: "group", label: "Navigation history") { v =>
+            button(mut v, "back", "ArrowLeft", "Go back (Alt+Left)", 19u32)
+            button(mut v, "forward", "ArrowRight", "Go forward (Alt+Right)", 19u32)
+        }
+        button(mut v, "find", "Search", "Find and replace", 17u32)
+        if preview { button(mut v, "preview", "PanelsTopLeft", "Toggle live preview", 17u32) }
+        if focus { button(mut v, "zen", "Minimize", "Leave focus mode", 17u32) }
+        else { button(mut v, "zen", "Maximize", "Focus mode", 17u32) }
+        button(mut v, "more", "Ellipsis", "Editor actions", 18u32)
+    }
+}
+
+priv fn crumbs(mut wire: web.WireIn) -> str {
+    let project = read(mut wire)
+    let path = read(mut wire)
+    let kind = read(mut wire)
+    let name = read(mut wire)
+    let parts = path.split("/")
+    web.render_html { v =>
+        v.el("button", title: "Toggle Explorer") { v =>
+            v.attr("data-act", "files")
+            v.text(project)
+        }
+        for i in 0..parts.len() {
+            icon(mut v, "ChevronRight", 13u32)
+            v.el("button") { v =>
+                v.attr("data-act", "quick")
+                if i + 1u64 == parts.len() { file_icon(mut v, path) }
+                v.text(parts[i])
+            }
+        }
+        if !kind.is_empty() {
+            icon(mut v, "ChevronRight", 13u32)
+            v.el("button") { v =>
+                v.attr("data-act", "symbols")
+                symbol_icon(mut v, kind)
+                v.text(name)
+            }
+        }
+    }
+}
+
+priv fn status(mut wire: web.WireIn) -> str {
+    let visible = flag(mut wire)
+    let n = read(mut wire)
+    let kind = read(mut wire)
+    let checking = flag(mut wire)
+    let failed = n != "0"
+    let pending = checking && !failed && kind == "Syntax"
+    let state = if failed { "warning" } else { "" }
+    web.render_html { v =>
+        button(mut v, "sidebar", if visible { "PanelLeftClose" } else { "PanelLeftOpen" }, "Toggle side panel")
+        v.el("button", id: "diagnostics", class: state) { v =>
+            v.attr("data-act", "issues")
+            if failed {
+                icon(mut v, "CircleX", 14u32)
+                v.text(if n == "1" { "1 issue" } else { "${n} issues" })
+            } else if pending {
+                icon(mut v, "CircleDot", 14u32)
+                v.text("Checking...")
+            } else {
+                icon(mut v, "CheckCircle2", 14u32)
+                v.text(kind)
+                if kind == "Syntax" || kind == "Brackets" { v.text(" OK") }
+            }
+        }
+        v.leaf("span", id: "local")
+    }
+}
+
+priv fn location(mut wire: web.WireIn) -> str {
+    let indent = read(mut wire)
+    let eol = read(mut wire)
+    let lang = read(mut wire)
+    web.render_html { v =>
+        v.el("button", id: "position", title: "Go to line") { v => v.attr("data-act", "goto") }
+        v.el("button") { v => v.attr("data-act", "spaces"); v.text("Spaces: ${indent}") }
+        v.span { v => v.text("UTF-8") }
+        v.el("button", title: "Change line endings") { v => v.attr("data-act", "eol"); v.text(eol) }
+        v.span(class: "lang") { v =>
+            if lang == "Blood" { drop_icon(mut v) }
+            v.text(lang)
+        }
+    }
+}

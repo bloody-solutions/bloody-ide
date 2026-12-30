@@ -12,7 +12,7 @@ import shutil
 import subprocess
 from urllib.parse import urlsplit
 
-from bloide_web import Builder
+from launcher_client import Client
 
 
 class Markup(HTMLParser):
@@ -105,13 +105,13 @@ def main():
     if not blood:
         parser.error("Blood 0.0.26 is required")
     print(subprocess.check_output([blood, "--version"], text=True).strip(), flush=True)
-    builder = Builder(options.workspace, os.path.abspath(blood), options.timeout)
+    builder = Client(options.workspace, os.path.abspath(blood), options.timeout)
     try:
         run(builder, "check")
         landing(builder)
         fullstack(builder)
     finally:
-        builder.stop()
+        builder.close()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,82 @@
+/// Browser chrome rendered by blood-web v4. One call per changed region keeps
+/// the editor, its selection, terminal scrollback and running animations alive.
+namespace chrome
+
+/// Use blood-web's length-prefixed UTF-8 fields, including for file names,
+/// snippets, newlines and pasted text. Never parse markup from project data.
+priv fn read(mut wire: web.WireIn) -> str {
+    wire.str() ?? ""
+}
+
+priv fn flag(mut wire: web.WireIn) -> bool {
+    read(mut wire) == "1"
+}
+
+priv fn draw_region(mut wire: web.WireIn) -> str {
+    let name = read(mut wire)
+    if name == "findPanel" { return find_panel(flag(mut wire)) }
+    if name == "completionPanel" { return web.render_html(completion_panel) }
+    if name == "completionRows" { return completion_rows(mut wire) }
+    if name == "hoverPanel" { return hover_panel(mut wire) }
+    if name == "layout" { return transition(mut wire) }
+    if name == "shortcut" { return shortcut(mut wire) }
+    if name == "chooseTemplate" { return choose_template(mut wire) }
+    if name == "shell" { return web.render_html(shell) }
+    if name == "consoleTools" { return console_tools(mut wire) }
+    if name == "run" { return execution(mut wire, false) }
+    if name == "debug" { return execution(mut wire, true) }
+    if name == "inspector" { return inspector(mut wire) }
+    if name == "runtimeHelp" { return runtime_help(mut wire) }
+    if name == "expand" {
+        let full = flag(mut wire)
+        return web.render_html { v => icon(mut v, if full { "Minimize" } else { "Maximize" }) }
+    }
+    if name == "settings" { return settings(mut wire) }
+    if name == "help" { return web.render_html(help) }
+    if name == "storage" { return storage(mut wire) }
+    if name == "renameList" { return rename_list(mut wire) }
+    if name == "remove" { return confirmation(mut wire, true) }
+    if name == "openFolder" { return confirmation(mut wire, false) }
+    if name == "menuTarget" { return target(mut wire) }
+    if name == "library" { return web.render_html { v => v.leaf("div", id: "library-reader") } }
+    if name == "licences" {
+        let text = read(mut wire)
+        return web.render_html { v => v.pre { v => v.text(text) } }
+    }
+    if name == "emptyOutline" { return web.render_html { v => v.p(class: "caption") { v => v.text("No symbols") } } }
+    if name == "symbol" {
+        let kind = read(mut wire)
+        return web.render_html { v =>
+            symbol_icon(mut v, kind)
+            v.leaf("span")
+            v.leaf("small")
+        }
+    }
+    if name == "menu" { return menu(mut wire) }
+    if name == "dialogTitle" { return dialog_title(mut wire) }
+    if name == "ask" { return ask(mut wire) }
+    if name == "project" { return web.render_html(project_form) }
+    if name == "picker" { return web.render_html(picker) }
+    if name == "choices" { return choices(mut wire) }
+    if name == "side" { return side_panel(mut wire) }
+    if name == "outline" { return outline(mut wire) }
+    if name == "tree" { return tree(mut wire) }
+    if name == "problems" { return problems(mut wire) }
+    if name == "matches" { return matches(mut wire) }
+    if name == "tabs" { return tabs(mut wire) }
+    if name == "toolbar" { return toolbar(mut wire) }
+    if name == "crumbs" { return crumbs(mut wire) }
+    if name == "status" { return status(mut wire) }
+    if name == "location" { return location(mut wire) }
+    ""
+}
+
+@export("render")
+pub fn render(input: [u8], mut out: [u8]) -> u32 {
+    let wire = web.WireIn.new(input)
+    let page = draw_region(mut wire)
+    if page.len() <= out.len() {
+        for i in 0..page.len() { out[i] = page.byte(i) }
+    }
+    page.len().to_u32()
+}

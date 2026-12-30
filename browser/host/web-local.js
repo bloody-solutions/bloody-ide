@@ -73,7 +73,7 @@ export async function downloadTools(current, download) {
   const res = await fetch(url);
   if (!res.ok) throw Error('Cannot download the web tools. Open the guide for the direct link.');
   const contents = unzipSync(new Uint8Array(await res.arrayBuffer()));
-  if (!contents['bloide_web.py']) throw Error('Invalid Web Tools archive.');
+  if (!contents['launcher/package.blood']) throw Error('Invalid Web Tools archive.');
   contents['Bloide-project.json'] = snapshot;
   download(tools, zipSync(contents, {level: 0}), 'application/zip');
 }
@@ -81,7 +81,7 @@ export async function downloadTools(current, download) {
 let generation = 0;
 export function stopLocal() {
   generation++;
-  if (local) return request('build', {mode: 'stop'}).catch(() => {});
+  if (local) return request('stop', {}).catch(() => {});
 }
 
 export function command(files, mode, signal) {

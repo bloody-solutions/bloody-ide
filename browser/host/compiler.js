@@ -107,7 +107,7 @@ export function readsInput(units) {
   });
 }
 
-// The worker lexer records UTF-16 offsets, matching CodeMirror positions.
+// The worker lexer records UTF-16 offsets, matching Blood editor positions.
 function span(first, last = first) {
   return {
     path: first.path,

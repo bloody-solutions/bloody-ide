@@ -10,7 +10,7 @@ const host = new URL('./host/', import.meta.url);
 const { build } = createRequire(new URL('package.json', host))('esbuild');
 const read = (path) => readFileSync(new URL(path, host));
 const pack = (path) => JSON.stringify(gzipSync(read(path), { level: 1 }).toString('base64'));
-// Use the production lexer and CodeMirror state without launching a browser.
+// Use the production lexer and Blood document without launching a browser.
 const bundle = await build({
   stdin: {
     contents: "export * from './editing.js'; export { context } from './symbols.js';",
@@ -21,6 +21,7 @@ const bundle = await build({
   format: 'esm',
   platform: 'browser',
   define: {
+    BLOOD_DOCUMENT: JSON.stringify(read('blood-editor/document.wasm').toString('base64')),
     BLOOD_WASM: pack('../bloide.wasm'),
     STD_INDEX: pack('../catalogue/std.json'),
     PARSE_WASM: '""',

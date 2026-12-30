@@ -117,6 +117,9 @@ const artefact = await build({
       'style.css': read('web-template/style.css'),
     }),
     BLOOD_WASM: JSON.stringify(wasm),
+    BLOOD_DOCUMENT: JSON.stringify(fs.readFileSync('blood-editor/document.wasm').toString('base64')),
+    BLOOD_FORMAT: JSON.stringify(fs.readFileSync('blood-format/format.wasm').toString('base64')),
+    BLOIDE_UI: JSON.stringify(compressed('blood-ui/ui.wasm')),
     STD_INDEX: JSON.stringify(compressed('../catalogue/std.json')),
     PARSE_WASM: JSON.stringify(parser),
     DEMO_PROJECT: JSON.stringify(readProject('../../example')),
@@ -140,6 +143,7 @@ css +=
       /%(POOL|RIBBON|DIVIDER|WING|BLADE|SHRINE|FORTRESS|VIAL|REST|BEAT|CREST|FLOCK|BAT)%/g,
       (_, name) => art[name.toLowerCase()],
     );
+css += '\n' + read('blood-editor/view.css');
 const licences = [
   'WEB-HELP-NOTICES.txt',
   'blood-web/LICENSE',

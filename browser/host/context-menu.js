@@ -1,5 +1,5 @@
-import { EditorSelection } from '@codemirror/state';
-import { selectAll } from '@codemirror/commands';
+import { EditorSelection } from './blood-editor/session.js';
+import { selectAll } from './blood-editor/session.js';
 import { symbolActions } from './assistance.js';
 import { webDocs } from './web-assistance.js';
 import { hidePopups } from './editing.js';

@@ -42,11 +42,11 @@
         <h3>Local compiler</h3>
         <p>The local toolchain builds Blood packages, static sites, servers and new WASM modules. Only open projects you trust. Builds, generators, tests and servers run with your computer's permissions.</p>
         <ol>
-          <li>Install Python 3.10+, Blood 0.0.26, Clang and <code>wasm-ld</code>.</li>
+          <li>Install Blood 0.0.26, Clang and <code>wasm-ld</code>.</li>
           <li>In the browser edition, choose <strong>Run → Download Web Tools + project</strong> to include your files, or <a href="https://natalie-o-perret.github.io/bloide/Bloide-Web.zip" download>download Bloide-Web.zip</a> for a fresh start.</li>
           <li>Extract the entire ZIP. In that folder, run the launcher and use the local editor it opens.</li>
         </ol>
-        <pre>python3 bloide_web.py --trust-projects</pre>
+        <pre>blood run bloide.launcher.main -- --trust-projects</pre>
         <p>Press <strong>Run</strong> to start the preview. For projects with <code>blood-web.json</code>, the Run menu also offers <strong>Check web workspace</strong> and <strong>Run tests</strong>. Export your project before closing the session. A new launcher port has separate browser storage.</p>
         <h4>Configure the project</h4>
         <p>Create <code>blood-web.json</code> at the project root. Add one target per module. Match its path to <code>data-bw-src</code> in your HTML.</p>

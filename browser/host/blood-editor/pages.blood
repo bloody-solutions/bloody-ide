@@ -1,0 +1,238 @@
+/// Paged UTF-16 text. Browser positions are UTF-16 offsets, including when a
+/// surrogate pair straddles a page. Each LF is indexed relative to its page.
+namespace editor
+
+priv const CHUNK: u64 = 1024u64
+priv const MAX_CHUNK: u64 = 2u64 * CHUNK
+
+struct Page {
+    chars: Vec<u16>
+    breaks: Vec<u16>
+}
+
+fn Page.index(mut page: Page) {
+    page.breaks.clear()
+    for i in 0..page.chars.len() {
+        if page.chars[i] == 10u16 { page.breaks.push(i.to_u16()) }
+    }
+}
+
+fn Page.count(page: Page, end: u64) -> u64 {
+    let a = 0u64
+    let b = page.breaks.len()
+    while a < b {
+        let half = (a + b) / 2u64
+        if page.breaks[half].to_u64() < end { a = half + 1u64 } else { b = half }
+    }
+    a
+}
+
+fn Page.edit(mut page: Page, start: u64, end: u64, insert: [u16]) {
+    let n = page.chars.len()
+    let after = start + insert.len()
+    if after > end {
+        for _i in end..after { page.chars.push(0u16) }
+    }
+    if after != end && end < n { page.chars.copy_within(after, end, n - end) }
+    if after < end { page.chars.truncate(n - (end - after)) }
+    let _ = std.slice.copy_from(mut page.chars.slice_mut(start, after), insert)
+    // The usual keystroke only shifts the remaining breaks on one page.
+    let first = page.count(start)
+    if first < page.breaks.len() && page.breaks[first].to_u64() < end {
+        page.index()
+        return
+    }
+    for ch in insert {
+        if ch == 10u16 {
+            page.index()
+            return
+        }
+    }
+    if after != end {
+        for i in first..page.breaks.len() {
+            page.breaks[i] = (page.breaks[i].to_u64() - end + after).to_u16()
+        }
+    }
+}
+
+fn pages_for(mut pages: Vec<Page>, text: [u16]) {
+    let at = 0u64
+    while at < text.len() {
+        let next = std.num.min(at + CHUNK, text.len())
+        let page = Page { chars: text[at..next].to_vec(), breaks: [] }
+        page.index()
+        pages.push(move page)
+        at = next
+    }
+}
+
+@derive(Copy)
+struct Count {
+    units: u64 = 0u64
+    breaks: u64 = 0u64
+}
+
+@derive(Copy)
+struct Cursor {
+    page: u64 = 0u64
+    before: Count = Count {}
+}
+
+struct Text {
+    pages: Vec<Page>
+    tree: Vec<Count>
+    size: Count
+    step: u64
+}
+
+// A one-based Fenwick index counts both code units and line breaks. Seek
+// either coordinate in O(log pages), returning the prefix of both.
+priv fn low_bit(n: u64) -> u64 { n & (0u64.wrapping_sub(n)) }
+
+fn Text.reindex(mut t: Text) {
+    let n = t.pages.len()
+    t.tree = Vec.filled<Count>(n + 1u64, Count {})
+    t.step = 1u64
+    while t.step * 2u64 <= n { t.step *= 2u64 }
+    t.size = Count {}
+    for i in 1u64..=n {
+        let units = t.pages[i - 1u64].chars.len()
+        let breaks = t.pages[i - 1u64].breaks.len()
+        t.tree[i].units += units
+        t.tree[i].breaks += breaks
+        t.size.units += units
+        t.size.breaks += breaks
+        let up = i + low_bit(i)
+        if up <= n {
+            let count = t.tree[i]
+            t.tree[up].units += count.units
+            t.tree[up].breaks += count.breaks
+        }
+    }
+}
+
+fn Text.new(input: [u16]) -> Text {
+    let t = Text { pages: [], tree: [], size: Count {}, step: 0u64 }
+    pages_for(mut t.pages, input)
+    if t.pages.is_empty() { t.pages.push(Page { chars: [], breaks: [] }) }
+    t.reindex()
+    t
+}
+
+fn Text.seek(t: Text, pos: u64, by_line: bool) -> Cursor {
+    let c = Cursor {}
+    let step = t.step
+    while step > 0u64 {
+        let next = c.page + step
+        if next < t.pages.len() {
+            let item = t.tree[next]
+            let units = c.before.units + item.units
+            let breaks = c.before.breaks + item.breaks
+            if (if by_line { breaks } else { units }) <= pos {
+                c.page = next
+                c.before = Count { units, breaks }
+            }
+        }
+        step /= 2u64
+    }
+    c
+}
+
+fn Text.unit(t: Text, pos: u64) -> u16 {
+    let c = t.seek(pos, false)
+    t.pages[c.page].chars[pos - c.before.units]
+}
+
+fn Text.row(t: Text, pos: u64) -> u64 {
+    let c = t.seek(pos, false)
+    c.before.breaks + t.pages[c.page].count(pos - c.before.units)
+}
+
+fn Text.newline(t: Text, index: u64) -> u64 {
+    let c = t.seek(index, true)
+    c.before.units + t.pages[c.page].breaks[index - c.before.breaks].to_u64()
+}
+
+fn Text.start(t: Text, row: u64) -> u64 {
+    if row == 0u64 { 0u64 } else { t.newline(row - 1u64) + 1u64 }
+}
+
+fn Text.end(t: Text, row: u64) -> u64 {
+    if row == t.size.breaks { t.size.units } else { t.newline(row) }
+}
+
+fn Text.read_into(t: Text, pos: u64, mut dst: [u16]) {
+    let c = t.seek(pos, false)
+    let page = c.page
+    let local = pos - c.before.units
+    let offset = 0u64
+    while offset < dst.len() {
+        let v = t.pages[page].chars.view_of()
+        let count = std.num.min(dst.len() - offset, v.len() - local)
+        let _ = std.slice.copy_from(mut dst[offset..offset+count], v[local..local+count])
+        offset += count
+        page += 1u64
+        local = 0u64
+    }
+}
+
+fn Text.splice(mut t: Text, start: u64, end: u64, insert: [u16]) {
+    let c = t.seek(start, false)
+    let off = start - c.before.units
+    let old_len = t.pages[c.page].chars.len()
+    let old_breaks = t.pages[c.page].breaks.len()
+    let after = end - c.before.units
+    if after <= old_len {
+        let length = old_len - (after - off) + insert.len()
+        if length <= MAX_CHUNK && (length != 0u64 || t.pages.len() == 1u64) {
+            t.pages[c.page].edit(off, after, insert)
+            let breaks = t.pages[c.page].breaks.len()
+            t.size.units = t.size.units - old_len + length
+            t.size.breaks = t.size.breaks - old_breaks + breaks
+            let i = c.page + 1u64
+            while i < t.tree.len() {
+                t.tree[i].units = t.tree[i].units - old_len + length
+                t.tree[i].breaks = t.tree[i].breaks - old_breaks + breaks
+                i += low_bit(i)
+            }
+            return
+        }
+    }
+
+    // Only the two edge pages can have surviving text. Move all other
+    // untouched page owners and rebuild the small top-level index.
+    let last = t.seek(end, false)
+    let tail = end - last.before.units
+    let suffix = t.pages[last.page].chars.len() - tail
+    let next = Vec.filled<u16>(off + insert.len() + suffix, 0u16)
+    let _ = std.slice.copy_from(mut next.slice_mut(0u64, off), t.pages[c.page].chars.view_of()[..off])
+    let _ = std.slice.copy_from(mut next.slice_mut(off, off + insert.len()), insert)
+    let _ = std.slice.copy_from(mut next.slice_mut(off + insert.len(), next.len()), t.pages[last.page].chars.view_of()[tail..])
+    let pages: Vec<Page> = []
+    let i = 0u64
+    for p in move std.mem.take(mut t.pages) {
+        if i == c.page { pages_for(mut pages, next) }
+        if i < c.page || i > last.page { pages.push(move p) }
+        i += 1u64
+    }
+    if pages.is_empty() { pages.push(Page { chars: [], breaks: [] }) }
+    t.pages = move pages
+    t.reindex()
+}
+
+// Most lines begin and end in the same page. Walk the tree just once for
+// these rows, even for an arbitrary character offset.
+fn Text.bounds(t: Text, pos: u64, by_line: bool) -> (u32, u32, u32) {
+    let c = t.seek(pos, by_line)
+    let before = c.before
+    let page = t.pages[c.page]
+    let local = if by_line { pos - before.breaks } else { page.count(pos - before.units) }
+    let row = before.breaks + local
+    let start = if local > 0u64 {
+        before.units + page.breaks[local - 1u64].to_u64() + 1u64
+    } else { t.start(row) }
+    let end = if local < page.breaks.len() {
+        before.units + page.breaks[local].to_u64()
+    } else { t.end(row) }
+    (row.to_u32() + 1u32, start.to_u32(), end.to_u32())
+}

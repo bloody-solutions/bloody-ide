@@ -26,5 +26,13 @@ if ! command -v wasm-ld >/dev/null; then
   sudo timeout 90s apt-get install -y --no-install-recommends lld
 fi
 export BLOOD_CC="$(command -v clang)"
-unzip -q ../blood-web/workspace.zip -d "$stage/workspace"
+printf '%s' '<html lang="en"><title>Bloide test</title></html>' > "$stage/index.html"
+python3 -B package.py "$stage"
+unzip -q "$stage/Bloide-Web.zip" -d "$stage/workspace"
+export BLOIDE_LAUNCHER="$stage/bloide-launcher"
+(
+  cd "$stage/workspace"
+  blood --db "$stage/launcher-db" build bloide.launcher.main --dev -o "$BLOIDE_LAUNCHER"
+)
+python3 -Bu test_tools.py
 timeout -k 15s 8m python3 -Bu check_native.py --timeout 240 --workspace "$stage/workspace"

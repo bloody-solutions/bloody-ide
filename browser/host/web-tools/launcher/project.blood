@@ -1,0 +1,149 @@
+namespace bloide.launcher
+
+@derive(std.Json)
+struct Source { path: str, text: str }
+
+@derive(std.Json)
+struct Target { path: str, entry: str }
+
+@derive(std.Json)
+struct Job {
+    mode: str
+    files: Option<Vec<Source>>
+    targets: Option<Vec<Target>>
+    entry: Option<str>
+    port: Option<u64>
+    dist: Option<str>
+}
+
+fn valid_path(path: str) -> bool {
+    if path.is_empty() || path.len() > 250u64 { return false }
+    let raw: [u8] = path
+    for b in raw {
+        if b < 32u8 || b == 127u8 || b == '<' || b == '>' || b == ':' || b == '"' ||
+            b == '\\' || b == '|' || b == '?' || b == '*' { return false }
+    }
+    for part in path.split("/") {
+        if part.is_empty() || part.ends_with(" ") || part.ends_with(".") { return false }
+        let stem = std.text.lower(part.split(".")[0u64].trim())
+        if stem == "con" || stem == "nul" || stem == "prn" || stem == "aux" ||
+            stem == "conout$" || stem == "conin$" { return false }
+        if stem.len() == 4u64 && (stem.starts_with("com") || stem.starts_with("lpt")) &&
+            std.text.is_ascii_digit(stem.byte(3u64)) { return false }
+    }
+    true
+}
+
+fn valid_entry(name: str) -> bool {
+    if name.is_empty() || name.len() > 1024u64 { return false }
+    let first = true
+    let bytes: [u8] = name
+    for b in bytes {
+        if b == '.' && !first { first = true }
+        else if b == '_' || std.text.is_ascii_alpha(b) || (!first && std.text.is_ascii_digit(b)) {
+            first = false
+        } else { return false }
+    }
+    !first
+}
+
+// Check each component, including dangling symlinks. The workspace is a fresh
+// private directory. Only explicitly trusted native programs can modify it.
+fn local(root: str, path: str) -> str needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
+    if !valid_path(path) { fail fault("Invalid project-relative path: ${path}") }
+    let dest = root.clone()
+    for part in path.split("/") {
+        dest = std.path.join(dest, part)
+        if std.sys.Fs.exists(dest)? && (std.sys.Fs.lstat(dest)?.kind is .Symlink) {
+            fail fault("Symbolic link in ${path}")
+        }
+    }
+    dest
+}
+
+fn validate(files: [Source], targets: [Target]) fails { Fault } {
+    if files.len() > 1024u64 || targets.len() > 32u64 {
+        fail fault("Expected up to 1024 source files and 32 targets.")
+    }
+    let paths = Set.new<str>()
+    for f in files {
+        if !valid_path(f.path) { fail fault("Invalid project-relative path: ${f.path}") }
+        let name = std.text.lower(f.path)
+        let first = name.split("/")[0u64].clone()
+        if first == ".git" || first == ".blood" || first == "target" || paths.contains(name) {
+            fail fault("Duplicate or reserved project path: ${f.path}")
+        }
+        let _ = paths.insert(name)
+    }
+    let outputs = Set.new<str>()
+    for target in targets {
+        let path = std.text.lower(output(target.path))
+        if !valid_path(target.path) || !target.path.ends_with(".wasm") || outputs.contains(path) {
+            fail fault("Expected distinct relative .wasm output paths.")
+        }
+        if !valid_entry(target.entry) { fail fault("Expected a Blood entry point such as counter.bw_call.") }
+        let _ = outputs.insert(path)
+    }
+}
+
+fn output(path: str) -> str {
+    if path.starts_with("target/") { return path.clone() }
+    "target/${path}"
+}
+
+fn copy_tree(from: str, to: str) needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
+    if !(std.sys.Fs.lstat(from)?.kind is .Dir) { fail fault("Not a workspace directory: ${from}") }
+    std.sys.Fs.create_dir(to)?
+    for item in std.sys.Fs.list(from)? {
+        let src = std.path.join(from, item.name)
+        let dst = std.path.join(to, item.name)
+        match std.sys.Fs.lstat(src)?.kind {
+            .Dir => copy_tree(src, dst)?,
+            .File => { let _ = std.sys.Fs.copy_file(src, dst)? },
+            _ => fail fault("Unsupported workspace entry: ${src}"),
+        }
+    }
+}
+
+fn find_file(files: [Source], name: str) -> Option<u64> {
+    for i in 0u64..files.len() { if files[i].path == name { return .Some(i) } }
+    .None
+}
+
+fn update(root: str, files: [Source], old: [Source]) needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
+    for item in old {
+        if find_file(files, item.path) is .None {
+            let path = local(root, item.path)?
+            if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+        }
+    }
+    for item in files {
+        if find_file(old, item.path) is .Some(i) && old[i].text == item.text { continue }
+        let path = local(root, item.path)?
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? root.clone())?
+        std.sys.Fs.write_atomic(path, item.text)?
+    }
+}
+
+fn materialise(bundle: str, root: str, files: [Source]) needs { std.sys.Fs } fails { Fault, std.sys.IoError } {
+    std.sys.Fs.create_dir(root)?
+    let dirs: [str; 4] = ["js", "pkg", "examples", "scripts"]
+    for dir in dirs {
+        let src = std.path.join(bundle, dir)
+        if std.sys.Fs.exists(src)? { copy_tree(src, std.path.join(root, dir))? }
+    }
+    if std.sys.Fs.exists("${bundle}/package.lock")? {
+        let _ = std.sys.Fs.copy_file("${bundle}/package.lock", "${root}/package.lock")?
+    }
+    std.sys.Fs.create_dir("${root}/target")?
+    if find_file(files, "workspace.blood") is .None {
+        let source = std.sys.Fs.read_text("${bundle}/workspace.blood") catch { _ => fail fault("Cannot read workspace.blood.") }
+        let workspace = source.replace("members: [\"launcher\",", "members: [")
+        if find_file(files, "package.blood") is .Some {
+            workspace = workspace.replace("members: [", "members: [\".\",")
+        }
+        std.sys.write_text("${root}/workspace.blood", workspace)?
+    }
+    let empty: Vec<Source> = []
+    update(root, files, empty)?
+}

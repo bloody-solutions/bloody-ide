@@ -1,0 +1,129 @@
+namespace chrome
+
+/// A pure reducer. The host retains the previous frame and translates input
+/// events to messages. Never hide an explicitly requested search, and always
+/// leave focus mode when opening an activity from a keyboard shortcut.
+priv fn transition(mut wire: web.WireIn) -> str {
+    let action = read(mut wire)
+    let force = flag(mut wire)
+    let side = read(mut wire)
+    let visible = flag(mut wire)
+    let focus = flag(mut wire)
+    let folded = flag(mut wire)
+    let exact = flag(mut wire)
+    let problems = flag(mut wire)
+    if action == "init" {
+        side = "files"
+        visible = !force
+    } else if action == "files" || action == "search" || action == "snips" {
+        visible = force || focus || action != side || !visible
+        side = action.clone()
+        focus = false
+    } else if action == "closeSide" {
+        visible = false
+    } else if action == "project" {
+        side = "files"
+    } else if action == "outline" {
+        folded = !folded
+    } else if action == "case" {
+        exact = !exact
+    } else if action == "usages" {
+        exact = true
+    } else if action == "issues" {
+        problems = !problems
+    } else if action == "terminal" {
+        problems = false
+    } else if action == "zen" {
+        focus = !focus
+    }
+    "${side}|${visible}|${focus}|${folded}|${exact}|${problems}"
+}
+
+/// Resolve global shortcuts before editor key maps. A modal owns the keyboard
+/// except for the browser's Save Page shortcut. Repeats never start a second
+/// run, reverse a toggle or advance the debugger by accident.
+priv fn shortcut(mut wire: web.WireIn) -> str {
+    let name = read(mut wire)
+    let code = read(mut wire)
+    let ctrl = flag(mut wire)
+    let shift = flag(mut wire)
+    let alt = flag(mut wire)
+    let repeated = flag(mut wire)
+    let modal = flag(mut wire)
+    let editing = flag(mut wire)
+    let outline = flag(mut wire)
+    let paused = flag(mut wire)
+    if modal {
+        if ctrl && name == "s" { return "handled" }
+        return ""
+    }
+    if alt && code == "KeyF" && shift != ctrl && editing {
+        if repeated { return "handled" }
+        return if shift { "format" } else { "formatSelection" }
+    }
+    if name == "f2" && !ctrl && !alt && !shift && outline { return "renameOutline" }
+    if ctrl && code == "Backquote" { return if repeated { "handled" } else { "terminal" } }
+    if name == "f5" {
+        if repeated { return "handled" }
+        if shift { return "stop" }
+        return if ctrl { "run" } else { "debug" }
+    }
+    if name == "f9" { return if repeated { "handled" } else { "breakpoint" } }
+    if paused && (name == "f10" || name == "f11") {
+        if repeated { return "handled" }
+        if name == "f10" { return "stepOver" }
+        return if shift { "stepOut" } else { "stepIn" }
+    }
+    if alt && !shift {
+        if name == "arrowleft" { return "back" }
+        if name == "arrowright" { return "forward" }
+    }
+    if name == "escape" {
+        if flag(mut wire) { return "dismissMenu" }
+        if flag(mut wire) { return "zen" }
+        if flag(mut wire) { return "issues" }
+        if flag(mut wire) { return "sidebar" }
+        return ""
+    }
+    if ctrl && shift {
+        if name == "e" { return "files" }
+        if name == "f" { return "search" }
+        if name == "o" { return "symbols" }
+        if name == "m" { return "issues" }
+        if name == "enter" { return "zen" }
+    } else if ctrl && alt {
+        if name == "n" { return "new" }
+    } else if ctrl {
+        if name == "s" { return "save" }
+        if name == "o" { return "open" }
+        if name == "p" { return "quick" }
+        if name == "g" { return "goto" }
+        if name == "b" { return "sidebar" }
+        if name == "," { return "settings" }
+    } else if alt {
+        if name == "z" { return "wrap" }
+        if name == "w" { return "close" }
+    }
+    ""
+}
+
+priv fn default_name(template: str) -> str {
+    if template == "web" { return "ruby" }
+    if template == "islands" { return "night_shift" }
+    if template == "site" { return "landing" }
+    if template == "server" { return "todo" }
+    "hello"
+}
+
+/// Keep names the user typed. Only a previous default follows the template.
+priv fn choose_template(mut wire: web.WireIn) -> str {
+    let previous = read(mut wire)
+    let next = read(mut wire)
+    let current = read(mut wire)
+    let local = flag(mut wire)
+    let name = if current == default_name(previous) { default_name(next) } else { current.clone() }
+    let note = if local || next == "console" || next == "web" { "" }
+        else if next == "islands" { "Try the example here. Rebuilding the Blood modules requires local Web Tools." }
+        else { "Edit here, then use Web Tools to run this project with the local Blood compiler." }
+    "${note}\n${name}"
+}

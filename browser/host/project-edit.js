@@ -1,14 +1,3 @@
-import { StateEffect } from '@codemirror/state';
-import { invertedEffects, isolateHistory, undo, redo } from '@codemirror/commands';
-
-// The same marker travels through every participating CodeMirror history.
-// A weak set keeps deleted files (and their editor states) collectible.
-const projectEdit = StateEffect.define();
-const marker = (tr) => tr.effects.find((e) => e.is(projectEdit));
-export const rememberProjectEdit = invertedEffects.of((tr) =>
-  tr.effects.filter((e) => e.is(projectEdit)),
-);
-
 export function projectEdits({ files, editors, stateOf, changed, toast }) {
   // Compute every state before updating any view. Notify the active editor
   // last so its search, diagnostics and autosave see a consistent project.
@@ -35,40 +24,46 @@ export function projectEdits({ files, editors, stateOf, changed, toast }) {
     // Let Ctrl+Z work in the invoking tab even if only closed files changed.
     const source = activeFile(active);
     if (!changes.has(source)) changes = new Map([...changes, [source, []]]);
-    const effect = projectEdit.of(new WeakSet(changes.keys()));
+    const group = new WeakSet(changes.keys());
     const pending = new Map();
     for (const [file, edits] of changes)
       pending.set(
         file,
         stateOf(file).update({
           changes: edits,
-          annotations: isolateHistory.of('full'),
-          effects: effect,
+          project: group,
           userEvent,
         }),
       );
     commit(active, pending);
   }
-  function dispatchTransactions(transactions, active) {
-    const tr = transactions.length === 1 && transactions[0];
-    const group = tr && marker(tr)?.value;
-    if (!group || !(tr.isUserEvent('undo') || tr.isUserEvent('redo'))) {
-      active.update(transactions);
-      return;
+  // Validate every member before moving even one Blood history cursor.
+  function replay(active, direction) {
+    const stack = direction === 'undo' ? 'past' : 'future';
+    const entry = active.state.history[stack].at(-1);
+    if (!entry) return false;
+    const available = (state, item) => !item.changed ||
+      state.doc.buffer[direction === 'undo' ? 'canUndo' : 'canRedo'];
+    if (!entry.group) {
+      if (!available(active.state,entry)) return false;
+      active.dispatch({replay:direction, scrollIntoView:true});
+      return true;
     }
-    const command = tr.isUserEvent('undo') ? undo : redo;
-    const pending = new Map([[activeFile(active), tr]]);
+    const members = new Map();
     for (const file of files()) {
-      if (!group.has(file) || pending.has(file)) continue;
-      let other;
-      command({ state: stateOf(file), dispatch: (t) => (other = t) });
-      if (!other || marker(other)?.value !== group) {
+      if (!entry.group.has(file)) continue;
+      const state = stateOf(file), item = state.history[stack].at(-1);
+      if (item?.group !== entry.group || !available(state,item)) {
         toast('Edit history differs in ' + file.path + '. No files changed.');
-        return;
+        return false;
       }
-      pending.set(file, other);
+      members.set(file,state);
     }
-    commit(active, pending);
+    const pending = new Map();
+    for (const [file,state] of members)
+      pending.set(file,state.update({replay:direction, scrollIntoView:true}));
+    commit(active,pending);
+    return true;
   }
-  return { apply, dispatchTransactions };
+  return { apply, replay };
 }

@@ -1,19 +1,14 @@
-// Adapt synchronous VS Code language services to CodeMirror. Project files
-// stay in memory, and neither suggestions nor documentation require a server.
-import { Facet } from '@codemirror/state';
-import { hoverTooltip, activateHover, closeHoverTooltips, ViewPlugin } from '@codemirror/view';
-import { autocompletion, closeCompletion, completionStatus, snippet } from '@codemirror/autocomplete';
-import { syntaxTree } from '@codemirror/language';
-import { htmlLanguage } from '@codemirror/lang-html';
-import { cssLanguage } from '@codemirror/lang-css';
+// Offline language services share the same parse tree as the editor.
+import { snippet } from './blood-editor/popups.js';
+import { syntaxTree, parsers, localOptions } from './blood-editor/web-syntax.js';
 import { getLanguageService, newHTMLDataProvider } from 'vscode-html-languageservice';
 import { getCSSLanguageService, getDefaultCSSDataProvider } from 'vscode-css-languageservice';
 import { TextDocument } from 'vscode-languageserver-textdocument';
-import { mouseSelect } from './assistance.js';
+
 import { configName, settings } from './web-local.js';
 import { configDocs, configOptions } from './web-config.js';
 
-export const webDocs = Facet.define({ combine: (providers) => providers[0] });
+export const webDocs = Symbol('webDocs');
 const bindings = [
   ['action', 'Send the signed action number to `update(state, action)` on click.'],
   ['value', 'Show the text returned by `draw(state)`. On a `doc-attr` tap, set the value of the named attribute.', true],
@@ -155,9 +150,9 @@ function collect(file) {
   if (memo?.text === text && memo.path === path) return memo.items;
   const items = [];
   if (/\.(css|html?)$/i.test(path) && typeof text === 'string' && text.length <= 1500000) {
-    const lang = /\.css$/i.test(path) ? cssLanguage : htmlLanguage;
+    const lang = /\.css$/i.test(path) ? parsers.CSS : parsers.HTML;
     const add = (kind, name, pos, detail) => items.push({ kind, name, pos, detail });
-    lang.parser.parse(text).iterate({ enter(n) {
+    lang.parse(text).iterate({ enter(n) {
       if (n.name === 'ClassName') add('class', text.slice(n.from, n.to), n.from);
       if (n.name === 'IdName') add('id', text.slice(n.from + 1, n.to), n.from + 1);
       if (n.name === 'VariableName' && n.node.parent.name === 'Declaration')
@@ -282,7 +277,7 @@ const fallback = {
 
 export function webHelp(file, host, language) {
   if (language === 'JavaScript' || (language === 'JSON' && file.path !== configName))
-    return { commands: [], extensions: [autocompletion(), ViewPlugin.define(mouseSelect)] };
+    return { complete: localOptions };
   let cached;
   function lookup(state, area) {
     if (cached?.doc === state.doc && cached.from === area.from && cached.to === area.to &&
@@ -395,38 +390,14 @@ export function webHelp(file, host, language) {
     return { from, to, render: () => card(name, kind, description, origin) };
   }
 
-  const moved = (tr) => tr.docChanged || (tr.selection && !tr.selection.eq(tr.startState.selection));
-  const hover = hoverTooltip((view, pos, side) => {
-    if (completionStatus(view.state) || document.querySelector('#pop:not([hidden])')) return null;
-    const hit = describe(view.state, pos);
-    if (!hit || (hit.from === pos && side < 0) || (hit.to === pos && side > 0)) return null;
-    return { pos: hit.from, end: hit.to, above: true, create: () => ({ dom: hit.render() }) };
-  }, { hoverTime: 180, hideOn: moved });
-  function show(view, pos = view.state.selection.main.head) {
-    const hit = describe(view.state, pos);
-    if (!hit) host.toast(language === 'JSON' ? 'Place the cursor on a build setting' :
+  function hover(view, pos) {
+    const hit = describe(view.state,pos);
+    if (hit) return {pos:hit.from, create: () => ({dom: hit.render()})};
+  }
+  function show(view,pos = view.state.selection.main.head) {
+    if (!view.showHover(pos)) host.toast(language === 'JSON' ? 'Place the cursor on a build setting' :
       'Place the cursor on an HTML tag, attribute or CSS property');
-    else {
-      closeCompletion(view);
-      activateHover(view, Math.min(hit.from + 1, hit.to), 1, { tooltip: hover, until: moved });
-    }
     return true;
   }
-  return {
-    commands: [
-      { key: 'F1', run: show },
-      { key: 'Escape', run(view) {
-        if (!view.state.field(hover.active).length) return false;
-        view.dispatch({ effects: closeHoverTooltips });
-        return true;
-      } },
-    ],
-    extensions: [
-      webDocs.of({ describe, show }), hover, ViewPlugin.define(mouseSelect),
-      autocompletion({
-        override: [complete], activateOnTypingDelay: 75, interactionDelay: 25,
-        activateOnCompletion: (option) => option.trigger, maxRenderedOptions: 45,
-      }),
-    ],
-  };
+  return {key:webDocs, service:{describe,show}, hover, complete, F1:show};
 }

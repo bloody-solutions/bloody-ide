@@ -13,7 +13,7 @@ if [[ "${BLOIDE_NATIVE_WEB:-}" == 1 ]]; then
   RUNNER_TEMP="${RUNNER_TEMP:-/tmp}" bash browser/host/web-tools/ci.sh
 fi
 bash pages/compiler.sh "$compiler"
-for test in browser/host/test-*.mjs browser/test_incremental.mjs parser/test.mjs; do
+for test in browser/host/test-*.mjs browser/host/blood-editor/test-document.mjs browser/host/blood-format/test-edits.mjs browser/host/blood-ui/test.mjs browser/test_incremental.mjs parser/test.mjs; do
   case "$test" in
     browser/host/test-wasm-*.mjs) node "$test" "$compiler" ;;
     *) node "$test" ;;

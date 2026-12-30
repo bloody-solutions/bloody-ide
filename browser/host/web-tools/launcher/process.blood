@@ -1,0 +1,140 @@
+namespace bloide.launcher
+
+// A single background worker owns each build. The reactor remains responsive
+// while compiling, including to a stop request or SIGINT.
+struct Ticket {
+    id: u64
+    started: u64
+    timeout: u64
+}
+
+fn alive(ticket: Ticket) needs { Control } fails { Fault } {
+    if ticket.id != Control.generation() || std.tasks.scope_cancelled() { fail fault("Build stopped.") }
+    if std.perf.now_ns() - ticket.started > ticket.timeout * 1_000_000_000u64 {
+        fail fault("Build timed out after ${ticket.timeout}s.")
+    }
+}
+
+fn command(cfg: Config, root: str, program: str, args: [str]) -> std.sys.Command {
+    let cmd = std.sys.command(program)
+    std.sys.in_dir(mut cmd, root)
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    cmd.env = .Some(cfg.env.clone())
+    cmd
+}
+
+fn run(ticket: Ticket, cmd: std.sys.Command) -> str needs { Control, std.sys.Process, std.sys.Clock }
+    fails { Fault, std.sys.IoError } {
+    alive(ticket)?
+    let child = std.sys.spawn_io(cmd, .{
+        stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true,
+    })?
+    defer child.abort()
+    let log = std.bytes.Bytes.new()
+    while true {
+        alive(ticket)?
+        let n = child.read_stdout_within(mut log, 50_000_000u64) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue,
+            _ => ?,
+        }
+        if log.len() > 65_536u64 { log.consume(log.len() - 65_536u64) }
+        if n == 0u64 {
+            let status = child.wait_within(50_000_000u64)?
+            if status is .Some(exit) {
+                let text = std.text.from_utf8_lossy(log.view_of()).trim()
+                if exit is .Code { code: 0u8 } { return text }
+                if !text.is_empty() { fail fault(text) }
+                fail fault("${cmd.program} failed (${exit}).")
+            }
+        }
+    }
+    fail fault("Build interrupted.")
+}
+
+fn cli(cfg: Config, base: str, args: [str]) -> std.sys.Command {
+    let cmd = command(cfg, "${base}/project", cfg.compiler, ["--db", "${base}/db"])
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    cmd
+}
+
+fn port_number(raw: u64) -> u16 needs { std.sys.Net } fails { Fault, std.sys.IoError } {
+    if raw != 0u64 && (raw < 1024u64 || raw > 65535u64) {
+        fail fault("Expected an available port between 1024 and 65535.")
+    }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(raw.to_u16()), .{ reuse_addr: false })?
+    defer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.local_port(listener)?
+}
+
+fn ready(port: u16, supervisor: bool) -> bool needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots
+} fails { Fault } {
+    if !supervisor {
+        let socket = std.sys.Net.connect(std.sys.SocketAddr.localhost(port),
+            .Some(.{ sec: 0i64, nsec: 200_000_000i64 })) ?? return false
+        std.sys.Net.close_quiet(move socket)
+        return true
+    }
+    provide {
+        http.DnsLookup,
+        http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }),
+    } {
+        let status = http.Client.get("http://127.0.0.1:${port}/__bw_dev/status", .{
+            timeout: .Some(.{ total_ms: 750u64 }), max_response_bytes: .Some(65_536u64),
+        }) ?? return false
+        let doc = std.json.Doc.parse_bytes(status.body) ?? return false
+        if doc.root().get("last_error") is .Some(node) {
+            let msg = node.as_str() ?? ""
+            if !msg.is_empty() { fail fault(msg) }
+        }
+        let active = doc.root().get("active_port") ?? return false
+        (active.as_u64() ?? 0u64) > 0u64
+    }
+}
+
+fn await_start(ticket: Ticket, mut child: std.sys.IoChild, port: u16, supervisor: bool)
+    needs { Control, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Dns, std.sys.TlsRoots }
+    fails { Fault, std.sys.IoError } {
+    while true {
+        alive(ticket)?
+        if child.try_wait()? is .Some(status) {
+            fail fault("Server exited before listening (${status}). See the launcher terminal.")
+        }
+        if ready(port, supervisor)? { return }
+        std.sys.Clock.sleep(std.time.millis(75i64))
+    }
+}
+
+fn serve(ticket: Ticket, cfg: Config, base: str, exe: str, entry: str, requested: u64,
+    files: Vec<Source>, preview_root: str) -> http.Response needs {
+    Control, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Net, std.sys.Clock, std.sys.Poll,
+    std.sys.Dns, std.sys.TlsRoots
+} fails { Fault, std.sys.IoError } {
+    alive(ticket)?
+    Control.close()
+    let port = port_number(requested)?
+    let root = "${base}/project"
+    let supervisor = entry == "todo.dev.main" && preview_root.is_empty()
+    let args: Vec<str> = ["--port", "${port}"]
+    if !preview_root.is_empty() {
+        args = ["--preview-port", "${port}", "--root", preview_root.clone(), "--trust-projects"]
+    } else if supervisor {
+        args = ["--port", "${port}", "--root", root.clone(), "--blood", cfg.compiler.clone(),
+                "--cache-dir", "${base}/dev-cache"]
+        if cfg.x64 { args.push("--x64") }
+    }
+    let child = std.sys.spawn_io(command(cfg, root, exe, args), .{
+        stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true,
+    })?
+    await_start(ticket, mut child, port, supervisor) catch {
+        e => {
+            terminate(move child)
+            fail e
+        },
+    }
+    if !Control.install(ticket.id, move child, base, files, preview_root.is_empty()) {
+        fail fault("Build stopped.")
+    }
+    let url = "http://127.0.0.1:${port}/"
+    json_reply(200u16, "{\"ok\":true,\"url\":\"${url}\",\"message\":\"Serving ${entry} at ${url}\"}")
+}

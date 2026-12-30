@@ -1,0 +1,150 @@
+/// Normalise the existing colour lexer spans without copying the source.
+/// Every span remains in the UTF-16 coordinates used by the Blood text store.
+namespace formatter
+
+@derive(Copy)
+struct Token {
+    start: u64 = 0u64
+    end: u64 = 0u64
+    tag: u32 = 0u32
+    tight_start: bool = false
+    tight_next: bool = false
+    tight_end: bool = false
+}
+
+fn Token.is_text(t: Token, src: [u16], word: str) -> bool {
+    if t.end - t.start != word.len() { return false }
+    for i in 0..word.len() {
+        if src[t.start + i] != word.byte(i).to_u16() { return false }
+    }
+    true
+}
+
+fn Token.one_of(t: Token, src: [u16], words: [str]) -> bool {
+    for s in words {
+        if t.is_text(src, s) { return true }
+    }
+    false
+}
+
+fn Token.open_literal(t: Token, src: [u16]) -> bool {
+    let a = t.start
+    let b = t.end
+    if b - a >= 3u64 && src[a] == 34u16 && src[a + 1u64] == 34u16 && src[a + 2u64] == 34u16 {
+        return b - a < 6u64 || src[b - 1u64] != 34u16 || src[b - 2u64] != 34u16 || src[b - 3u64] != 34u16
+    }
+    if a >= b || src[a] != 114u16 { return false }
+    let i = a + 1u64
+    while i < b && src[i] == 35u16 { i += 1u64 }
+    if i == b || src[i] != 34u16 { return false }
+    let count = i - a - 1u64
+    if b - a < 3u64 + count * 2u64 || src[b - count - 1u64] != 34u16 { return true }
+    for j in (b - count)..b { if src[j] != 35u16 { return true } }
+    false
+}
+
+fn generic_call(src: [u16], at: u64) -> bool {
+    let end = std.num.min(src.len(), at + 280u64)
+    let last = std.num.min(end, at + 258u64)
+    for i in (at + 1u64)..last {
+        match src[i] {
+            59u16 | 40u16 | 41u16 | 123u16 | 125u16 | 61u16 | 43u16 | 124u16 | 38u16 => return false,
+            62u16 => {
+                if i == at + 1u64 { continue }
+                let j = i + 1u64
+                while j < end && (src[j] == 32u16 || src[j] == 9u16 || src[j] == 10u16) { j += 1u64 }
+                if j < end && src[j] == 40u16 { return true }
+            },
+            _ => (),
+        }
+    }
+    false
+}
+
+fn add(src: [u16], mut ts: Vec<Token>, mut angles: u64, tag: u32, start: u64, end: u64) {
+    let t = Token { start, end, tag }
+    let n = ts.len()
+    if tag == 10u32 && t.is_text(src, "<") && (angles > 0u64 ||
+        (n > 0u64 && ts[n - 1u64].tag == 2u32) ||
+        (n > 1u64 && ts[n - 2u64].is_text(src, "fn")) || generic_call(src, start)) {
+        t.tight_start = true
+        t.tight_next = true
+        angles += 1u64
+    } else if tag == 10u32 && angles > 0u64 && src[start] == 62u16 {
+        let i = start
+        while i < end && src[i] == 62u16 { i += 1u64 }
+        if i == end || (i + 1u64 == end && src[i] == 61u16) {
+            // Split the ends of nested generic types away from assignment.
+            i = start
+            while i < end && angles > 0u64 && src[i] == 62u16 {
+                ts.push(Token { start: i, end: i + 1u64, tag, tight_start: true, tight_end: true })
+                angles -= 1u64
+                i += 1u64
+            }
+            if i == end { return }
+            t.start = i
+        }
+    } else if t.one_of(src, [";", "{", "}"]) { angles = 0u64 }
+    ts.push(t)
+}
+
+fn whitespace(src: [u16]) -> bool {
+    for c in src {
+        if c != 32u16 && c != 9u16 && c != 10u16 { return false }
+    }
+    true
+}
+
+fn tokens(src: [u16], data: [u32]) -> Option<Vec<Token>> {
+    if src.len() > 1_500_000u64 || data.len() % 3u64 != 0u64 { return .None }
+    let ts = Vec.with_capacity<Token>(data.len() / 3u64)
+    let cursor = 0u64
+    let angles = 0u64
+    let i = 0u64
+    while i < data.len() {
+        let tag = data[i]
+        let a = data[i + 1u64].to_u64()
+        let b = data[i + 2u64].to_u64()
+        i += 3u64
+        if tag >= 20u32 { continue }
+        if a < cursor || b <= a || b > src.len() || !whitespace(src[cursor..a]) { return .None }
+        let n = ts.len()
+        let literal = tag == 4u32 || tag == 13u32 || (tag == 12u32 && src[a] != 64u16)
+        if literal && n > 0u64 && ts[n - 1u64].tag == 4u32 &&
+            (ts[n - 1u64].end == a || ts[n - 1u64].open_literal(src)) {
+            ts[n - 1u64].end = b
+        } else if tag == 11u32 {
+            let j = a
+            while j < b {
+                let k = if j + 1u64 < b && src[j] == 46u16 && src[j + 1u64] == 46u16 { j + 2u64 } else { j + 1u64 }
+                add(src, mut ts, mut angles, tag, j, k)
+                j = k
+            }
+        } else if tag == 10u32 && b == a + 2u64 && (src[a + 1u64] == 45u16 || src[a + 1u64] == 33u16) &&
+            (src[a] == 61u16 || src[a] == 43u16 || src[a] == 42u16 || src[a] == 47u16 || src[a] == 37u16 || src[a] == 45u16) {
+            add(src, mut ts, mut angles, tag, a, a + 1u64)
+            add(src, mut ts, mut angles, tag, a + 1u64, b)
+        } else {
+            add(src, mut ts, mut angles, if literal { 4u32 } else { tag }, a, b)
+        }
+        cursor = b
+    }
+    if ts.is_empty() || !whitespace(src[cursor..]) { return .None }
+    .Some(ts)
+}
+
+@export("fmt_verify")
+pub fn verify(a: [u16], spans_a: [u32], b: [u16], spans_b: [u32]) -> bool {
+    let left = tokens(a, spans_a) ?? return false
+    let right = tokens(b, spans_b) ?? return false
+    if left.len() != right.len() { return false }
+    for i in 0..left.len() {
+        let x = left[i]
+        let y = right[i]
+        if x.end - x.start != y.end - y.start { return false }
+        for j in 0..(x.end - x.start) {
+            if a[x.start + j] != b[y.start + j] { return false }
+        }
+    }
+    true
+}

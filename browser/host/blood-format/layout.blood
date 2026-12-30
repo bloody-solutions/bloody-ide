@@ -1,0 +1,137 @@
+namespace formatter
+
+@derive(Copy)
+struct Scope {
+    pending: u32 = 0u32
+    expand: bool = false
+    matching: bool = false
+    effect: bool = false
+}
+
+fn effect(t: Token, src: [u16]) -> bool {
+    t.one_of(src, ["needs", "fails", "requires", "ensures", "where"])
+}
+
+fn prefix(t: Token, src: [u16]) -> bool {
+    t.end == 0u64 || (t.tag == 10u32 && !t.tight_end) ||
+    t.one_of(src, ["(", "[", "{", ",", ":", ";", "return", "break", "let", "if", "while", "for", "in",
+        "assert", "match", "move", "view", "mut", "fail", "requires", "ensures", "else", "try", "catch"])
+}
+
+fn space(left: Token, right: Token, src: [u16]) -> bool {
+    if right.tag == 6u32 { return true }
+    if right.one_of(src, [",", ":", ";", ")", "]", "?"]) || left.one_of(src, ["(", "["]) { return false }
+    if left.is_text(src, "{") || right.is_text(src, "}") {
+        return !(left.is_text(src, "{") && right.is_text(src, "}"))
+    }
+    if right.is_text(src, "{") { return true }
+    if right.one_of(src, [".", ".."]) { return prefix(left, src) }
+    if left.one_of(src, [".", ".."]) || right.tight_start || left.tight_next { return false }
+    if right.one_of(src, ["(", "["]) { return prefix(left, src) }
+    true
+}
+
+fn same(src: [u16], start: u64, end: u64, lines: u64, spaces: u64) -> bool {
+    if end - start != lines + spaces { return false }
+    for i in start..(start + lines) { if src[i] != 10u16 { return false } }
+    for i in (start + lines)..end { if src[i] != 32u16 { return false } }
+    true
+}
+
+// Emit compact edit records. A selection beginning on an indented line
+// can own its indentation without owning the newline before it.
+fn emit(src: [u16], ranges: [u32], start: u64, end: u64, line: u64, lines: u64, spaces: u64,
+    mut out: [u32], mut n: u64) {
+    if same(src, start, end, lines, spaces) { return }
+    let from = start
+    let breaks = lines
+    if !ranges.is_empty() {
+        let i = 0u64
+        let accepted = false
+        while i + 1u64 < ranges.len() {
+            let a = ranges[i].to_u64()
+            let b = ranges[i + 1u64].to_u64()
+            i += 2u64
+            if end < a || end >= b { continue }
+            if line >= a && line > start && lines > 0u64 {
+                if same(src, line, end, 0u64, spaces) { return }
+                from = line
+                breaks = 0u64
+                accepted = true
+                break
+            }
+            if start > a || (start == a && (start == 0u64 || src[start - 1u64] == 10u16)) {
+                accepted = true
+                break
+            }
+        }
+        if !accepted { return }
+    }
+    if n + 4u64 <= out.len() {
+        out[n] = from.to_u32()
+        out[n + 1u64] = end.to_u32()
+        out[n + 2u64] = breaks.to_u32()
+        out[n + 3u64] = spaces.to_u32()
+    }
+    n += 4u64
+}
+
+// A return value of zero refuses the edit. Otherwise return one plus the
+// number of UTF-16 edit words required so a small host buffer can be retried.
+@export("fmt_layout")
+pub fn layout(src: [u16], data: [u32], width: u32, manifest: bool, ranges: [u32], mut out: [u32]) -> u32 {
+    let ts = tokens(src, data) ?? return 0u32
+    let step = if width >= 1u32 && width <= 16u32 { width.to_u64() } else { 4u64 }
+    let pending = if manifest { 1u32 } else { 0u32 }
+    let stack: Vec<Scope> = []
+    let n = 0u64
+    let left = Token {}
+    for i in 0..ts.len() {
+        let t = ts[i]
+        let was_close = t.one_of(src, [")", "]", "}"]) && !stack.is_empty()
+        let closing = if was_close { stack.try_pop() ?? Scope {} } else { Scope {} }
+        if t.one_of(src, ["-", "!", "~", "+"]) { t.tight_next = prefix(left, src) }
+        else if t.is_text(src, "=") && left.is_text(src, "..") { t.tight_next = true }
+        let enclosing = if stack.is_empty() { Scope {} } else { stack[stack.len() - 1u64] }
+        let split = closing.expand || (enclosing.expand && (left.is_text(src, "{") ||
+            (left.is_text(src, ";") && !t.is_text(src, "}") && t.tag != 6u32)))
+        let line = left.end
+        let lines = 0u64
+        let spaces = 0u64
+        if i > 0u64 {
+            for j in left.end..t.start {
+                if src[j] == 10u16 {
+                    line = j + 1u64
+                    if lines < 2u64 { lines += 1u64 }
+                }
+            }
+            if lines > 0u64 || split {
+                let extra = effect(t, src) || (t.is_text(src, ".") && !enclosing.matching) ||
+                    t.is_text(src, "->") || (left.tag == 10u32 && !left.tight_end &&
+                        !left.is_text(src, "?") && !was_close && enclosing.expand)
+                if lines == 0u64 { lines = 1u64 }
+                spaces = step * (stack.len() + (if extra { 1u64 } else { 0u64 }))
+            } else if space(left, t, src) { spaces = 1u64 }
+        }
+        emit(src, ranges, left.end, t.start, line, lines, spaces, mut out, mut n)
+        if t.is_text(src, "match") { pending = 2u32 }
+        else if t.one_of(src, ["fn", "if", "else", "for", "while", "loop", "test",
+            "struct", "enum", "trait", "impl", "service"]) { pending = 1u32 }
+        if t.one_of(src, ["(", "[", "{"]) {
+            let is_effect = t.is_text(src, "{") && effect(left, src)
+            let block = t.is_text(src, "{") && pending != 0u32 && !is_effect
+            let empty = i + 1u64 < ts.len() && ts[i + 1u64].is_text(src, "}")
+            stack.push(Scope {
+                pending, expand: block && !empty, matching: block && pending == 2u32, effect: is_effect,
+            })
+            pending = 0u32
+        } else if was_close {
+            pending = if closing.effect { closing.pending }
+                else if closing.pending != 0u32 && !t.is_text(src, "}") { 1u32 }
+                else { 0u32 }
+        }
+        left = t
+    }
+    emit(src, ranges, left.end, src.len(), left.end, 1u64, 0u64, mut out, mut n)
+    n.to_u32() + 1u32
+}

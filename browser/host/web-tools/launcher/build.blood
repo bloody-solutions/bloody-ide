@@ -1,0 +1,165 @@
+namespace bloide.launcher
+
+struct State {
+    child: Option<std.sys.IoChild>
+    root: str = ""
+    files: Vec<Source> = []
+    editable: bool = false
+    generation: u64 = 0u64
+}
+
+fn terminate(move child: std.sys.IoChild) needs { std.sys.Process } {
+    // Let the dev supervisor stop its own children before aborting the group.
+    if !(std.os.target() is .Windows) && (child.try_wait() ?? .None) is .None {
+        let _ = try { std.sys.Process.kill(child.pid().to_u64(), 15i32)? }
+        let _ = try { child.wait_within(1_500_000_000u64)? }
+    }
+    child.abort()
+}
+
+fn dispose(move s: State) needs { std.sys.Process, std.sys.Fs } {
+    let State { child, root, .. } = move s
+    match move child { .Some(c) => terminate(move c), .None => () }
+    if !root.is_empty() { std.sys.Fs.remove_tree(root) ?? () }
+}
+
+shareable service Control {
+    fn stop()
+    fn close()
+    fn generation() -> u64
+    fn install(id: u64, move child: std.sys.IoChild, base: str, files: Vec<Source>, editable: bool) -> bool
+    fn sync(files: Vec<Source>) fails { Fault, std.sys.IoError }
+}
+
+fn clear(state: Shared<Mutex<State>>, cancel: bool) needs { std.sys.Process, std.sys.Fs } {
+    let old = state.with_mutex { s =>
+        let next = if cancel { s.generation + 1u64 } else { s.generation }
+        std.mem.replace(mut s, State { child: .None, generation: next })
+    }
+    dispose(move old)
+}
+
+layer Session(state: Shared<Mutex<State>>): Control needs { std.sys.Process, std.sys.Fs } {
+    fn stop() { clear(state, true) }
+    fn close() { clear(state, false) }
+    fn generation() -> u64 { state.with_mutex { s => s.generation } }
+    fn install(id: u64, move child: std.sys.IoChild, base: str, files: Vec<Source>, editable: bool) -> bool {
+        let pending: Option<std.sys.IoChild> = .Some(move child)
+        state.with_mutex { s =>
+            if s.generation == id {
+                let previous = std.mem.replace(mut s.child, std.mem.replace(mut pending, .None))
+                match move previous { .Some(c) => terminate(move c), .None => () }
+                s.root = base.clone()
+                s.files = files.clone()
+                s.editable = editable
+            }
+        }
+        match move pending { .Some(c) => { terminate(move c)
+            false }, .None => true }
+    }
+    fn sync(files: Vec<Source>) fails { Fault, std.sys.IoError } {
+        state.with_mutex { s =>
+            if !s.editable { fail fault("Start a local server first.") }
+            let active = std.mem.replace(mut s.child, .None)
+            let .Some(child) = move active else { fail fault("Start a local server first.") }
+            let ended = child.try_wait() ?? .Some(.Unknown)
+            let previous = std.mem.replace(mut s.child, .Some(move child))
+            match move previous { .Some(c) => terminate(move c), .None => () }
+            if ended is .Some { fail fault("Server has stopped. Press Run to restart it.") }
+            update("${s.root}/project", files, s.files)?
+            s.files = files.clone()
+        }
+    }
+}
+
+fn build(body: [u8], cfg: Config) -> http.Response needs {
+    Control, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Net,
+    std.sys.Clock, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots
+} fails { Fault, std.sys.IoError } {
+    let job = std.json.decode_bytes<Job>(body) catch {
+        bad => fail fault("Invalid build request: ${bad.format()}"),
+    }
+    let Job { mode, files, targets, entry, port, dist } = move job
+    if mode == "stop" {
+        Control.stop()
+        return result(true, "Stopped.")
+    }
+    let sources = files ?? []
+    let modules = targets ?? []
+    validate(sources, modules)?
+    if mode == "sync" {
+        Control.sync(sources)?
+        return result(true, "Updated server files.")
+    }
+    let entry_name = entry ?? ""
+    if mode == "build" {
+        if modules.is_empty() { fail fault("Specify one or more WASM build targets.") }
+    } else if mode == "site" || mode == "preview" || mode == "serve" {
+        if !valid_entry(entry_name) { fail fault("Expected a Blood entry point such as landing.main.") }
+    } else if mode != "check" && mode != "test" {
+        fail fault("Unknown blood-web command.")
+    }
+    let ticket = Ticket { id: Control.generation(), started: std.perf.now_ns(), timeout: cfg.seconds }
+    let base = std.path.join(cfg.temp, nonce()?)
+    let root = std.path.join(base, "project")
+    std.sys.Fs.create_dir_mode(base, 448u32)?
+    let keep = false
+    defer { if !keep { std.sys.Fs.remove_tree(base) ?? () } }
+    materialise(cfg.root, root, sources)?
+    if mode == "check" || mode == "test" {
+        let args: Vec<str> = if mode == "check" { ["check", "--all-errors"] } else { ["test", "--engine", "native"] }
+        let log = run(ticket, cli(cfg, base, args))?
+        return result(true, if log.is_empty() { "Blood ${mode} passed." } else { log })
+    }
+    let encoded: Vec<str> = []
+    let names: Vec<str> = []
+    let total = 0u64
+    for target in modules {
+        let path = output(target.path)
+        let dest = local(root, path)?
+        std.sys.Fs.make_dir_all(std.path.parent(dest) ?? root.clone())?
+        let _ = run(ticket, cli(cfg, base, ["build", target.entry.clone(), "-o", path, "--emit",
+            "cdylib", "--target", "wasm32-unknown-unknown", "--opt", "z", "--lto", "full"]))?
+        let info = std.sys.Fs.lstat(dest)?
+        if !(info.kind is .File) || info.len > ARTIFACT_LIMIT - total {
+            fail fault("Expected regular WASM files totalling at most 32 MiB.")
+        }
+        total += info.len
+        let blob = std.sys.Fs.read(dest)?
+        if blob.len() != info.len || blob.len() < 8u64 ||
+            !std.bytes.starts_with(blob, b"\x00asm\x01\x00\x00\x00") {
+            fail fault("Expected WASM output at ${target.path}.")
+        }
+        if mode == "build" {
+            names.push(target.path.clone())
+            encoded.push("${std.json.encode(target.path)}:\"${std.enc.base64_str(blob, .Standard)}\"")
+        }
+    }
+    if mode == "build" {
+        let message = std.json.encode("Built ${std.text.join(names, ", ")}")
+        let parts = std.text.join(encoded, ",")
+        return json_reply(200u16, "{\"ok\":true,\"modules\":{${parts}},\"message\":${message}}")
+    }
+    let output_bin = if std.os.target() is .Windows { "target/bloide-app.exe" } else { "target/bloide-app" }
+    let exe = local(root, output_bin)?
+    let _ = run(ticket, cli(cfg, base, ["build", entry_name.clone(), "-o", output_bin, "--dev"]))?
+    if mode == "serve" {
+        let response = serve(ticket, cfg, base, exe, entry_name, port ?? 0u64, sources, "")?
+        keep = true
+        return response
+    }
+    let folder = dist ?? "target/landing-dist"
+    let dest = local(root, folder)?
+    let log = run(ticket, command(cfg, root, exe, [folder.clone()]))?
+    let _ = local(root, folder)?
+    let site = Site {}
+    collect(dest, "", mut site)?
+    if site.files.is_empty() { fail fault("The generated site is empty.") }
+    if mode == "preview" {
+        let response = serve(ticket, cfg, base, cfg.exe, entry_name, 0u64, sources, dest)?
+        keep = true
+        return response
+    }
+    let message = std.json.encode(if log.is_empty() { "Site built." } else { log })
+    json_reply(200u16, "{\"ok\":true,\"site\":\"${archive(site)}\",\"message\":${message}}")
+}

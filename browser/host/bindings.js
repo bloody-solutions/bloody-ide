@@ -1,131 +1,62 @@
-import { records } from './wasm.js';
+import { lexer } from './wasm.js';
 
-// Blood supplies UTF-16 ranges for genuine identifiers. Resolve their role
-// across lines without matching text in strings, comments or member names.
-const parameter = 8,
-  interpolation = 13,
-  variable = 14,
-  field = 15;
-export const colourCount = field + 1;
-
-// The lexer sees a variable or member before '<'. Require an adjacent type
-// list followed by a call so ordinary comparisons keep their normal colours.
-function genericCall(src, end) {
-  return src[end] === '<' && /^<[\w.,<>; \t\[\]]+>[ \t]*\(/.test(src.slice(end, end + 500));
-}
-
-// Keep the lexer's original interpolation span for navigation and edits.
-// Only its visible colours need the tokens inside $name or ${expression}.
-function expressionColours(src, a, b, params, cache) {
-  const braces = src[a + 1] === '{',
-    from = a + (braces ? 2 : 1),
-    to = b - (braces ? 1 : 0),
-    text = src.slice(from, to);
-  let tokens = cache.get(text);
-  if (!tokens) {
-    tokens = records(text);
-    if (cache.size < 128) cache.set(text, tokens);
-  }
-  const parts = [interpolation, a, from];
-  for (let i = 0; i < tokens.length; i += 3) {
-    let tag = tokens[i];
-    if (tag >= colourCount) continue;
-    const start = tokens[i + 1],
-      end = tokens[i + 2];
-    if ((tag === variable || tag === 7) && genericCall(text, end)) tag = 3;
-    else if (tag === variable && params.has(text.slice(start, end))) tag = parameter;
-    parts.push(tag, from + start, from + end);
-  }
-  if (braces) parts.push(interpolation, to, b);
-  return parts;
-}
+export const colourCount = 16;
 
 export function drawColour(data, i, embedded, add) {
-  const parts = data[i] === interpolation && embedded?.get(i);
+  const parts = data[i] === 13 && embedded?.get(i);
   if (!parts) return add(data[i], data[i + 1], data[i + 2]);
   for (let j = 0; j < parts.length; j += 3) add(parts[j], parts[j + 1], parts[j + 2]);
 }
 
+// Keep the entire enclosing function for lexical scope, but don't copy
+// unrelated text and tokens over the WASM boundary on each keystroke.
 export function colourBindings(src, data, patch) {
-  // A line edit may rename a parameter used further down the same function.
-  // Stop at the next function and only invalidate spans whose role changed.
-  const first = patch?.first ?? 0,
-    last = patch?.last ?? data.length;
-  let start = first;
+  if (!data.length) return;
+  const first = patch?.first ?? 0, last = patch?.last ?? data.length;
+  let start = first, stop = last;
   while (start && data[start] !== 20) start -= 3;
-  const params = new Set(),
-    shadows = [];
-  let embedded,
-    cache,
-    signature = false,
-    parens = 0,
-    depth = 0,
-    effects = 0,
-    keyword = '';
-  for (let i = start; i < data.length; i += 3) {
-    const tag = data[i],
-      a = data[i + 1],
-      b = data[i + 2];
-    if (tag === 20) {
-      if (i >= last) break;
-      params.clear();
-      shadows.length = 0;
-      signature = true;
-      depth = effects = parens = 0;
-      keyword = '';
-    } else if (tag === 1) {
-      const word = src.slice(a, b);
-      if (word !== 'mut' && word !== 'view' && word !== 'move') keyword = word;
-    } else if (tag === 11) {
-      const c = src[a];
-      if (signature && c === '(') parens++;
-      if (signature && c === ')' && --parens <= 0) signature = false;
-      if (c === '{') {
-        if (effects || (!depth && (keyword === 'needs' || keyword === 'fails'))) effects++;
-        else depth++;
-      } else if (c === '}') {
-        if (effects) effects--;
-        else if (depth) {
-          while (shadows.length && shadows.at(-1).depth >= depth) params.add(shadows.pop().name);
-          if (!--depth) params.clear();
-        }
+  while (stop < data.length && data[stop] !== 20) stop += 3;
+  if (start === stop) return;
+  const origin = start ? data[start + 1] : 0;
+  const end = stop < data.length ? data[stop + 1] : src.length;
+  const units = end - origin, words = stop - start;
+  const lib = lexer();
+  let capacity = 128;
+  for (;;) {
+    const size = 16 + 4 * (words + capacity) + 2 * units;
+    const ptr = lib.blood_alloc(size, 16) >>> 0;
+    if (!ptr) throw new RangeError('Cannot allocate Blood binding buffer');
+    try {
+      const tokens = ptr + 16, spans = tokens + 4 * words, code = spans + 4 * capacity;
+      const view = new Uint16Array(lib.memory.buffer, code, units);
+      for (let i = 0; i < units; i++) view[i] = src.charCodeAt(origin + i);
+      new Uint32Array(lib.memory.buffer, tokens, words).set(data.subarray(start, stop));
+      new Uint32Array(lib.memory.buffer, ptr, 4).set([
+        first - start, patch?.from ?? 0, last - start, patch?.end ?? src.length,
+      ]);
+      const n = lib.bloide_roles(code, units, origin, tokens, words, first - start,
+        last - start, ptr, 4, spans, capacity) >>> 0;
+      if (n > capacity) {
+        capacity = n;
+        continue;
       }
-      keyword = '';
-    } else if (tag === interpolation && i >= first) {
-      embedded ??= new Map();
-      cache ??= new Map();
-      embedded.set(i, expressionColours(src, a, b, params, cache));
-      // Earlier edits can change which parameter a later expression sees.
-      if (i >= last) {
-        patch.last = i + 3;
-        patch.end = Math.max(patch.end, b);
+      data.set(new Uint32Array(lib.memory.buffer, tokens, words), start);
+      if (patch) {
+        const bounds = new Uint32Array(lib.memory.buffer, ptr, 4);
+        patch.first = start + bounds[0];
+        patch.from = bounds[1];
+        patch.last = start + bounds[2];
+        patch.end = bounds[3];
       }
-      keyword = '';
-    } else if ((tag === variable || tag === 7) && genericCall(src, b)) {
-      data[i] = 3;
-      keyword = '';
-    } else if (tag === variable || tag === parameter || tag === field) {
-      const name = src.slice(a, b);
-      const typed = data[i + 3] === 11 && src[data[i + 4]] === ':';
-      let role = variable;
-      if (signature && parens === 1 && typed) {
-        params.add(name);
-        role = parameter;
-      } else if (keyword === 'let' || keyword === 'for') {
-        if (params.delete(name)) shadows.push({ name, depth: depth + (keyword === 'for' ? 1 : 0) });
-      } else if (typed) role = field;
-      else if (params.has(name)) role = parameter;
-      keyword = '';
-      if (role === tag) continue;
-      data[i] = role;
-      if (i < first) {
-        patch.first = Math.min(patch.first, i);
-        patch.from = Math.min(patch.from, a);
-      } else if (i >= last) {
-        patch.last = i + 3;
-        patch.end = Math.max(patch.end, b);
+      if (!n) return;
+      const entries = new Uint32Array(lib.memory.buffer, spans, n).slice();
+      const embedded = new Map();
+      for (let at = 0; at < n;) {
+        const index = start + entries[at++], length = entries[at++];
+        embedded.set(index, entries.subarray(at, at + length));
+        at += length;
       }
-    } else if (tag !== 6) keyword = '';
+      return embedded;
+    } finally { lib.blood_free(ptr, size); }
   }
-  return embedded;
 }

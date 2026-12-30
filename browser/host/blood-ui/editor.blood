@@ -1,0 +1,100 @@
+namespace chrome
+
+priv fn find_button(mut v: web.View<()>, key: str, text: str, hint: str = "") {
+    v.el("button", class: "cm-button", title: hint, label: hint) { v =>
+        v.attr("name", key)
+        if key == "case" || key == "word" || key == "regex" {
+            v.aria(.Pressed(false))
+        }
+        v.text(text)
+    }
+}
+
+priv fn find_field(mut v: web.View<()>, key: str, hint: str) {
+    v.el("input", class: "cm-textfield", label: hint) { v =>
+        v.attr("name", key)
+        v.attr("placeholder", hint)
+    }
+}
+
+priv fn find_panel(read_only: bool) -> str {
+    web.render_html { v =>
+        v.div(class: "cm-panels") { v =>
+            v.div(class: "cm-panel cm-search") { v =>
+                find_field(mut v, "search", "Find")
+                find_button(mut v, "previous", "Previous")
+                find_button(mut v, "next", "Next")
+                find_button(mut v, "case", "Aa", "Match case")
+                find_button(mut v, "word", "Word", "Whole word")
+                find_button(mut v, "regex", ".*", "Regular expression")
+                v.leaf("span", role: "status")
+                find_button(mut v, "close", "×", "Close search")
+                if !read_only {
+                    v.leaf("br")
+                    find_field(mut v, "replace", "Replace")
+                    find_button(mut v, "replace", "Replace")
+                    find_button(mut v, "replaceAll", "Replace all")
+                }
+            }
+        }
+    }
+}
+
+priv fn completion_panel(mut v: web.View<()>) {
+    v.div(class: "cm-tooltip cm-tooltip-autocomplete") { v =>
+        v.leaf("ul", role: "listbox")
+        v.leaf("div", class: "cm-tooltip cm-completionInfo")
+    }
+}
+
+priv fn completion_icon(kind: str) -> str {
+    if kind == "function" || kind == "method" { return "ƒ" }
+    if kind == "class" { return "◇" }
+    if kind == "property" { return "◆" }
+    if kind == "variable" { return "𝑥" }
+    if kind == "snippet" { return "" }
+    if kind == "keyword" { return "K" }
+    "·"
+}
+
+/// A single page of results. Items retain their positions in the ranked list.
+priv fn completion_rows(mut wire: web.WireIn) -> str {
+    web.render_html { v =>
+        while wire.remaining() >= 4u64 {
+            let kind = read(mut wire)
+            let cls = "cm-completionIcon cm-completionIcon-${kind}"
+            let label = read(mut wire)
+            let detail = read(mut wire)
+            v.el("li", role: "option") { v =>
+                v.span(class: cls) { v =>
+                    v.text(completion_icon(kind))
+                }
+                v.span(class: "cm-completionLabel") { v => v.text(label) }
+                if !detail.is_empty() { v.span(class: "cm-completionDetail") { v => v.text(detail) } }
+            }
+        }
+    }
+}
+
+priv fn hover_panel(mut wire: web.WireIn) -> str {
+    web.render_html { v =>
+        v.div(class: "cm-tooltip cm-tooltip-hover", role: "tooltip") { v =>
+            if flag(mut wire) {
+                let message = read(mut wire)
+                let source = read(mut wire)
+                v.el("ul", class: "cm-tooltip-lint") { v =>
+                    v.el("li", class: "cm-diagnostic-error") { v =>
+                        v.span(class: "cm-diagnosticText") { v => v.text(message) }
+                        if !source.is_empty() {
+                            v.span(class: "cm-diagnosticSource") { v => v.text(source) }
+                        }
+                        while wire.remaining() >= 4u64 {
+                            let name = read(mut wire)
+                            v.el("button", class: "cm-diagnosticAction") { v => v.text(name) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

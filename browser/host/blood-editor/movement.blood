@@ -1,0 +1,179 @@
+/// Keyboard navigation over UTF-16 document offsets.
+namespace editor
+
+priv fn high(u: u16) -> bool { std.utf16.is_high_surrogate(u) }
+priv fn low(u: u16) -> bool { std.utf16.is_low_surrogate(u) }
+
+priv fn Text.paired(t: Text, pos: u64) -> bool {
+    pos > 0u64 && pos < t.size.units && low(t.unit(pos)) && high(t.unit(pos - 1u64))
+}
+
+fn Text.scalar(t: Text, pos: u64) -> u32 {
+    let a = t.unit(pos)
+    if high(a) && pos + 1u64 < t.size.units {
+        let b = t.unit(pos + 1u64)
+        if low(b) { return 65536u32 + (a.to_u32() - 0xd800u32) * 1024u32 + (b.to_u32() - 0xdc00u32) }
+    }
+    if high(a) || low(a) { return 65533u32 }
+    a.to_u32()
+}
+
+fn Text.step(t: Text, pos: u64, right: bool) -> u64 {
+    if right {
+        if pos == t.size.units { return pos }
+        if t.paired(pos + 1u64) { return pos + 2u64 }
+        return pos + 1u64
+    }
+    if pos == 0u64 { return pos }
+    if t.paired(pos - 1u64) { return pos - 2u64 }
+    pos - 1u64
+}
+
+// Take the ASCII path on ordinary code. Delegate extended graphemes such as
+// accent sequences, flags and ZWJ emoji to Blood's Unicode tables. Include
+// adjacent ASCII base characters when making the short UTF-8 view.
+priv fn Text.grapheme(t: Text, at: u64, right: bool) -> u64 {
+    let pos = if t.paired(at) {
+        if right { at - 1u64 } else { at + 1u64 }
+    } else { at }
+    if right && pos == t.size.units || !right && pos == 0u64 { return pos }
+    let i = if right { pos } else { pos - 1u64 }
+    if t.unit(i) < 128u16 {
+        if right && t.unit(i) == 13u16 && i + 1u64 < t.size.units && t.unit(i+1u64) == 10u16 {
+            return pos + 2u64
+        }
+        if !right && t.unit(i) == 10u16 && i > 0u64 && t.unit(i-1u64) == 13u16 { return pos - 2u64 }
+        if right && (i + 1u64 == t.size.units || t.unit(i+1u64) < 128u16) { return pos + 1u64 }
+        if !right && (i == 0u64 || t.unit(i-1u64) < 128u16) { return pos - 1u64 }
+    }
+    // A non-ASCII line can be megabytes long. Expand the window only if
+    // this particular cluster might extend beyond it. Align both edges to
+    // scalar boundaries and preserve the parity of regional indicator runs.
+    let width = 24u64
+    while true {
+        let start = if right { pos } else { pos - std.num.min(pos, width) }
+        let end = if right { std.num.min(pos + width, t.size.units) } else { pos }
+        if t.paired(start) { start -= 1u64 }
+        if t.paired(end) { end += 1u64 }
+        let chunk = Vec.filled<u16>(end - start, 0u16)
+        t.read_into(start, mut chunk.view_of_mut())
+        let s = std.utf16.utf16_to_utf8_lossy(chunk)
+        let boundary = if right {
+            std.text.next_grapheme(s, 0u64)
+        } else {
+            std.text.prev_grapheme(s, s.len())
+        }
+        let enough = true
+        if right { enough = boundary < s.len() || end == t.size.units }
+        else if start > 0u64 {
+            enough = boundary > std.text.next_grapheme(s, 0u64)
+            if enough {
+                let cp = std.text.scalar_at(s, boundary)
+                if cp >= 0x1f1e6u32 && cp <= 0x1f1ffu32 {
+                    enough = false
+                    for ch in s[..boundary].chars() {
+                        if ch < 0x1f1e6u32 || ch > 0x1f1ffu32 {
+                            enough = true
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        if enough {
+            let lo = if right { 0u64 } else { boundary }
+            let hi = if right { boundary } else { s.len() }
+            let units = 0u64
+            for ch in s[lo..hi].chars() {
+                units += if ch >= 65536u32 { 2u64 } else { 1u64 }
+            }
+            return if right { pos + units } else { pos - units }
+        }
+        width *= 2u64
+    }
+    pos
+}
+
+fn category(cp: u32) -> u32 {
+    if cp < 128u32 {
+        if std.text.is_ascii_space(cp.to_u8()) { return 0u32 }
+        if std.text.is_ascii_alnum(cp.to_u8()) || cp == 95u32 { return 1u32 }
+        return 2u32
+    }
+    let .Some(ch) = std.text.Char.check(cp) else { return 2u32 }
+    if std.text.is_whitespace(ch) { return 0u32 }
+    if std.text.is_alphanumeric(ch) || (cp >= 0x300u32 && cp <= 0x36fu32) { return 1u32 }
+    2u32
+}
+
+fn Text.boundary(t: Text, at: u64, right: bool, word: bool) -> u64 {
+    if !word { return t.grapheme(at, right) }
+    let pos = at
+    let group = 0u32
+    while (if right { pos < t.size.units } else { pos > 0u64 }) {
+        let next = t.step(pos, right)
+        let cp = t.scalar(std.num.min(next, pos))
+        let kind = category(cp)
+        if group != 0u32 && kind != group { break }
+        group = kind
+        pos = next
+    }
+    pos
+}
+
+fn Document.navigate(mut d: Document, key: u32, extend: bool, word: bool, page: u64) {
+    let head = d.sel.head
+    let anchor = d.sel.anchor
+    let next = head
+    let row = d.text.row(head)
+    let vertical = key == 2u32 || key == 3u32 || key == 6u32 || key == 7u32
+    if vertical {
+        let goal = d.goal ?? (head - d.text.start(row))
+        let distance = if key < 6u32 { 1u64 } else { page }
+        let up = key == 2u32 || key == 6u32
+        let target = if up { row - std.num.min(distance, row) } else { std.num.min(row + distance, d.text.size.breaks) }
+        next = std.num.min(d.text.start(target) + goal, d.text.end(target))
+        if row == target { next = if up { 0u64 } else { d.text.size.units } }
+        if d.text.paired(next) { next -= 1u64 }
+        d.goal = .Some(goal)
+    } else {
+        d.goal = .None
+        if key < 2u32 {
+            let right = key == 1u32
+            if !extend && anchor != head {
+                next = if right { std.num.max(anchor, head) } else { std.num.min(anchor, head) }
+            } else {
+                next = d.text.boundary(head, right, word)
+            }
+        } else if key == 4u32 {
+            if word { next = 0u64 } else {
+                let start = d.text.start(row)
+                next = start
+                while next < d.text.size.units {
+                    let unit = d.text.unit(next)
+                    if unit != 32u16 && unit != 9u16 { break }
+                    next += 1u64
+                }
+                if next == head { next = start }
+            }
+        } else if key == 5u32 {
+            next = if word { d.text.size.units } else { d.text.end(row) }
+        }
+    }
+    d.sel = Selection { anchor: if extend { anchor } else { next }, head: next }
+}
+
+@export("doc_boundary")
+pub fn boundary(h: u64, pos: u32, right: bool, word: bool) -> u32 {
+    std.hot.with_box<Document, u32>(h) { d =>
+        d.text.boundary(pos.to_u64(), right, word).to_u32()
+    }
+}
+
+@export("doc_move")
+pub fn navigate(h: u64, key: u32, extend: bool, word: bool, page: u32, mut meta: [u32]) {
+    let d = std.hot.box_take<Document>(h)
+    d.navigate(key, extend, word, page.to_u64())
+    d.write(mut meta)
+    std.hot.box_put<Document>(h, move d)
+}

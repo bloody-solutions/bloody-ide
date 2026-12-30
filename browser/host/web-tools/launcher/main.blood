@@ -1,0 +1,127 @@
+namespace bloide.launcher
+
+fn flag(args: [str], key: str, fallback: str) -> str {
+    let i = 0u64
+    while i + 1u64 < args.len() {
+        if args[i] == key { return args[i + 1u64].clone() }
+        i += 1u64
+    }
+    fallback.clone()
+}
+
+fn has(args: [str], key: str) -> bool {
+    for s in args { if s == key { return true } }
+    false
+}
+
+fn environment() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for (name, value) in std.sys.Env.vars() {
+        if name != "BLOOD_TOOLCHAIN" && name != "NO_COLOR" { out.push("${name}=${value}") }
+    }
+    out.push("BLOOD_TOOLCHAIN=local")
+    out.push("NO_COLOR=1")
+    out
+}
+
+fn nonce() -> str needs { std.sys.Random } fails { Fault } {
+    let bytes = std.sys.Random.bytes(32u64) catch { _ => fail fault("Cannot create a private session.") }
+    std.enc.base64_str(bytes, .UrlNoPad)
+}
+
+fn open_browser(url: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let opener = match std.os.target() {
+        .MacOs => "open",
+        .Windows => "explorer.exe",
+        _ => "xdg-open",
+    }
+    let path = std.sys.which(opener, .AllowScripts) ?? return
+    let cmd = std.sys.command(path)
+    std.sys.arg(mut cmd, url)
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    cmd.timeout_ns = 3_000_000_000u64
+    let _ = try { std.sys.Process.run_status(cmd)? }
+}
+
+fn launch(args: [str]) needs {
+    std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Signals, std.sys.Random, std.sys.Stdio,
+    std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, std.tasks.Tasks
+} fails { Fault, std.sys.IoError, http.RouteConflict, http.WorkerLimitExceeded } {
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    let root = std.sys.Fs.resolve(flag(args, "--root", "."))?
+    if has(args, "--preview-port") {
+        let p = std.num.parse_u64(flag(args, "--preview-port", "")) ?? 0u64
+        if p < 1024u64 || p > 65535u64 { fail fault("Expected an available preview port.") }
+        preview(root, p.to_u16(), signals)?
+        return
+    }
+    let raw = flag(args, "--blood", "blood")
+    let .Some(binary) = std.sys.which(raw, .AllowScripts) else { fail fault("Blood not found. Use --blood /path/to/blood.") }
+    let compiler = std.sys.Fs.resolve(binary)?
+    let seconds = std.num.parse_u64(flag(args, "--timeout", "300")) ?? 0u64
+    if seconds == 0u64 || seconds > 86400u64 { fail fault("Expected a timeout of 1 to 86400 seconds.") }
+    if !std.sys.Fs.exists("${root}/Bloide.html")? || !std.sys.Fs.exists("${root}/workspace.blood")? {
+        fail fault("Extract the entire Web Tools archive and run from its root.")
+    }
+    let tmp = std.sys.Fs.resolve(std.sys.temp_dir())?
+    let temp = std.path.join(tmp, "bloide-web-${nonce()?}")
+    std.sys.Fs.create_dir_mode(temp, 448u32)?
+    defer std.sys.Fs.remove_tree(temp) ?? ()
+    let token = nonce()?
+    let exe = std.sys.Process.self_path()?
+    let pool = http.WorkerPool.new(.{ workers: 1u64, max_response_bytes: 52_428_800u64 })?
+    defer pool.release()
+    let (server, handle) = http.BoundServer.bind(.{
+        addr: http.LOOPBACK,
+        port: 0u16,
+        drain_ms: 250u64,
+        max_conns: 32u64,
+        config: .{ max_body: REQUEST_LIMIT, idle_ms: 15_000u64, max_headers: 96u64 },
+    })?
+    defer handle.release()
+    let authority = "127.0.0.1:${server.port()}"
+    let url = "http://${authority}/#bloide-web=${token}"
+    let cfg = Config {
+        root, authority, token, temp: temp.clone(), compiler, seconds, exe,
+        env: environment(), x64: (std.sys.Env.var("BLOOD_DEV_BACKEND") ?? "") == "x64",
+    }
+    let state = Shared.new_mutex<State>(State { child: .None })
+    defer state.release_mutex_with { move s => dispose(move s) }
+    provide {
+        Session(state), http.Ticker.None, http.SseHub.None, http.PipeLane.None,
+        Editor(cfg), Compiler(cfg), http.WorkerLane.FromPool(pool),
+    } {
+        std.sys.Stdio.eprintln("Bloide is running locally. Keep this URL private. Press Ctrl+C to stop.")
+        std.sys.Stdio.write_out("${url}\n") ?? ()
+        if !has(args, "--no-browser") { open_browser(url) }
+        scope {
+            let runner = fork { pool.run() }
+            defer runner.cancel()
+            defer pool.close()
+            defer Control.stop()
+            server.run_on_signals(signals)?
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks } {
+        std.sys.Process.ignore_sigpipe()
+        let args = std.os.args()
+        if !has(args, "--trust-projects") {
+            std.sys.Stdio.eprintln("Use --trust-projects only for trusted projects. Native builds run with your OS permissions.")
+            return 2u8
+        }
+        launch(args) catch {
+            Fault { message } => { std.sys.Stdio.eprintln(message)
+                return 1u8 },
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("${path}: ${kind.message()}")
+                return 1u8 },
+            _ => { std.sys.Stdio.eprintln("Could not start the local HTTP service.")
+                return 1u8 },
+        }
+        0u8
+    }
+}

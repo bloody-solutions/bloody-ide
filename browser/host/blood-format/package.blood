@@ -1,0 +1,7 @@
+Package {
+    name: "formatter"
+    src: "."
+    entry: "formatter.layout"
+    caps: []
+    ffi: Ffi { symbols: ["fmt_*"] }
+}

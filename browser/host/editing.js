@@ -1,79 +1,16 @@
-import { colourBindings, colourCount, drawColour } from './bindings.js';
-import { debugExtensions, numberEvents } from './breakpoints.js';
+import { colourBindings, colourCount } from './bindings.js';
 import { languageHelp } from './assistance.js';
 import { webHelp } from './web-assistance.js';
 import { isBlood, isManifest } from './source-path.js';
-import { rememberProjectEdit } from './project-edit.js';
 import sources from '../catalogue/sources.json';
-import { EditorState, StateField, Compartment } from '@codemirror/state';
-import {
-  EditorView,
-  Decoration,
-  keymap,
-  drawSelection,
-  dropCursor,
-  closeHoverTooltips,
-  hasHoverTooltips,
-  highlightSpecialChars,
-  highlightActiveLine,
-  highlightActiveLineGutter,
-  lineNumbers,
-  rectangularSelection,
-  highlightTrailingWhitespace,
-} from '@codemirror/view';
-import {
-  history,
-  defaultKeymap,
-  historyKeymap,
-  indentWithTab,
-  indentLess,
-  indentMore,
-  undo,
-  redo,
-  selectAll,
-  toggleComment,
-} from '@codemirror/commands';
-import { css } from '@codemirror/lang-css';
-import { html } from '@codemirror/lang-html';
-import { javascript, javascriptLanguage } from '@codemirror/lang-javascript';
-import { tagHighlighter, tags as t } from '@lezer/highlight';
-import {
-  foldService,
-  foldGutter,
-  foldKeymap,
-  indentService,
-  indentUnit,
-  getIndentUnit,
-  foldAll,
-  unfoldAll,
-  indentOnInput,
-  syntaxHighlighting,
-} from '@codemirror/language';
-import {
-  searchKeymap,
-  search,
-  openSearchPanel,
-  highlightSelectionMatches,
-  selectNextOccurrence,
-} from '@codemirror/search';
-import {
-  closeBrackets,
-  closeCompletion,
-  closeBracketsKeymap,
-  completionKeymap,
-  acceptCompletion,
-  snippet,
-} from '@codemirror/autocomplete';
-import {
-  setDiagnostics,
-  setDiagnosticsEffect,
-  lintGutter,
-  forEachDiagnostic,
-  nextDiagnostic,
-  previousDiagnostic,
-} from '@codemirror/lint';
+import { analysis, Session } from './blood-editor/session.js';
+import { EditorView } from './blood-editor/view.js';
+import { snippet } from './blood-editor/popups.js';
 import { records, parse, unpack } from './wasm.js';
 
+export { analysis, EditorView };
+export { selectAll, undo, redo } from './blood-editor/session.js';
+export { openSearchPanel, foldAll, unfoldAll, toggleLineComment, indentLess, indentMore } from './blood-editor/commands.js';
 export const symbols = [
   'function',
   'struct',
@@ -119,27 +56,6 @@ export function webLanguage(path) {
   return '';
 }
 
-const json = javascriptLanguage.configure({ top: 'SingleExpression' }, 'JSON');
-const webLanguages = { HTML: html, CSS: css, JavaScript: javascript, JSON: () => json };
-
-// Use the editor's existing theme classes, including inside <style> and style attributes.
-const webColours = syntaxHighlighting(
-  tagHighlighter([
-    { tag: [t.tagName, t.keyword, t.modifier], class: 'tok1' },
-    { tag: [t.className, t.labelName, t.typeName], class: 'tok2' },
-    { tag: [t.propertyName, t.function(t.variableName)], class: 'tok3' },
-    { tag: [t.attributeValue, t.string, t.character], class: 'tok4' },
-    { tag: [t.number, t.color, t.bool], class: 'tok5' },
-    { tag: [t.comment, t.meta], class: 'tok6' },
-    { tag: [t.attributeName, t.unit], class: 'tok8' },
-    { tag: [t.operator, t.angleBracket], class: 'tok10' },
-    { tag: t.punctuation, class: 'tok11' },
-    { tag: [t.atom, t.variableName], class: 'tok14' },
-  ]),
-);
-
-const guide = Decoration.mark({ class: 'guide' });
-const marks = Array.from({ length: colourCount }, (_, i) => Decoration.mark({ class: 'tok' + i }));
 const maxSource = 1500000;
 // A pair is emitted at its closing bracket. Unclosed brackets come last.
 function wordAt(data, pos) {
@@ -169,8 +85,9 @@ function patch(prev, tr, src) {
     to = b;
   });
   for (let pass = 0; ; pass++) {
-    from = doc.lineAt(from).from;
-    to = doc.lineAt(to).to;
+    from = from ? prev.src.lastIndexOf('\n',from-1)+1 : 0;
+    to = prev.src.indexOf('\n',to);
+    if (to < 0) to = doc.length;
     if (pass > 6 || (from === 0 && to === doc.length)) return;
     let left = from,
       right = to;
@@ -217,15 +134,26 @@ function patch(prev, tr, src) {
       if (data[i + 2] > to) data[i + 2] += delta;
     }
   }
-  return { data, from, end, first, last: first + chunk.length };
+  // An edit entirely within a line comment cannot introduce bindings or
+  // shift the lexical scope. Preserve the colours of all other lines.
+  const comment = last-first === 3 && old[first] === 6 && chunk.length === 3 &&
+    chunk[0] === 6 && slice.trimStart().startsWith('//') && prev.src.slice(from,to).trimStart().startsWith('//');
+  return { data, from, end, first, last: first + chunk.length, comment };
 }
 const multiline = /"""|r#*"/;
+// In dense source files a hash table allocates two entries for every pair
+// on each edit. Store the partner plus one directly by UTF-16 position.
+// Sparse documents (including plain prose) still use a small Map.
+class BracketIndex {
+  constructor(length) { this.ends = new Uint32Array(length); }
+  set(pos, other) { this.ends[pos] = other + 1; }
+  get(pos) { return this.ends[pos] ? this.ends[pos]-1 : undefined; }
+  has(pos) { return !!this.ends[pos]; }
+}
 function inspect(doc, prev, tr) {
   const src = doc.toString(),
-    marksList = [],
     outline = [],
     folds = new Map(),
-    pairs = new Map(),
     errors = [];
   let data = new Uint32Array(0),
     part,
@@ -239,8 +167,9 @@ function inspect(doc, prev, tr) {
     console.error(e);
     limit = true;
   }
-  const embedded = colourBindings(src, data, part);
-  const addMark = (tag, a, b) => marksList.push(marks[tag].range(a, b));
+  const embedded = part?.comment ? null : colourBindings(src, data, part);
+  const pairs = data.length > 5000 && data.length > src.length/3
+    ? new BracketIndex(src.length) : new Map();
   const { from = 0, end = src.length, first = 0, last = data.length } = part || {};
   let line = 1,
     next = src.indexOf('\n');
@@ -249,7 +178,7 @@ function inspect(doc, prev, tr) {
       a = data[i + 1],
       b = data[i + 2];
     if (tag < colourCount) {
-      if (i >= first && i < last) drawColour(data, i, embedded, addMark);
+      continue;
     } else if (tag >= 20 && tag < 30) {
       while (next !== -1 && next < a) {
         next = src.indexOf('\n', next + 1);
@@ -268,63 +197,45 @@ function inspect(doc, prev, tr) {
         message: ['Unexpected closing bracket', 'Mismatched bracket', 'Unclosed bracket'][tag - 40],
       });
   }
-  if (!limit) {
-    for (const m of src.slice(from, end).matchAll(/^[ \t]+/gm))
-      marksList.push(guide.range(from + m.index, from + m.index + m[0].length));
+  // Keep the compact triples returned by Blood. Materialise decorations only
+  // for visible lines, including any interpolation crossing the window.
+  const nested = new Map();
+  if (part && prev.nested.size) {
+    const delta = src.length - prev.src.length;
+    for (const [at, spans] of prev.nested) {
+      if (at < from) nested.set(at, spans);
+      else if (at >= end - delta)
+        nested.set(at + delta, delta ? spans.map((n,i) => i%3 ? n+delta : n) : spans);
+    }
   }
-  const decorations = part
-    ? prev.marks.map(tr.changes).update({
-        filterFrom: from,
-        filterTo: end,
-        filter: (a, b) => b <= from || a >= end,
-        add: marksList,
-        sort: true,
-      })
-    : Decoration.set(marksList, true);
-  return {
-    src,
-    // Include dependent references when a binding changes.
-    changed: part ? { from, end } : null,
-    marks: decorations,
-    data,
-    outline,
-    folds,
-    pairs,
-    errors,
-    limit,
-    multiline: part ? prev.multiline : multiline.test(src),
+  if (embedded) for (const [index, spans] of embedded) nested.set(data[index+1],spans);
+  const marks = {
+    between(a,b,add) {
+      const emit = (tag,start,stop) => {
+        if (start < b && stop > a) add(start,stop,styles[tag]);
+      };
+      for (let i = Math.max(0,wordAt(data,a)-3); i < data.length; i+=3) {
+        const tag = data[i], start = data[i+1], stop = data[i+2];
+        if (tag >= colourCount) continue;
+        if (start >= b) break;
+        if (stop <= a) continue;
+        const inner = tag === 13 && nested.get(start);
+        if (!inner) emit(tag,start,stop);
+        else for (let j = 0;j < inner.length;j+=3) emit(inner[j],inner[j+1],inner[j+2]);
+      }
+    },
   };
+  return {src,data,nested,marks,outline,folds,pairs,errors,limit,
+    changed: part ? {from,end} : null, multiline:part ? prev.multiline : multiline.test(src)};
 }
-export const analysis = StateField.define({
-  create: (s) => inspect(s.doc),
-  update: (prev, tr) => (tr.docChanged ? inspect(tr.newDoc, prev, tr) : prev),
-  provide: (f) => EditorView.decorations.from(f, (s) => s.marks),
-});
-const bracketStyle = Decoration.mark({ class: 'pair' });
-const pairs = EditorView.decorations.compute(['doc', 'selection', analysis], (s) => {
-  const at = s.selection.main.head,
-    map = s.field(analysis).pairs;
-  const a = map.has(at) ? at : at - 1,
-    b = map.get(a);
-  return b === undefined
-    ? Decoration.none
-    : Decoration.set([bracketStyle.range(a, a + 1), bracketStyle.range(b, b + 1)], true);
-});
-// Cache results by immutable analysis, but keep the applied list in the
-// EditorState. A saved state may predate the first diagnostic dispatch.
+const styles = Array.from({length:colourCount},(_,i) => ({spec:{class:'tok'+i}}));
 const diagnostics = new WeakMap();
-const applied = StateField.define({
-  create: () => [],
-  update: (list, tr) => tr.effects.find((e) => e.is(setDiagnosticsEffect))?.value ?? list,
-});
 export function getFix(view, pos) {
-  let fix;
-  forEachDiagnostic(view.state, (d, from, to) => {
+  for (const d of view.state.issues) {
     const action = d.actions?.[0];
-    if (action && pos >= from && pos <= to)
-      fix = { name: action.name, apply: () => action.apply(view, from, to) };
-  });
-  return fix;
+    if (action && pos >= d.from && pos <= d.to)
+      return { name: action.name, apply: () => action.apply(view,d.from,d.to) };
+  }
 }
 export function check(view, path, project = [], entry = null) {
   const a = view.state.field(analysis, false);
@@ -373,155 +284,32 @@ export function check(view, path, project = [], entry = null) {
   // Prefer those exact ranges while the syntax is incomplete.
   const extra = syntax.length ? [] : project.filter((d) => d.path === path);
   const list = extra.length ? extra : syntax;
-  const shown = view.state.field(applied);
-  if (shown !== list && (shown.length || list.length)) view.dispatch(setDiagnostics(view.state, list));
+  const shown = view.state.issues;
+  if (shown !== list && (shown.length || list.length || view.state.pendingDiagnostics)) view.dispatch({issues:list});
   if (!project.length) return cached.result;
   return { kind: cached.result.kind, list: list.concat(project.filter((d) => d.path !== path)) };
 }
-const folding = foldService.of((s, a) => s.field(analysis).folds.get(a) ?? null);
-const indentation = indentService.of((ctx, pos) => {
-  const segment = ctx.lineAt(pos, -1),
-    line = ctx.state.doc.lineAt(pos);
-  if (line.number === 1 && !segment.from) return 0;
-  let previous = segment.from ? ctx.lineAt(segment.from - 1, -1) : null;
-  if (!previous) return 0;
-  let amount = ctx.lineIndent(previous.from),
-    step = getIndentUnit(ctx.state);
-  if (/[({[]\s*(?:\/\/.*)?$/.test(previous.text)) amount += step;
-  if (/^\s*[}\])]/.test(segment.text) && !ctx.simulatedDoubleBreak) amount -= step;
-  return Math.max(0, amount);
-});
-const foldWidget = (expanded) => {
-  const el = document.createElement('span');
-  el.className = 'triangle' + (expanded ? '' : ' folded');
-  el.title = expanded ? 'Fold' : 'Unfold';
-  return el;
-};
-const preferences = new Compartment();
-const configurations = new Map();
-function settings(p) {
-  const key = [p.indent, p.wrap, p.lines].join('/');
-  if (!configurations.has(key))
-    configurations.set(key, [
-      indentUnit.of(' '.repeat(p.indent)),
-      EditorState.tabSize.of(p.indent),
-      p.wrap ? EditorView.lineWrapping : [],
-      p.lines ? [lineNumbers(numberEvents), highlightActiveLineGutter()] : [],
-    ]);
-  return configurations.get(key);
+
+export function hidePopups(view) { view.hidePopups(); }
+export function reconfigure(view, prefs) {
+  view.state.prefs = {...prefs};
+  view.requestMeasure();
 }
-export function hidePopups(view) {
-  closeCompletion(view);
-  if (hasHoverTooltips(view.state)) view.dispatch({ effects: closeHoverTooltips });
-}
-export function reconfigure(v, p) {
-  const extensions = settings(p);
-  if (preferences.get(v.state) !== extensions)
-    v.dispatch({ effects: preferences.reconfigure(extensions) });
-}
-export function createState(file, p, update, host) {
+export function createState(file, prefs, update, host) {
   const enabled = isBlood(file.path);
   const web = webLanguage(file.path);
-  const help = enabled ? languageHelp(file, host, analysis, snippets) : web ? webHelp(file, host, web) : null;
-  return EditorState.create({
-    doc: file.text,
-    selection: { anchor: Math.min(file.caret || 0, file.text.length) },
-    extensions: [
-      file.binary ? [EditorState.readOnly.of(true), EditorView.editable.of(false)] : [],
-      history(),
-      rememberProjectEdit,
-      preferences.of(settings(p)),
-      highlightSpecialChars(),
-      drawSelection(),
-      dropCursor(),
-      rectangularSelection(),
-      highlightActiveLine(),
-      highlightSelectionMatches({ minSelectionLength: 2 }),
-      highlightTrailingWhitespace(),
-      search({ top: true }),
-      EditorView.updateListener.of(update),
-      EditorView.contentAttributes.of({
-        'aria-label': 'Source editor',
-        spellcheck: 'false',
-        autocorrect: 'off',
-        autocapitalize: 'off',
-      }),
-      enabled
-        ? [
-            analysis,
-            isManifest(file.path) ? [] : debugExtensions(file),
-            pairs,
-            applied,
-            lintGutter({ hoverTime: 180 }),
-            folding,
-            foldGutter({ markerDOM: foldWidget }),
-            indentation,
-            indentOnInput(),
-            EditorState.languageData.of(() => [
-              { commentTokens: { line: '//' }, indentOnInput: /^\s*[}\])]/ },
-            ]),
-            closeBrackets(),
-            help.extensions,
-          ]
-        : web
-          ? [
-              webLanguages[web](),
-              webColours,
-              foldGutter({ markerDOM: foldWidget }),
-              indentOnInput(),
-              closeBrackets(),
-              help.extensions,
-            ]
-          : [],
-      keymap.of([
-        ...(help?.commands || []),
-        { key: 'F8', run: nextDiagnostic, shift: previousDiagnostic },
-        { key: 'Tab', run: acceptCompletion },
-        { key: 'Mod-d', run: selectNextOccurrence },
-        ...closeBracketsKeymap,
-        ...defaultKeymap,
-        ...historyKeymap,
-        ...searchKeymap,
-        ...foldKeymap,
-        ...completionKeymap,
-        indentWithTab,
-      ]),
-    ],
-  });
+  const help = enabled ? languageHelp(file,host,analysis,snippets) : web ? webHelp(file,host,web) : null;
+  return new Session({file,prefs,help,inspect:enabled ? inspect : null,update,
+    debug:enabled && !isManifest(file.path),web});
 }
-export {
-  EditorView,
-  openSearchPanel,
-  undo,
-  redo,
-  selectAll,
-  toggleComment as toggleLineComment,
-  foldAll,
-  unfoldAll,
-  indentMore,
-  indentLess,
-};
-
 // Standard library files are read-only, embedded and decompressed on demand.
 // These documents never enter the workspace, its autosave or its ZIP export.
 export function openReference(parent, item) {
   const packed = sources[item.path] || (typeof WEB_SOURCES !== 'undefined' && WEB_SOURCES[item.path]);
   if (!packed) return;
   const doc = new TextDecoder().decode(unpack(packed));
-  const state = EditorState.create({
-    doc,
-    extensions: [
-      EditorState.readOnly.of(true),
-      EditorView.editable.of(false),
-      EditorView.contentAttributes.of({ tabindex: '0' }),
-      lineNumbers(),
-      highlightActiveLine(),
-      highlightActiveLineGutter(),
-      analysis,
-      search({ top: true }),
-      keymap.of(searchKeymap),
-    ],
-  });
+  const state = new Session({file:{text:doc,binary:true},prefs:{indent:4,lines:true},
+    inspect,update:() => {}});
   const first = state.doc.line(Math.min(item.line, state.doc.lines));
   const pos = first.from + Math.max(0, first.text.indexOf(item.name));
   const view = new EditorView({ parent, state });

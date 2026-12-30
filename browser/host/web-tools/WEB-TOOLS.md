@@ -1,21 +1,21 @@
 # Bloide Web Tools
 
-Open this edition to compile blood-web v4 projects with the native Blood toolchain. The ZIP includes the editor, framework packages, JavaScript runtime and examples. The compiler runs on your computer. Only open projects you trust. Builds, generators, tests and servers run with your operating system permissions.
+Open this edition to compile blood-web v4 projects with the native Blood toolchain. The ZIP includes the editor, framework packages, JavaScript runtime and examples. The launcher in `launcher/` and the compiler run on your computer. The first run builds the launcher from source. Only open projects you trust. Builds, generators, tests and servers run with your operating system permissions.
 
 ## Start a session
 
-1. Install Python 3.10 or later, [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Clang with WebAssembly support and LLD including `wasm-ld`. Native programs also need your platform's development tools and linker. On Linux, Clang 19 and LLD 19 work together.
-2. Extract the whole ZIP. In a terminal, change to the directory containing `bloide_web.py`.
+1. Install [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26), Clang with WebAssembly support and LLD including `wasm-ld`. Native programs also need your platform's development tools and linker. On Linux, Clang 19 and LLD 19 work together.
+2. Extract the whole ZIP. In a terminal, change to the directory containing `workspace.blood` and `Bloide.html`.
 3. Check the tools and start the launcher.
 
 ```sh
 blood --version
 clang --version
 wasm-ld --version
-python3 bloide_web.py --trust-projects
+blood run bloide.launcher.main -- --trust-projects
 ```
 
-Use the local editor URL printed by the launcher. Keep the entire URL private. Its fragment contains a session key. **Run → Download Web Tools + project** in the browser edition includes a snapshot in `Bloide-project.json`. The launcher loads it into a fresh session. You can also use **File → Open folder** or create a new project.
+Blood opens the editor in your default browser. If it does not open, use the local editor URL printed by the launcher. Keep the entire URL private. Its fragment contains a session key. **Run → Download Web Tools + project** in the browser edition includes a snapshot in `Bloide-project.json`. The launcher loads it into a fresh session. You can also use **File → Open folder** or create a new project.
 
 **Export project as ZIP before ending a session.** Ctrl+S saves to browser storage for the current origin. The launcher chooses a fresh loopback port and key at startup, so the next session may use different storage. Press Ctrl+C in the terminal to stop the service and its preview.
 
@@ -91,7 +91,7 @@ A custom server must accept `--port NUMBER` and listen on `127.0.0.1`. Omit `ser
 - Each build starts with a temporary copy of the bundled workspace. Your text files overlay that copy. A root `package.blood` joins the default workspace. Supply your own `workspace.blood` for custom members and grants. Use `Dep { name: "web" }` to refer to a workspace member. External dependencies may require network access.
 - Keep generated output under `target/`. Stopping a server deletes its temporary project and database. The compiler's own package and object caches can persist between sessions.
 - If the compiler is outside your PATH, pass `--blood /path/to/blood`. Use `BLOOD_CC` and `BLOOD_WASM_LD` for non-default Clang and wasm-ld paths. Leave enough free space for native build intermediates. On Linux and macOS, set `TMPDIR` to an existing writable directory on a larger disk and `BLOOD_CACHE_DIR` to move the compiler cache.
-- Slow first build? Try `python3 bloide_web.py --trust-projects --timeout 600`. The default limit is 300 seconds per build or server startup. Use `--no-browser` to print the session URL without opening a browser.
+- Slow first build? Try `blood run bloide.launcher.main -- --trust-projects --timeout 600`. The default limit is 300 seconds per build or server startup. Use `--no-browser` to print the session URL without opening a browser.
 - The launcher uses development builds for temporary native executables and size-optimised WASM for island exports. On Linux x86-64, set `BLOOD_DEV_BACKEND=x64` to use Blood's x64 development backend, including for the To-Do supervisor. Set `BLOOD_JOBS=2` to limit compiler parallelism on smaller machines.
 - If a request returns HTTP 403, reopen the exact URL printed by the running launcher. A previous session's key or an editor opened from disk cannot authorise local builds.
 

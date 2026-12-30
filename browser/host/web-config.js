@@ -1,6 +1,6 @@
 // Use the editor's error-tolerant syntax tree while the JSON is incomplete.
-import { syntaxTree } from '@codemirror/language';
-import { snippet } from '@codemirror/autocomplete';
+import { syntaxTree } from './blood-editor/web-syntax.js';
+import { snippet } from './blood-editor/popups.js';
 
 const fields = {
   root: {

@@ -1,0 +1,176 @@
+/// Owned document state. No JS text replicas or editor framework objects are
+/// needed to seek lines, move the caret, or replay edits.
+namespace editor
+
+@derive(Copy)
+struct Selection {
+    anchor: u64
+    head: u64
+}
+
+struct Edit {
+    at: u64
+    removed: Vec<u16>
+    inserted: Vec<u16>
+    before: Selection
+    after: Selection
+    group: u32
+}
+
+struct Document {
+    text: Text
+    sel: Selection
+    goal: Option<u64> = .None
+    past: std.VecDeque<Edit>
+    future: Vec<Edit>
+    kept: u64 = 0u64
+    undo_depth: u32 = 0u32
+    redo_depth: u32 = 0u32
+}
+
+fn Document.write(d: Document, mut meta: [u32]) {
+    meta[0] = d.text.size.units.to_u32()
+    meta[1] = (d.text.size.breaks + 1u64).to_u32()
+    meta[2] = d.sel.anchor.to_u32()
+    meta[3] = d.sel.head.to_u32()
+    meta[4] = d.undo_depth
+    meta[5] = d.redo_depth
+}
+
+fn Document.replay(mut d: Document, forward: bool) -> bool {
+    let count = 0u64
+    let group = 0u32
+    while true {
+        let candidate = if forward { d.future.try_pop() } else { d.past.pop_back() }
+        let .Some(edit) = move candidate else { break }
+        if count > 0u64 && edit.group != group {
+            if forward { d.future.push(move edit) } else { d.past.push_back(move edit) }
+            break
+        }
+        group = edit.group
+        let removed = edit.removed.len()
+        let inserted = edit.inserted.len()
+        if forward {
+            d.text.splice(edit.at, edit.at + removed, edit.inserted)
+            d.sel = edit.after
+            d.kept += removed + inserted
+            d.past.push_back(move edit)
+        } else {
+            d.text.splice(edit.at, edit.at + inserted, edit.removed)
+            d.sel = edit.before
+            d.kept -= removed + inserted
+            d.future.push(move edit)
+        }
+        d.goal = .None
+        count += 1u64
+        if group == 0u32 { break }
+    }
+    if count == 0u64 { return false }
+    if forward {
+        d.redo_depth -= 1u32
+        d.undo_depth += 1u32
+    } else {
+        d.undo_depth -= 1u32
+        d.redo_depth += 1u32
+    }
+    true
+}
+
+fn Document.apply(mut d: Document, start: u64, end: u64, input: [u16], sel: Selection, group: u32) -> bool {
+    if start > end || end > d.text.size.units { return false }
+    let next = d.text.size.units - (end - start) + input.len()
+    if sel.anchor > next || sel.head > next || next >= 0xffff_ffffu64 { return false }
+    d.goal = .None
+    let merge = group != 0u32 && d.past.back() is .Some(entry) && entry.group == group
+    if !merge { d.undo_depth += 1u32 }
+    d.redo_depth = 0u32
+    let deleted = Vec.filled<u16>(end - start, 0u16)
+    if start < end { d.text.read_into(start, mut deleted.view_of_mut()) }
+    d.text.splice(start, end, input)
+    d.future.clear()
+    d.kept += end - start + input.len()
+    let event = Edit {
+        at: start, removed: move deleted, inserted: input.to_vec(),
+        before: d.sel, after: sel, group,
+    }
+    d.sel = sel
+    d.past.push_back(move event)
+    // Evict old groups atomically. Keep at least the last group, even on a
+    // whole-document replace, so the user's most recent action is undoable.
+    while d.past.len() > 4096u64 || d.kept > 8_388_608u64 {
+        if d.undo_depth <= 1u32 { break }
+        let .Some(first) = d.past.front() else { break }
+        let old = first.group
+        d.undo_depth -= 1u32
+        while d.past.pop_front() is .Some(item) {
+            d.kept -= item.removed.len() + item.inserted.len()
+            if old == 0u32 { break }
+            let .Some(next_event) = d.past.front() else { break }
+            if old != next_event.group { break }
+        }
+    }
+    true
+}
+
+@export("doc_create")
+pub fn create(input: [u16], anchor: u32, head: u32, mut meta: [u32]) -> u64 {
+    let d = Document {
+        text: Text.new(input),
+        sel: Selection { anchor: anchor.to_u64(), head: head.to_u64() },
+        past: std.VecDeque.new<Edit>(), future: [],
+    }
+    d.write(mut meta)
+    std.hot.box_new(move d)
+}
+
+@export("doc_destroy")
+pub fn destroy(h: u64) {
+    let _ = std.hot.try_box_drop<Document>(h)
+}
+
+@export("doc_line")
+pub fn line(h: u64, index: u32, by_line: bool, mut out: [u32]) -> bool {
+    let line = std.hot.with_box<Document, (u32, u32, u32)>(h) { d =>
+        d.text.bounds(index.to_u64(), by_line)
+    }
+    out[0] = line.0
+    out[1] = line.1
+    out[2] = line.2
+    true
+}
+
+@export("doc_read")
+pub fn read(h: u64, start: u32, mut out: [u16]) -> bool {
+    let .Some(d) = std.hot.try_box_take<Document>(h) else { return false }
+    d.text.read_into(start.to_u64(), mut out)
+    std.hot.box_put<Document>(h, move d)
+    true
+}
+
+@export("doc_replace")
+pub fn replace(h: u64, start: u32, end: u32, input: [u16], anchor: u32, head: u32, group: u32, mut meta: [u32]) -> bool {
+    let .Some(d) = std.hot.try_box_take<Document>(h) else { return false }
+    let sel = Selection { anchor: anchor.to_u64(), head: head.to_u64() }
+    let ok = d.apply(start.to_u64(), end.to_u64(), input, sel, group)
+    d.write(mut meta)
+    std.hot.box_put<Document>(h, move d)
+    ok
+}
+
+@export("doc_select")
+pub fn select(h: u64, anchor: u32, head: u32, mut meta: [u32]) {
+    let d = std.hot.box_take<Document>(h)
+    d.sel = Selection { anchor: anchor.to_u64(), head: head.to_u64() }
+    d.goal = .None
+    d.write(mut meta)
+    std.hot.box_put<Document>(h, move d)
+}
+
+@export("doc_replay")
+pub fn replay(h: u64, forward: bool, mut meta: [u32]) -> bool {
+    let .Some(d) = std.hot.try_box_take<Document>(h) else { return false }
+    let changed = d.replay(forward)
+    d.write(mut meta)
+    std.hot.box_put<Document>(h, move d)
+    changed
+}

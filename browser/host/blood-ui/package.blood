@@ -1,0 +1,8 @@
+Package {
+    name: "chrome"
+    src: "."
+    entry: "chrome.render"
+    caps: []
+    ffi: Ffi { symbols: ["render"] }
+    deps: [Dep { name: "web" }]
+}

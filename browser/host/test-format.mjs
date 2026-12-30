@@ -6,6 +6,7 @@ import { parse } from './wasm.js';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url));
 globalThis.BLOOD_WASM = gzipSync(read('../bloide.wasm')).toString('base64');
+globalThis.BLOOD_FORMAT = read('blood-format/format.wasm').toString('base64');
 globalThis.PARSE_WASM = gzipSync(read('../../parser/parse.wasm')).toString('base64');
 
 function check(source, expected, indent = 4, manifest = false) {

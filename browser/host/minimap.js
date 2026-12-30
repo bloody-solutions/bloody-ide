@@ -1,6 +1,6 @@
 import { colourCount } from './bindings.js';
 
-// CodeMirror documents are immutable. Scrolls only move the viewport overlay.
+// Each document revision gets its own cache key. Scrolls only move the viewport overlay.
 // Only recently viewed documents need a bitmap. An edit invalidates its entry.
 export function installMinimap(panel, read) {
   const canvas = panel.querySelector('canvas'),

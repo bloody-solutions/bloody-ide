@@ -25,6 +25,7 @@ from test_web_help import exercise as check_web_help
 from test_islands import exercise as check_islands
 from test_format_scope import exercise as check_format_scope
 from test_editor_zoom import exercise as check_zoom
+from test_blood_editor import exercise as check_editor
 from test_mismatch import exercise as check_mismatch
 from test_generics import exercise as check_generics
 from test_gothic import verify as check_gothic
@@ -185,7 +186,7 @@ def main():
             exercise(browser, url)
             check_touch_icons(browser, url)
             for check in (
-                check_zoom, check_navigation, check_auto, check_mismatch,
+                check_editor, check_zoom, check_navigation, check_auto, check_mismatch,
                 check_rename, check_format, check_format_scope, check_web, check_web_help, check_islands, check_generics,
                 check_wasm_modes, check_stdlib, check_debug_hover, check_gothic, check_easter, check_castle_films, check_properties, check_arcade,
             ):

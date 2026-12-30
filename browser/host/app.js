@@ -1,10 +1,10 @@
+import { mountChrome } from './blood-ui/bridge.js';
 import { directories, planRename, remap, valid, validatePath } from './workspace-paths.js';
 import { installContextMenu, copyText } from './context-menu.js';
 import { entryProblem, optionProblems } from './diagnostics.js';
 import { occurrence, planSymbolRename } from './rename.js';
 import { projectEdits } from './project-edit.js';
 import { symbolActions } from './assistance.js';
-import { installSigils, inlay } from './sigils.js';
 import { installMinimap } from './minimap.js';
 import { installPulse } from './pulse.js';
 import { playButton } from './arcade.js';
@@ -15,147 +15,11 @@ import { webFiles } from './web-project.js';
 import { local, configName, initialProject, encode, decode } from './web-local.js';
 import { showWebGuide } from './web-guide.js';
 import { formatEdits } from './format.js';
-import { EditorSelection } from '@codemirror/state';
-import { isolateHistory } from '@codemirror/commands';
+import { EditorSelection } from './blood-editor/session.js';
 import { points } from './breakpoints.js';
 import { installTabs } from './tabs.js';
-import {
-  createElement as iconElement,
-  Files,
-  PanelsTopLeft,
-  Search,
-  Braces,
-  Settings,
-  BookOpen,
-  FilePlus,
-  FileText,
-  FolderOpen,
-  Folder,
-  FolderPlus,
-  ArrowLeft,
-  ArrowRight,
-  ChevronRight,
-  ChevronDown,
-  Save,
-  Download,
-  Archive,
-  X,
-  Plus,
-  Ellipsis,
-  Maximize,
-  Minimize,
-  PanelLeft,
-  PanelLeftClose,
-  PanelLeftOpen,
-  ChevronsDownUp,
-  Check,
-  CheckCircle2,
-  CircleAlert,
-  CircleX,
-  TriangleAlert,
-  Undo2,
-  Redo2,
-  Keyboard,
-  Box,
-  Package,
-  Hash,
-  AtSign,
-  Waypoints,
-  Trash2,
-  Pencil,
-  WrapText,
-  CaseSensitive,
-  FileSearch,
-  Code,
-  Map as MapIcon,
-  HardDrive,
-  Menu,
-  Info,
-  Play,
-  Square,
-  Bug,
-  SquareTerminal,
-  FlaskConical,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  CornerDownRight,
-  RotateCw,
-  CircleDot,
-  SendHorizontal,
-  Clipboard,
-  Copy,
-  Scissors,
-  TextSelect,
-} from 'lucide';
 import { zipSync, strToU8 } from 'fflate';
 import * as E from './editing.js';
-const icons = {
-  Files,
-  PanelsTopLeft,
-  Search,
-  Braces,
-  Settings,
-  BookOpen,
-  FilePlus,
-  FileText,
-  FolderOpen,
-  Folder,
-  FolderPlus,
-  ArrowLeft,
-  ArrowRight,
-  ChevronRight,
-  ChevronDown,
-  Save,
-  Download,
-  Archive,
-  X,
-  Plus,
-  Ellipsis,
-  Maximize,
-  Minimize,
-  PanelLeft,
-  PanelLeftClose,
-  PanelLeftOpen,
-  ChevronsDownUp,
-  Check,
-  CheckCircle2,
-  CircleAlert,
-  CircleX,
-  TriangleAlert,
-  Undo2,
-  Redo2,
-  Keyboard,
-  Box,
-  Package,
-  Hash,
-  AtSign,
-  Waypoints,
-  Trash2,
-  Pencil,
-  WrapText,
-  CaseSensitive,
-  FileSearch,
-  Code,
-  Map: MapIcon,
-  HardDrive,
-  Menu,
-  Info,
-  Play,
-  Square,
-  Bug,
-  SquareTerminal,
-  FlaskConical,
-  ArrowDownToLine,
-  ArrowUpFromLine,
-  CornerDownRight,
-  RotateCw,
-  CircleDot,
-  SendHorizontal,
-  Clipboard,
-  Copy,
-  Scissors,
-  TextSelect,
-};
 const $ = (q) =>
   /^#[\w-]+$/.test(q) ? document.getElementById(q.slice(1)) : document.querySelector(q);
 const lastMarkup = new WeakMap();
@@ -165,59 +29,11 @@ function updateHTML(el, html) {
   lastMarkup.set(el, html);
 }
 const all = (q) => [...document.querySelectorAll(q)];
-const esc = (s) =>
-  String(s).replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
-  );
 const base = (p) => p.split('/').pop();
-const iconCache = new Map();
-function icon(name, size = 16, cls = '') {
-  const key = name + ':' + size + ':' + cls;
-  if (!iconCache.has(key))
-    iconCache.set(
-      key,
-      inlay(
-        name,
-        iconElement(icons[name], {
-          width: size,
-          height: size,
-          class: cls,
-          'stroke-width': 1.7,
-          'aria-hidden': true,
-        }).outerHTML,
-      ),
-    );
-  return iconCache.get(key);
-}
-const drop =
-  '<svg viewBox="0 0 16 19" class="drop" width="13" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C6.5 3.2 1.5 8 1.5 11.6a6.5 6.5 0 0013 0C14.5 8 9.5 3.2 8 0Z"/><path d="M4.2 11.4a3.7 3.7 0 002.7 3.7" fill="none" stroke="#ffd0d8" stroke-linecap="round" stroke-width="1.25"/></svg>';
-function fileIcon(p) {
-  if (E.isManifest(p)) return icon('Package', 16, 'pkg');
-  if (E.isBlood(p)) return drop;
-  if (E.webLanguage(p) === 'HTML') return icon('Code', 16, 'web-html');
-  if (E.webLanguage(p) === 'CSS') return icon('Hash', 16, 'web-css');
-  return /\.md$/i.test(p) ? icon('BookOpen', 16, 'markdown') : icon('FileText');
-}
-const sIcon = (k) =>
-  k === 'function'
-    ? '<span class="func">ƒ</span>'
-    : icon(
-        {
-          struct: 'Box',
-          enum: 'Braces',
-          namespace: 'AtSign',
-          constant: 'Hash',
-          test: 'CheckCircle2',
-        }[k] || 'Code',
-        15,
-        'sym ' + k,
-      );
-const btn = (a, i, title, size = 16) =>
-  `<button class="ico" data-act="${a}" title="${esc(title)}" aria-label="${esc(title)}">${icon(i, size)}</button>`;
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform),
   mod = isMac ? '⌘' : 'Ctrl';
 const shortcut = (s) => s.replace(/Ctrl/g, mod);
+const ui = mountChrome(shortcut);
 const modal = $('#modal'),
   menubar = $('#menubar'),
   pop = $('#pop'),
@@ -279,7 +95,13 @@ let result = { kind: 'Syntax', list: [] },
   zen = false,
   menuSource = null;
 const small = () => innerWidth <= 740;
-let showSide = !small();
+let showSide;
+function layout(action, force = false) {
+  const next = ui('layout', action, force, side, showSide, zen, outlineHidden, matchCase, issuePanel).split('|');
+  side = next[0];
+  [showSide, zen, outlineHidden, matchCase, issuePanel] = next.slice(1).map((value) => value === 'true');
+}
+layout('init', small());
 const fileBy = (p) => files.find((f) => f.path === p);
 const currentAnalysis = () => view?.state.field(E.analysis, false);
 function toast(message) {
@@ -332,12 +154,7 @@ function later() {
 }
 function storageNote() {
   const el = $('#local');
-  if (el)
-    updateHTML(
-      el,
-      icon(storage ? 'HardDrive' : 'TriangleAlert', 14) +
-        (storage ? (dirtyStorage ? 'Saving locally...' : 'Saved locally') : 'Session only'),
-    );
+  if (el) updateHTML(el, ui('storage', storage, dirtyStorage));
 }
 window.addEventListener('pagehide', () => {
   if (dirtyStorage) persist();
@@ -376,92 +193,37 @@ function applySettings() {
   later();
 }
 function rail() {
-  const acts = [
-    ['files', 'Files', 'Explorer (Ctrl+Shift+E)'],
-    ['search', 'Search', 'Search files (Ctrl+Shift+F)'],
-    ['snips', 'Braces', 'Blood snippets'],
-    ['issues', 'CircleAlert', 'Problems (Ctrl+Shift+M)'],
-    ['terminal', 'SquareTerminal', 'Terminal (Ctrl+`)'],
-  ];
-  if (!$('#rail').firstElementChild)
-    $('#rail').innerHTML =
-      acts.map(([a, i, t]) => btn(a, i, shortcut(t), 22)).join('') +
-      '<div class="grow"></div>' +
-      btn('help', 'BookOpen', 'Shortcuts and help', 21) +
-      btn('settings', 'Settings', 'Editor settings', 22);
-  for (const [action] of acts) {
-    if (action !== 'terminal')
-      $('#rail [data-act="' + action + '"]').classList.toggle(
-        'selected',
-        showSide && action === side,
-      );
+  for (const action of ['files', 'search', 'snips', 'issues']) {
+    const button = $('#rail [data-act="' + action + '"]');
+    const active = action === 'issues' ? issuePanel : showSide && action === side;
+    button.classList.toggle('selected', active);
+    button.setAttribute('aria-pressed', String(active));
   }
+  $('#rail [data-act="terminal"]').setAttribute('aria-pressed', String(!$('#terminal').hidden));
   $('#rail [data-act="terminal"]').classList.toggle('selected', !$('#terminal').hidden);
   $('#rail [data-act="issues"]').classList.toggle('warning', result.list.length > 0);
 }
 function displaySide(mode, force = false) {
-  if (zen) {
-    zen = false;
-    showSide = false;
-    renderTabs();
-  }
-  showSide = force || mode !== side || !showSide;
-  side = mode;
+  const wasFocused = zen;
+  layout(mode, force);
+  if (wasFocused) renderTabs();
   cssSettings();
   rail();
   drawSide();
   if (showSide && side === 'search') $('#searchText').select();
 }
-function sideTitle(text, actions = '') {
-  return '<div class="sideTitle">' + text + '<div class="grow"></div>' + actions + '</div>';
-}
 function drawSide() {
   const panel = $('#side');
   $('#outline').hidden = side !== 'files';
+  panel.innerHTML = ui('side', side, side === 'snips' ? E.snippets.flat() : [query, searchDir]);
   if (side === 'search') {
-    panel.innerHTML =
-      sideTitle('Search') +
-      '<div id="searchBox"><input id="searchText" placeholder="Search files" aria-label="Search files" value="' +
-      esc(query) +
-      '">' +
-      btn('case', 'CaseSensitive', 'Match case', 19) +
-      '</div>' +
-      (searchDir
-        ? '<button id="scope" data-act="clearScope" title="Search the whole project">' +
-          icon('Folder', 14) +
-          '<span>' +
-          esc(searchDir) +
-          '</span>' +
-          icon('X', 13) +
-          '</button>'
-        : '') +
-      '<div class="scroll" id="matches"></div>';
     $('#searchText').oninput = (e) => {
       usage = null;
       query = e.target.value;
       showMatches();
     };
     showMatches();
-  } else if (side === 'snips') {
-    panel.innerHTML =
-      sideTitle('Snippets') +
-      '<div class="scroll">' +
-      E.snippets
-        .map(
-          ([name, detail, t], i) =>
-            `<button class="snippet" data-snippet="${i}" title="${esc(t)}">${icon('Braces', 15, 'sym')}<span>${detail}</span><code>${name}</code></button>`,
-        )
-        .join('') +
-      '</div>';
-  } else {
-    panel.innerHTML =
-      sideTitle(
-        'Explorer',
-        btn('new', 'FilePlus', 'New file') +
-          btn('openFolder', 'FolderPlus', 'Open folder') +
-          btn('collapse', 'ChevronsDownUp', 'Collapse folders'),
-      ) +
-      '<div class="scroll" id="tree"></div><div class="watch"><div class="relic"><button id="altar" type="button"></button></div></div>';
+  } else if (side === 'files') {
     const altar = $('#altar');
     altar.onclick = () => $('#heartbeat').click();
     syncAltar();
@@ -498,30 +260,30 @@ function tree(selectionOnly = false) {
   }
   for (const dir of folders) branch(dir);
   for (const [index, f] of files.entries()) branch(parentDir(f.path)).items.push(index);
-  function draw(node, dir, label, depth) {
-    const open = !collapsed.has(dir),
-      prefix = dir ? dir + '/' : '';
-    let html = `<button class="node ${depth ? 'folder' : 'root'}" style="--level:${depth}" data-dir="${esc(dir)}" aria-expanded="${open}">${icon(open ? 'ChevronDown' : 'ChevronRight', 15, 'chev')}${depth ? icon(open ? 'FolderOpen' : 'Folder', 17, dir === 'src' ? 'srcFolder' : 'testFolder') : ''}<span>${esc(label)}</span></button>`;
-    if (!open) return html;
+  const rows = [];
+  function draw(node, dir, depth) {
+    const open = !collapsed.has(dir);
+    rows.push(dir, depth, '', open);
+    if (!open) return;
+    const prefix = dir ? dir + '/' : '';
     for (const name of Object.keys(node.folders).sort())
-      html += draw(node.folders[name], prefix + name, name, depth + 1);
+      draw(node.folders[name], prefix + name, depth + 1);
     for (const i of node.items.sort((a, b) => {
       const pa = files[a].path,
         pb = files[b].path;
       return (base(pb) === 'main.blood') - (base(pa) === 'main.blood') || pa.localeCompare(pb);
     })) {
-      const f = files[i];
-      html += `<div class="node file${f === current ? ' active' : ''}" style="--level:${depth + 1}"><button data-file="${i}" title="${esc(f.path)}">${fileIcon(f.path)}<span>${esc(base(f.path))}</span></button><button class="context" data-more="${i}" title="File actions" aria-label="File actions">${icon('Ellipsis')}</button></div>`;
+      rows.push(files[i].path, depth + 1, i);
     }
-    return html;
   }
-  box.innerHTML = draw(root, '', project, 0);
+  draw(root, '', 0);
+  box.innerHTML = ui('tree', project, current?.path, rows);
 }
 function findUsages(name, hit) {
   searchDir = '';
   query = name;
   usage = hit?.item || null;
-  matchCase = true;
+  layout('usages');
   displaySide('search', true);
 }
 function sameSymbol(file, from) {
@@ -534,11 +296,11 @@ function showMatches() {
   results = [];
   const literal = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
     re = new RegExp(literal, matchCase ? 'gu' : 'giu');
-  let html = '';
+  const rows = [];
   if (query)
     for (const f of files) {
       if (searchDir && !inside(f.path, searchDir)) continue;
-      let matches = '',
+      let first = true,
         row = 1,
         lineStart = 0,
         lineEnd = -1;
@@ -561,27 +323,15 @@ function showMatches() {
           }
           if (lineEnd === -1) lineEnd = f.text.length;
         }
-        const id = results.push({ file: f, from, to }) - 1;
-        matches += `<button data-hit="${id}" class="hit"><small>${row}</small><span>${esc(f.text.slice(Math.max(lineStart, from - 15), from))}<mark>${esc(m[0])}</mark>${esc(f.text.slice(to, Math.min(lineEnd, to + 50)))}</span></button>`;
+        results.push({ file: f, from, to });
+        rows.push(first ? f.path : '', row, f.text.slice(Math.max(lineStart, from - 15), from),
+          m[0], f.text.slice(to, Math.min(lineEnd, to + 50)));
+        first = false;
         if (results.length >= 500) break;
       }
-      if (matches)
-        html += '<div class="matchFile">' + fileIcon(f.path) + esc(f.path) + '</div>' + matches;
       if (results.length >= 500) break;
     }
-  updateHTML(
-    $('#matches'),
-    '<p class="caption">' +
-      (query
-        ? results.length === 500
-          ? 'First 500 results'
-          : results.length + (usage ? ' usage' : ' result') + (results.length === 1 ? '' : 's')
-        : searchDir
-          ? 'Search in ' + esc(searchDir)
-          : 'Search across ' + files.length + ' files') +
-      '</p>' +
-      html,
-  );
+  updateHTML($('#matches'), ui('matches', !!query, !!usage, results.length, searchDir, files.length, rows));
 }
 // Keep only the visible portion of a long outline. A button refers to its
 // index, so inserting a character above a function never rewrites its DOM.
@@ -648,7 +398,7 @@ function visibleSymbols() {
   paintedEnd = end;
   if (!rows.length) {
     box.style.padding = '';
-    if (!box.querySelector('.caption')) box.innerHTML = '<p class="caption">No symbols</p>';
+    if (!box.querySelector('.caption')) box.innerHTML = ui('emptyOutline');
     outlineSelection = null;
     return;
   }
@@ -676,7 +426,7 @@ function visibleSymbols() {
     el.dataset.symbol = i;
     if (el.dataset.kind !== row.kind) {
       el.dataset.kind = row.kind;
-      el.innerHTML = sIcon(row.kind) + '<span></span><small></small>';
+      el.innerHTML = ui('symbol', row.kind);
     }
     const label = row.kind + ' at line ' + row.line;
     if (el.title !== label) {
@@ -693,13 +443,7 @@ function visibleSymbols() {
 function renderOutline() {
   if (side !== 'files') return;
   const panel = $('#outline');
-  updateHTML(
-    panel,
-    '<button data-act="outline" class="section">' +
-      icon(outlineHidden ? 'ChevronRight' : 'ChevronDown', 15) +
-      'Outline</button>' +
-      (outlineHidden ? '' : '<div class="scroll"><div></div></div>'),
-  );
+  updateHTML(panel, ui('outline', outlineHidden));
   const box = panel.querySelector('.scroll');
   const changed = box !== outlineScroll || current !== outlineFile;
   const restore = current?.outlineTop || 0,
@@ -738,13 +482,7 @@ function renderTabs(reveal = true) {
     tabPaths = tabs.slice();
     const byName = new Map(files.map((file, i) => [file.path, i]));
     tabIndexes = tabs.map((p) => byName.get(p));
-    strip.innerHTML =
-      tabs
-        .map((p, i) => {
-          const index = tabIndexes[i];
-          return `<div class="tab" title="${esc(p)}"><button data-file="${index}">${fileIcon(p)}<span>${esc(base(p))}</span></button><button class="close" data-close="${i}" aria-label="Close ${esc(base(p))}">${icon('X', 14)}</button></div>`;
-        })
-        .join('') + btn('new', 'Plus', 'New file', 17);
+    strip.innerHTML = ui('tabs', tabs.flatMap((path, i) => [path, tabIndexes[i]]));
     markProblemTabs();
   }
   for (let i = 0; i < tabs.length; i++) {
@@ -763,17 +501,7 @@ function renderTabs(reveal = true) {
       if (strip.scrollWidth > strip.clientWidth)
         strip.querySelector('.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
-  updateHTML(
-    $('#tabTools'),
-    '<div class="history" role="group" aria-label="Navigation history">' +
-      btn('back', 'ArrowLeft', 'Go back (Alt+Left)', 19) +
-      btn('forward', 'ArrowRight', 'Go forward (Alt+Right)', 19) +
-      '</div>' +
-      btn('find', 'Search', 'Find and replace', 17) +
-      (web.isProject() ? btn('preview', 'PanelsTopLeft', 'Toggle live preview', 17) : '') +
-      btn('zen', zen ? 'Minimize' : 'Maximize', zen ? 'Leave focus mode' : 'Focus mode', 17) +
-      btn('more', 'Ellipsis', 'Editor actions', 18),
-  );
+  updateHTML($('#tabTools'), ui('toolbar', web.isProject(), zen));
   refreshNavigation();
   const title = (current ? base(current.path) + ' | ' : '') + 'Bloide';
   if (document.title !== title) document.title = title;
@@ -796,29 +524,7 @@ function locationBar() {
     crumbPath = current.path;
     crumbKind = symbol?.kind;
     crumbName = symbol?.name;
-    const fragments = current.path.split('/');
-    fragments.pop();
-    updateHTML(
-      $('#crumbs'),
-      '<button data-act="files" title="Toggle Explorer">' +
-        esc(project) +
-        '</button>' +
-        fragments
-          .map((d) => icon('ChevronRight', 13) + '<button data-act="quick">' + esc(d) + '</button>')
-          .join('') +
-        icon('ChevronRight', 13) +
-        '<button data-act="quick">' +
-        fileIcon(current.path) +
-        esc(base(current.path)) +
-        '</button>' +
-        (symbol
-          ? icon('ChevronRight', 13) +
-            '<button data-act="symbols">' +
-            sIcon(symbol.kind) +
-            esc(symbol.name) +
-            '</button>'
-          : ''),
-    );
+    updateHTML($('#crumbs'), ui('crumbs', project, current.path, crumbKind, crumbName));
   }
   const prefix = line.text.slice(0, sel.head - line.from);
   const column = prefix.length + 1 - (prefix.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g)?.length || 0);
@@ -829,38 +535,9 @@ function locationBar() {
   markSymbol(index);
 }
 function status() {
-  const n = result.list.length;
-  const pending = checkingTypes && !n && result.kind === 'Syntax';
-  updateHTML(
-    $('#status'),
-    btn('sidebar', showSide ? 'PanelLeftClose' : 'PanelLeftOpen', 'Toggle side panel', 16) +
-      '<button id="diagnostics" data-act="issues" class="' +
-      (n ? 'warning' : '') +
-      '">' +
-      icon(n ? 'CircleX' : pending ? 'CircleDot' : 'CheckCircle2', 14) +
-      (n
-        ? n + ' issue' + (n > 1 ? 's' : '')
-        : result.kind === 'Syntax'
-          ? pending
-            ? 'Checking...'
-            : 'Syntax OK'
-          : result.kind === 'Brackets'
-            ? 'Brackets OK'
-            : result.kind) +
-      '</button><span id="local"></span>',
-  );
-  updateHTML(
-    $('#location'),
-    current
-      ? '<button id="position" data-act="goto" title="Go to line"></button><button data-act="spaces">Spaces: ' +
-          prefs.indent +
-          '</button><span>UTF-8</span><button data-act="eol" title="Change line endings">' +
-          (current.eol || 'LF') +
-          '</button><span class="lang">' +
-          (E.isBlood(current.path) ? drop + 'Blood' : E.webLanguage(current.path) || 'Plain text') +
-          '</span>'
-      : '',
-  );
+  updateHTML($('#status'), ui('status', showSide, result.list.length, result.kind, checkingTypes));
+  const lang = current && (E.isBlood(current.path) ? 'Blood' : E.webLanguage(current.path) || 'Plain text');
+  updateHTML($('#location'), current ? ui('location', prefs.indent, current.eol || 'LF', lang) : '');
   storageNote();
   locationBar();
   rail();
@@ -893,27 +570,11 @@ function renderProblems() {
   const el = $('#problems');
   if (el.hidden !== (!issuePanel || !current)) el.hidden = !issuePanel || !current;
   if (el.hidden) return;
-  updateHTML(
-    el,
-    '<div class="section">Problems <span class="count">' +
-      result.list.length +
-      '</span><div class="grow"></div>' +
-      btn('issues', 'X', 'Close problems') +
-      '</div>' +
-      (result.list
-        .map(
-          (d, i) =>
-            `<button class="diagnostic" data-issue="${i}">${icon('CircleX', 15, 'warning')}<strong>${d.path && d.path !== current.path ? esc(d.path) + ':' : 'Line '}${d.line ?? view.state.doc.lineAt(d.from).number}</strong><span>${esc(d.message)}</span></button>`,
-        )
-        .join('') ||
-        '<p class="caption">' +
-          (result.kind === 'Syntax'
-            ? 'No syntax errors in this file.'
-            : result.kind === 'Brackets'
-              ? 'No unmatched brackets.'
-              : 'Syntax checks unavailable for this file.') +
-          '</p>'),
-  );
+  const rows = result.list.flatMap((d) => [
+    d.path !== current.path ? d.path : '',
+    d.line ?? view.state.doc.lineAt(d.from).number, d.message,
+  ]);
+  updateHTML(el, ui('problems', result.kind, result.list.length, rows));
 }
 function onUpdate(u) {
   if (!current || tabbed || u.view !== view) return;
@@ -945,7 +606,7 @@ function onUpdate(u) {
   if (u.docChanged) paintMap.edited(u.startState.doc);
   else if (u.geometryChanged || u.viewportChanged) paintMap();
 }
-// Keep at most three live views. Retain the immutable EditorState (including
+// Keep at most three live views. Retain the Blood session (including
 // undo, folds and selection) if a view is evicted or a tab is closed.
 const editors = new Map();
 function stateOf(file) {
@@ -1011,7 +672,7 @@ function activate(f, focus = true) {
       view = new E.EditorView({
         state: stateOf(f),
         parent: $('#editor'),
-        dispatchTransactions: refactor.dispatchTransactions,
+        replay: refactor.replay,
       });
       view.scrollDOM.addEventListener('scroll', paintMap, { passive: true });
     } else if (!view.dom.isConnected) {
@@ -1045,7 +706,7 @@ function activate(f, focus = true) {
     renderProblems();
   }
   if (focus && small() && showSide) {
-    showSide = false;
+    layout('closeSide');
     cssSettings();
     rail();
   }
@@ -1103,7 +764,7 @@ function openDefinition(item, origin) {
   if (item.library && item.path) {
     dialog(
       item.path + ' · ' + item.line + '    /    Read only',
-      '<div id="library-reader"></div>',
+      ui('library'),
       'source',
     );
     const reader = E.openReference($('#library-reader'), item);
@@ -1235,28 +896,20 @@ function popup(anchor, items, context) {
   if (topLevel) anchor.ariaExpanded = 'true';
   // Keep the other menu headings reachable even in a short window.
   pop.style.maxHeight = topLevel ? Math.max(0, innerHeight - r.bottom - 10) + 'px' : '';
-  pop.innerHTML = items
-    .filter((item) => item?.[0] !== 'exportSite' || web.isProject())
-    .map((item) =>
-      !item
-        ? '<hr>'
-        : `<button data-act="${item[0]}">${item[3] ? icon(item[3], 15) : '<i></i>'}<span>${esc(item[1])}</span><kbd>${shortcut(item[2] || '')}</kbd></button>`,
-    )
-    .join('');
+  const fixed = typeof items === 'string';
+  const fields = fixed
+    ? (items === 'runMenu' ? [web.full(), local, runner.native, runner.hasCompiler] : [])
+    : items.flatMap((item) => item ? [item[0], item[1], item[2], item[3]] : ['']);
+  pop.innerHTML = ui('menu', fixed ? items : '', web.isProject(), fields);
+  if (isMac) {
+    for (const key of pop.querySelectorAll('kbd')) key.textContent = shortcut(key.textContent);
+  }
   if (context) {
     pop.dataset.context = '';
     pop.setAttribute('aria-label', context.title || 'Editor actions');
     contextRow = context.row;
     contextRow?.classList.add('context-target');
-    if (context.title)
-      pop.insertAdjacentHTML(
-        'afterbegin',
-        '<div class="menu-target">' +
-          context.mark +
-          '<span>' +
-          esc(context.title) +
-          '</span></div>',
-      );
+    if (context.title) pop.insertAdjacentHTML('afterbegin', ui('menuTarget', context.title, context.mark));
   }
   pop.hidden = false;
   pop.scrollTop = 0;
@@ -1266,20 +919,11 @@ function popup(anchor, items, context) {
 function dialog(title, content, cls = '') {
   hide();
   modal.className = cls;
-  modal.innerHTML =
-    '<div class="topline"><h2>' +
-    esc(title) +
-    '</h2>' +
-    btn('dismiss', 'X', 'Close', 18) +
-    '</div>' +
-    content;
+  modal.innerHTML = ui('dialogTitle', title) + content;
   if (!modal.open) modal.showModal();
 }
 function ask(title, label, value, submit, fn) {
-  dialog(
-    title,
-    `<form><label>${esc(label)}<input required id="answer" value="${esc(value)}" autocomplete="off"></label><p class="warning" id="err"></p><div class="actions"><button type="button" data-act="dismiss">Cancel</button><button type="submit" class="primary">${esc(submit)}</button></div></form>`,
-  );
+  dialog(title, ui('ask', label, value, submit));
   const a = $('#answer');
   a.select();
   $('dialog form').onsubmit = (e) => {
@@ -1326,29 +970,8 @@ function renameSymbol(hit) {
   input.spellcheck = false;
   input.oninput = () => ($('#err').textContent = '');
   $('#err').setAttribute('role', 'alert');
-  const rows = [...plan.ranges].map(
-    ([f, hits]) =>
-      '<li>' +
-      fileIcon(f.path) +
-      '<span>' +
-      esc(f.path) +
-      '</span><small>' +
-      hits.length +
-      '</small></li>',
-  );
-  $('#err').insertAdjacentHTML(
-    'beforebegin',
-    '<div class="rename-count">' +
-      summary +
-      '</div><ul class="rename-files">' +
-      rows.join('') +
-      '</ul>',
-  );
-  if (plan.warning)
-    $('#err').insertAdjacentHTML(
-      'beforebegin',
-      '<p class="warning" role="note">' + esc(plan.warning) + '</p>',
-    );
+  const rows = [...plan.ranges].flatMap(([file, hits]) => [file.path, hits.length]);
+  $('#err').insertAdjacentHTML('beforebegin', ui('renameList', summary, plan.warning, rows));
 }
 function renameAtCursor(editor, pos = editor.state.selection.main.head) {
   const service = editor.state.facet(symbolActions);
@@ -1361,20 +984,18 @@ function picker(mode) {
       ? (currentAnalysis()?.outline || []).map((o) => ({
           name: o.name,
           right: 'Line ' + o.line,
-          icon: sIcon(o.kind),
+          glyph: o.kind,
           select: () => visit(current, o.pos),
         }))
       : files.map((f) => ({
           name: base(f.path),
           right: f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '',
-          icon: fileIcon(f.path),
+          glyph: f.path,
           select: () => visit(f),
         }));
   dialog(
     mode === 'symbols' ? 'Go to symbol' : 'Go to file',
-    '<div class="filter">' +
-      icon('Search', 18) +
-      '<input autofocus id="filter" placeholder="Type a name..." autocomplete="off"></div><div class="scroll" id="choices"></div>',
+    ui('picker'),
     'picker',
   );
   const q = $('#filter'),
@@ -1382,13 +1003,7 @@ function picker(mode) {
   let chosen = 0,
     shown = list;
   function refresh() {
-    box.innerHTML =
-      shown
-        .map(
-          (r, i) =>
-            `<button data-choice="${i}" class="${i === chosen ? 'selected' : ''}">${r.icon}<span>${esc(r.name)}</span><small>${esc(r.right)}</small></button>`,
-        )
-        .join('') || '<p class="caption">No matches</p>';
+    box.innerHTML = ui('choices', mode === 'symbols', shown.flatMap((r) => [r.glyph, r.name, r.right]));
     $('#choices .selected')?.scrollIntoView({ block: 'nearest' });
   }
   const go = (i) => {
@@ -1424,24 +1039,8 @@ function picker(mode) {
   q.focus();
 }
 function configure() {
-  const toggle = (key, name) =>
-    `<label>${name}<input type="checkbox" data-pref="${key}" ${prefs[key] ? 'checked' : ''}></label>`;
-  const select = (key, name, values) =>
-    `<label>${name}<select data-pref="${key}">${values.map((v) => '<option value="' + v + '" ' + (prefs[key] === v ? 'selected' : '') + '>' + String(v).replace(/\b[a-z]/g, (c) => c.toUpperCase()) + '</option>').join('')}</select></label>`;
-  dialog(
-    'Editor settings',
-    '<div class="options">' +
-      select('colour', 'Theme', ['blood dracula', 'blood', 'light']) +
-      select('font', 'Font size', fontSizes) +
-      select('indent', 'Indent size', [2, 4, 8]) +
-      toggle('formatOnSave', 'Format on save') +
-      toggle('lines', 'Line numbers') +
-      toggle('wrap', 'Word wrap') +
-      toggle('minimap', 'Minimap') +
-      toggle('motion', 'Dracula animations') +
-      toggle('buttonSounds', 'Dracula button sounds') +
-      '</div><small>Click the heart beside Bloide to toggle heartbeat sound in Blood Dracula. The minimap hides when lines wrap or space is limited.</small>',
-  );
+  dialog('Editor settings', ui('settings', prefs.colour, prefs.font, prefs.indent,
+    prefs.formatOnSave, prefs.lines, prefs.wrap, prefs.minimap, prefs.motion, prefs.buttonSounds));
   for (const field of all('[data-pref]'))
     field.onchange = () => {
       prefs[field.dataset.pref] =
@@ -1454,43 +1053,7 @@ function configure() {
     };
 }
 function help() {
-  const rows = [
-    ['Go to file', 'Ctrl P'],
-    ['Go to symbol', 'Ctrl Shift O'],
-    ['Go to line', 'Ctrl G'],
-    ['Zoom in / out', 'Ctrl + wheel down / up'],
-    ['Find and replace', 'Ctrl F'],
-    ['Search files', 'Ctrl Shift F'],
-    ['Comment line', 'Ctrl /'],
-    ['Format document', 'Shift Alt F'],
-    ['Format selection', 'Ctrl Alt F'],
-    ['Run project', 'Ctrl F5'],
-    ['Debug / continue', 'F5'],
-    ['Stop', 'Shift F5'],
-    ['Toggle breakpoint', 'Line number or F9'],
-    ['Step over / into / out', 'F10 / F11 / Shift F11'],
-    ['Toggle terminal', 'Ctrl `'],
-    ['Suggest code', 'Control Space'],
-    ['View description', 'Hover or F1'],
-    ['Rename symbol', 'F2'],
-    ['Symbol menu', 'Right-click or Shift F10'],
-    ['Next / previous issue', 'F8 / Shift F8'],
-    ['Go to definition', 'Ctrl click a reference or F12'],
-    ['Find usages', 'Ctrl click a declaration'],
-    ['Back / forward', 'Alt ← / →'],
-    ['Reorder tabs', 'Drag or Alt Shift ← / →'],
-    ['Close a tab', 'Middle-click or Alt W'],
-    ['Select next match', 'Ctrl D'],
-    ['Indent / outdent', 'Tab / Shift Tab'],
-    ['Move line', 'Alt ↑ / ↓'],
-    ['Save locally', 'Ctrl S'],
-  ];
-  dialog(
-    'Bloide for Blood',
-    '<p>Bloide checks syntax as you type. Blood WASM checks types automatically after a short pause, without running your code. Press F8 to go to the next issue.</p><div class="keys">' +
-      rows.map(([t, s]) => '<div>' + t + '<kbd>' + shortcut(s) + '</kbd></div>').join('') +
-      '</div><p>Save keeps your edits in this browser. Use Download file for a copy on disk or Export project as ZIP for all files.</p><button class="link" data-act="licences">Open-source licences</button>',
-  );
+  dialog('Bloide for Blood', shortcut(ui('help')));
 }
 const parentDir = (p) => p.substring(0, p.lastIndexOf('/'));
 const inside = (path, dir) => path === dir || path.startsWith(dir + '/');
@@ -1607,12 +1170,7 @@ function removeItem(file, dir) {
     : ' and its ' + victims.length + (victims.length === 1 ? ' file' : ' files');
   dialog(
     file ? 'Remove file?' : 'Remove folder?',
-    '<p>Remove <strong>' +
-      esc(path) +
-      '</strong>' +
-      detail +
-      ' from this workspace? Unsaved edits will be lost. Files on disk stay intact.</p>' +
-      '<div class="actions"><button data-act="dismiss">Cancel</button><button class="primary" id="confirm">Remove</button></div>',
+    ui('remove', path, detail),
   );
   $('#confirm').onclick = () => {
     modal.close();
@@ -1671,7 +1229,6 @@ function formatDocument(quiet = false, selection = false) {
   E.hidePopups(view);
   view.dispatch({
     changes,
-    annotations: isolateHistory.of('full'),
     userEvent: 'input.format',
   });
   if (!quiet) toast(selection ? 'Formatted selection' : 'Formatted ' + base(current.path));
@@ -1830,10 +1387,7 @@ async function loadFiles(input, folder) {
     if (skipped) toast('Skipped ' + skipped + ' unsupported or oversized files');
   }
   if (folder && (files.length || folders.size)) {
-    dialog(
-      'Open folder?',
-      '<p>This replaces the current workspace in your browser. Export it first to keep a copy.</p><div class="actions"><button data-act="archive">Export project</button><button data-act="dismiss">Cancel</button><button class="primary" id="confirm">Open folder</button></div>',
-    );
+    dialog('Open folder?', ui('openFolder'));
     $('#confirm').onclick = () => {
       modal.close();
       apply();
@@ -1857,83 +1411,7 @@ window.addEventListener(
   true,
 );
 
-const saveOptions = [
-  ['save', 'Save locally', 'Ctrl S', 'Save'],
-  ['downloadFile', 'Download file', '', 'Download'],
-  ['archive', 'Export project as ZIP', '', 'Archive'],
-  ['exportSite', 'Export site as ZIP', '', 'Download'],
-];
-const fileMenu = [
-  ['project', 'New project', '', 'Package'],
-  ['new', 'New file', 'Ctrl Alt N', 'FilePlus'],
-  ['newFolder', 'New folder', '', 'FolderPlus'],
-  ['open', 'Open file', 'Ctrl O', 'FolderOpen'],
-  ['openFolder', 'Open folder', '', 'FolderPlus'],
-  null,
-  ...saveOptions,
-  null,
-  ['rename', 'Rename file', '', 'Pencil'],
-  ['close', 'Close tab', 'Alt W', 'X'],
-];
-const editMenu = [
-  ['undo', 'Undo', 'Ctrl Z', 'Undo2'],
-  ['redo', 'Redo', 'Ctrl Shift Z', 'Redo2'],
-  null,
-  ['find', 'Find and replace', 'Ctrl F', 'Search'],
-  ['search', 'Search files', 'Ctrl Shift F', 'FileSearch'],
-  ['renameSymbol', 'Rename symbol', 'F2', 'Pencil'],
-  ['selectAll', 'Select all', 'Ctrl A'],
-  ['comment', 'Toggle comment', 'Ctrl /'],
-  null,
-  ['format', 'Format document', 'Shift Alt F', 'Code'],
-  ['formatSelection', 'Format selection', 'Ctrl Alt F', 'TextSelect'],
-  ['formatProject', 'Format project', '', 'Folder'],
-  null,
-  ['indent', 'Indent', 'Tab'],
-  ['outdent', 'Outdent', 'Shift Tab'],
-];
-const moreMenu = [
-  ['goto', 'Go to line', 'Ctrl G', 'Hash'],
-  ['symbols', 'Go to symbol', 'Ctrl Shift O', 'Waypoints'],
-  null,
-  ['fold', 'Fold all', '', 'ChevronsDownUp'],
-  ['unfold', 'Unfold all'],
-  ['wrap', 'Toggle word wrap', 'Alt Z', 'WrapText'],
-  ['map', 'Toggle minimap', '', 'Map'],
-];
-const viewMenu = [
-  ['sidebar', 'Toggle sidebar', 'Ctrl B', 'PanelLeft'],
-  ['zen', 'Focus mode', 'Ctrl Shift Enter', 'Maximize'],
-  ['issues', 'Problems', 'Ctrl Shift M', 'CircleAlert'],
-  ['terminal', 'Terminal', 'Ctrl `', 'SquareTerminal'],
-  ['preview', 'Live preview', '', 'PanelsTopLeft'],
-  null,
-  ...moreMenu,
-  null,
-  ['settings', 'Settings', 'Ctrl ,', 'Settings'],
-];
-const menus = {
-  File: fileMenu,
-  Edit: editMenu,
-  View: viewMenu,
-  Help: [
-    ['help', 'Keyboard shortcuts', '', 'Keyboard'],
-    ['webDocs', 'Web documentation', '', 'BookOpen'],
-    ['aboutRun', 'Run and debug', '', 'Bug'],
-    ['licences', 'Open-source licences', '', 'Info'],
-  ],
-  saveOptions,
-  more: moreMenu,
-};
-$('.brand').insertAdjacentHTML(
-  'beforebegin',
-  '<button class="phoneMenu" aria-label="File menu" data-act="File">' +
-    icon('Menu', 18) +
-    '</button>',
-);
-menubar.innerHTML = ['File', 'Edit', 'View', 'Help']
-  .map((k) => `<button data-act="${k}" aria-controls="pop" aria-expanded="false">${k}</button>`)
-  .join('');
+const menus = new Set(['File', 'Edit', 'View', 'Help', 'saveOptions', 'more', 'runMenu']);
 for (const button of menubar.children) {
   button.addEventListener('pointerenter', (event) => {
     if (
@@ -1943,7 +1421,7 @@ for (const button of menubar.children) {
     )
       return;
     const focused = document.activeElement === menuSource;
-    popup(button, menus[button.dataset.act]);
+    popup(button, button.dataset.act);
     if (focused) button.focus({ preventScroll: true });
   });
 }
@@ -1962,29 +1440,8 @@ const editActions = {
   outdent: E.indentLess,
 };
 function newProject() {
-  dialog(
-    'New Blood project',
-    `<form>
-  <div class="templates" role="group" aria-label="Project template">
-    <button type="button" data-template="console" aria-pressed="true">${icon('SquareTerminal', 22)}
-      <strong>Console</strong><small>Blood terminal app</small></button>
-    <button type="button" data-template="web" aria-pressed="false">${icon('PanelsTopLeft', 22)}
-      <strong>Web App</strong><small>blood-web · HTML · CSS</small></button>
-    <button type="button" data-template="islands" aria-pressed="false">${icon('Braces', 22)}
-      <strong>Web Islands</strong><small>Forms · Lists · WASM</small></button>
-    <button type="button" data-template="site" aria-pressed="false">${icon('Files', 22)}
-      <strong>Static Site</strong><small>Multi-page · Local build</small></button>
-    <button type="button" data-template="server" aria-pressed="false">${icon('SquareTerminal', 22)}
-      <strong>Full Stack</strong><small>SSR · SQLite · Live updates</small></button>
-  </div>
-  <div class="web-note" hidden></div>
-  <label>Project name<input id="projectName" value="hello" autocomplete="off" required></label>
-  <p>Creating a project replaces this browser workspace. Export the current files first if you want to keep them.</p>
-  <p class="warning" id="err"></p>
-  <div class="actions"><button type="button" data-act="archive">Export files</button><button type="button" data-act="dismiss">Cancel</button><button type="submit" class="primary">Create</button></div></form>`,
-  );
+  dialog('New Blood project', ui('project'));
   $('#projectName').select();
-  const names = { console: 'hello', web: 'ruby', islands: 'night_shift', site: 'landing', server: 'todo' };
   let template = 'console';
   for (const button of all('[data-template]')) {
     button.onclick = () => {
@@ -1992,12 +1449,11 @@ function newProject() {
       template = button.dataset.template;
       for (const option of all('[data-template]')) option.ariaPressed = String(option === button);
       const field = $('#projectName');
-      if (field.value === names[old]) field.value = names[template];
+      const [message, name] = ui('chooseTemplate', old, template, field.value, local).split('\n');
+      field.value = name;
       const note = $('.web-note');
-      note.hidden = local || ['console', 'web'].includes(template);
-      note.textContent = template === 'islands'
-        ? 'Try the example here. Rebuilding the Blood modules requires local Web Tools.'
-        : 'Edit here, then use Web Tools to run this project with the local Blood compiler.';
+      note.hidden = !message;
+      note.textContent = message;
       field.select();
     };
   }
@@ -2036,7 +1492,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     tabs = template === 'islands' ? ['index.html', 'style.css', 'examples/todo/todo.blood', 'examples/counter/counter.blood', configName] :
       files.slice(0, 3).map((f) => f.path);
     if (!webApp || template === 'web') files.push({ path: 'package.blood', text: manifest });
-    side = 'files';
+    layout('project');
     collapsed.clear();
     activate(files[0]);
     drawSide();
@@ -2056,7 +1512,7 @@ function revealSource(path, line, from, { record = true } = {}) {
   else jump(pos);
 }
 const web = installWeb({
-  btn, icon, download, toast,
+  ui, download, toast,
   read: () => ({ files, project }),
   ensureActive() {
     if (!current) activate(fileBy('index.html') || fileBy(configName) || files[0]);
@@ -2072,9 +1528,7 @@ const web = installWeb({
 });
 const runner = installRunner({
   web,
-  icon,
-  btn,
-  popup,
+  ui,
   dialog,
   toast,
   read: () => ({ files, project, current, view, syntaxReady: !result.list.length }),
@@ -2091,7 +1545,7 @@ const runner = installRunner({
   },
   showPanel(visible) {
     if (visible) {
-      issuePanel = false;
+      layout('terminal');
       renderProblems();
       if (small() && showSide) displaySide(side);
     }
@@ -2132,17 +1586,18 @@ const actions = {
     tree();
   },
   outline: () => {
-    outlineHidden = !outlineHidden;
+    layout('outline');
     renderOutline();
   },
   case: () => {
     usage = null;
-    matchCase = !matchCase;
+    layout('case');
     showMatches();
   },
   sidebar: () => displaySide(side),
   issues: () => {
-    issuePanel = !issuePanel;
+    layout('issues');
+    rail();
     if (issuePanel) runner.hide();
     renderProblems();
     if (current) view.focus();
@@ -2152,7 +1607,7 @@ const actions = {
   quick: () => picker('file'),
   symbols: () => picker('symbols'),
   zen: () => {
-    zen = !zen;
+    layout('zen');
     cssSettings();
     renderTabs();
     view?.focus();
@@ -2190,7 +1645,7 @@ const actions = {
   settings: configure,
   help,
   licences: () =>
-    dialog('Open-source licences', '<pre>' + esc($('#notices').textContent) + '</pre>'),
+    dialog('Open-source licences', ui('licences', $('#notices').textContent)),
 };
 for (const n of [2, 4, 8])
   actions['indent' + n] = () => {
@@ -2198,8 +1653,8 @@ for (const n of [2, 4, 8])
     applySettings();
   };
 function dispatch(a, b) {
-  if (Object.hasOwn(menus, a)) {
-    popup(b, menus[a]);
+  if (menus.has(a)) {
+    popup(b, a);
     return;
   }
   hide();
@@ -2269,13 +1724,13 @@ function workspaceMenu(target) {
       separator();
       add('remove', 'Remove from workspace', 'Trash2', () => removeItem(f));
     }
-    return { opener, items, title: path, mark: fileIcon(path), row: tab || row };
+    return { opener, items, title: path, mark: 'file', row: tab || row };
   }
   if (!explorer) {
     add('new', 'New file', 'FilePlus', () => changeFile());
     add('quick', 'Go to file', 'Search', actions.quick, 'Ctrl P');
     if (tabs.length) add('closeAll', 'Close all tabs', 'X', () => keepTabs([]));
-    return { opener, items, title: project, mark: icon('Files', 16) };
+    return { opener, items, title: project, mark: 'Files' };
   }
   const dir = row?.dataset.dir || '';
   add('newIn', 'New file', 'FilePlus', () => changeFile(null, dir));
@@ -2313,7 +1768,7 @@ function workspaceMenu(target) {
     opener,
     items,
     title: dir || project,
-    mark: icon(dir ? 'FolderOpen' : 'Package', 16),
+    mark: dir ? 'FolderOpen' : 'Package',
     row,
   };
 }
@@ -2329,9 +1784,6 @@ const openRowMenu = installContextMenu({
   getFix: E.getFix,
   symbols,
   workspaceMenu,
-});
-document.addEventListener('pointerdown', (e) => {
-  if (!pop.contains(e.target) && !menuSource?.contains?.(e.target)) hide();
 });
 document.addEventListener('pointerdown', (e) => {
   if (!pop.contains(e.target) && !menuSource?.contains?.(e.target)) hide();
@@ -2380,70 +1832,26 @@ document.addEventListener('click', (e) => {
 window.addEventListener(
   'keydown',
   (e) => {
-    const commandKey = e.ctrlKey || e.metaKey;
-    if (modal.open) {
-      if (commandKey && e.key.toLowerCase() === 's') e.preventDefault();
+    const command = e.ctrlKey || e.metaKey;
+    // Keep normal typing, composition and unmodified editor keys off the UI path.
+    if (e.isComposing || (!command && !e.altKey && e.key !== 'Escape' && !/^F\d+$/.test(e.key)))
+      return;
+    const row = e.key === 'F2' && view && e.target.closest?.('#outline [data-symbol]');
+    const escape = e.key === 'Escape';
+    const action = ui('shortcut', e.key.toLowerCase(), e.code, command, e.shiftKey, e.altKey,
+      e.repeat, modal.open, e.code === 'KeyF' && !!view?.hasFocus, !!row, runner.paused,
+      !pop.hidden, zen, issuePanel, escape && showSide && small());
+    if (!action) return;
+    if (escape) {
+      // Preserve Escape propagation for open editor panels and focus restoration.
+      if (action === 'dismissMenu') hide();
+      else actions[action]();
       return;
     }
-    if (e.altKey && e.code === 'KeyF' && e.shiftKey !== commandKey && view?.hasFocus) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (!e.repeat) dispatch(e.shiftKey ? 'format' : 'formatSelection');
-      return;
-    }
-    if (e.key === 'F2' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && view) {
-      const row = e.target.closest('#outline [data-symbol]');
-      if (row) {
-        e.preventDefault();
-        renameAtCursor(view, symbols()[Number(row.dataset.symbol)].pos);
-        return;
-      }
-    }
-    if (runner.keydown(e)) {
-      e.preventDefault();
-      e.stopPropagation();
-      hide();
-      return;
-    }
-    if (e.altKey && !e.shiftKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
-      e.preventDefault();
-      e.stopPropagation();
-      dispatch(e.key === 'ArrowLeft' ? 'back' : 'forward');
-      return;
-    }
-    if (e.key === 'Escape') {
-      if (!pop.hidden) {
-        hide();
-        return;
-      }
-      if (zen) {
-        actions.zen();
-        return;
-      }
-      if (issuePanel) {
-        actions.issues();
-        return;
-      }
-      if (small() && showSide) displaySide(side);
-    }
-    const ctrl = e.ctrlKey || e.metaKey,
-      k = e.key.toLowerCase();
-    const a = ctrl
-      ? e.shiftKey
-        ? { e: 'files', f: 'search', o: 'symbols', m: 'issues', enter: 'zen' }[k]
-        : e.altKey
-          ? k === 'n'
-            ? 'new'
-            : null
-          : { s: 'save', o: 'open', p: 'quick', g: 'goto', b: 'sidebar', ',': 'settings' }[k]
-      : e.altKey
-        ? { z: 'wrap', w: 'close' }[k]
-        : null;
-    if (a) {
-      e.preventDefault();
-      e.stopPropagation();
-      dispatch(a);
-    }
+    e.preventDefault();
+    e.stopPropagation();
+    if (action === 'renameOutline') renameAtCursor(view, symbols()[Number(row.dataset.symbol)].pos);
+    else if (action !== 'handled') dispatch(action);
   },
   true,
 );
@@ -2456,7 +1864,6 @@ window.addEventListener('resize', () => {
   visibleSymbols();
   paintMap();
 });
-for (const el of all('[data-i]')) el.outerHTML = icon(el.dataset.i, 16);
 installTabs($('#tabs'), {
   reorder(from, to) {
     tabs.splice(to, 0, tabs.splice(from, 1)[0]);
@@ -2466,12 +1873,6 @@ installTabs($('#tabs'), {
   close: closeTab,
   activate: (index) => visit(fileBy(tabs[index])),
 });
-$('#quick kbd').textContent = shortcut('Ctrl P');
-$('#empty .brand').innerHTML = $('header .brand').innerHTML;
-$('header .brand').insertAdjacentHTML(
-  'afterbegin',
-  '<button type="button" id="heartbeat"><span aria-hidden="true"></span></button>',
-);
 const pulseButton = $('#heartbeat');
 function syncAltar() {
   const altar = $('#altar');
@@ -2509,7 +1910,6 @@ if (
   (files.length !== Object.keys(demo).length || files.some((f) => demo[f.path] !== f.text))
 )
   runner.scheduleCheck();
-installSigils($('#rail'), $('#empty'), shortcut);
 if (!small()) view?.focus();
 if (!cached) {
   if (local) initialProject().then((workspace) => {

@@ -34,8 +34,11 @@ function withBuffers(lib, bytes, capacity, fn) {
     lib.blood_free(a, n);
   }
 }
+export function lexer() {
+  return engine ??= instantiate(BLOOD_WASM);
+}
 function tokenise(bytes, words) {
-  const e = (engine ??= instantiate(BLOOD_WASM));
+  const e = lexer();
   return withBuffers(e, bytes, words * 4, (a, b) => {
     const count = e.bloide_analyse(a, bytes.length, b, words) >>> 0;
     if (count > words) return tokenise(bytes, count);

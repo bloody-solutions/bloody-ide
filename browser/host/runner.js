@@ -11,7 +11,6 @@ const token =
 const manifest = (p) => /(^|\/)(package|workspace)\.blood$/.test(p);
 const blood = (p) => /\.blood$/i.test(p);
 const program = (p) => blood(p) && !manifest(p);
-const engine = token ? 'Native Blood' : 'Browser';
 const hasCompiler = !token && !!BLOIDE_COMPILER;
 const keyHint = 'Ctrl+F5';
 function sourceFiles(all, current, action) {
@@ -219,7 +218,7 @@ function transcript(output, read, navigate) {
   return { write, line, clear, reveal };
 }
 
-export function installRunner({ icon, btn, read, navigate, showPanel, popup, dialog, toast, report, checking, web }) {
+export function installRunner({ ui, read, navigate, showPanel, dialog, toast, report, checking, web }) {
   let compilerModule = null;
   let session = null,
     last = 'run';
@@ -251,32 +250,19 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
     status.dataset.state = kind;
     const active = !!session,
       paused = !!session?.pause;
-    main.innerHTML =
-      icon(active ? 'Square' : 'Play', 15) + '<span>' + (active ? 'Stop' : 'Run') + '</span>';
+    main.innerHTML = ui('run', active);
     main.dataset.act = active ? 'stop' : 'run';
     main.title = active ? 'Stop (Shift+F5)' : 'Run project (' + keyHint + ')';
     main.setAttribute('aria-label', active ? 'Stop' : 'Run');
-    debug.innerHTML =
-      icon(paused ? 'Play' : 'Bug', 16) + '<span>' + (paused ? 'Continue' : 'Debug') + '</span>';
+    debug.innerHTML = ui('debug', paused);
     debug.title = paused ? 'Continue (F5)' : 'Start debugging (F5)';
     debug.setAttribute('aria-label', paused ? 'Continue' : 'Debug');
     debug.disabled = active && !paused;
     controls.hidden = !paused;
-    tools.innerHTML =
-      btn('restart', 'RotateCw', active ? 'Restart' : 'Run again') +
-      (active ? btn('stop', 'Square', 'Stop (Shift+F5)') : '') +
-      btn('clearConsole', 'Trash2', 'Clear output') +
-      btn('terminal', 'X', 'Hide terminal');
+    tools.innerHTML = ui('consoleTools', active);
     inspector.hidden = !paused;
     entry.hidden = !session?.stdin || paused;
   }
-  controls.innerHTML =
-    '<button data-act="continueRun" title="Continue (F5)" aria-label="Continue">' +
-    icon('Play', 14) +
-    '<span>Continue</span></button>' +
-    btn('stepOver', 'CornerDownRight', 'Step over (F10)', 17) +
-    btn('stepIn', 'ArrowDownToLine', 'Step into (F11)', 17) +
-    btn('stepOut', 'ArrowUpFromLine', 'Step out (Shift+F11)', 17);
   state('Ready');
   const runtime = node('button', 'runtime-badge', token ? 'Native' : 'Browser');
   runtime.dataset.act = 'aboutRun';
@@ -292,29 +278,13 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
     if (!pause) return;
     const frame = pause.frames[i] || pause;
     session.selected = { path: frame.path || pause.path, line: frame.line || pause.line, frame };
-    inspector.replaceChildren();
-    const stack = node('div', 'call-stack');
-    stack.append(node('h3', '', 'Call stack'));
-    for (const [index, f] of pause.frames.entries()) {
-      const button = node('button', i === index ? 'frame selected' : 'frame');
-      button.title = f.path + ' · ' + f.line;
-      button.append(
-        node('span', '', f.name),
-        node('small', '', f.path.split('/').pop() + ':' + f.line),
-      );
+    const stack = pause.frames.flatMap((f) => [f.name || '(anonymous)', f.path, f.line]);
+    const locals = (frame.locals || []).flatMap((v) => [v.name, String(v.value)]);
+    inspector.innerHTML = ui('inspector', i, stack, '', locals);
+    for (const button of inspector.querySelectorAll('[data-frame]')) {
       button.onmousedown = (e) => e.preventDefault();
-      button.onclick = () => selectFrame(index);
-      stack.append(button);
+      button.onclick = () => selectFrame(Number(button.dataset.frame));
     }
-    const locals = node('div', 'locals');
-    locals.append(node('h3', '', 'Locals'));
-    if (!frame.locals?.length) locals.append(node('div', 'no-locals', 'No local values yet'));
-    for (const v of frame.locals || []) {
-      const row = node('div', 'local-value');
-      row.append(node('span', '', v.name), node('code', '', String(v.value)));
-      locals.append(row);
-    }
-    inspector.append(stack, locals);
     navigate(session.selected.path, session.selected.line, undefined, { record: false });
     mark();
   }
@@ -705,13 +675,7 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
   function explain() {
     dialog(
       token ? 'Native Blood' : 'Browser runtime',
-      (token
-        ? '<p>Run, Check and Test use the local Blood compiler. Debug builds a native executable with source locations and pause points. All commands work on a temporary copy of your workspace, including unsaved edits.</p>'
-        : hasCompiler
-          ? '<p><b>Blood WASM</b> runs the Blood 0.0.26 compiler and VM in this tab. Run, Check and Debug use the project entry point. Run tests compiles each test once, including seeded tests and properties. A failure shows the seed and replay token when available. All four share the bundled Blood standard library. APIs that need host files, sockets, processes or native libraries require native Blood, as do external packages.</p><p>Interactive console input in Run and the explicit Run with interpreter command use the Bloide interpreter. Export produces a standalone WebAssembly module for a subset of Blood. The terminal identifies the active engine.</p>'
-          : '<p>This browser build uses a limited interpreter. Open the Linux edition for the full compiler and native debugger.</p>') +
-        '<p>Click a line number or press F9 to set a breakpoint. Start or continue with F5. With no breakpoint the debugger pauses on the first executable line. Step over with F10, into with F11 and out with Shift+F11.</p>' +
-        '<p>Only run native projects you trust. They use your local permissions. Offline builds need your project dependencies available locally.</p>',
+      ui('runtimeHelp', !!token, !!hasCompiler),
     );
   }
   const actions = {
@@ -735,52 +699,7 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
     stepOut: () => resume('out'),
     continueRun: () => resume('continue'),
     aboutRun: explain,
-    runMenu: (b) =>
-      popup(b, [
-        ['run', web.isProject() ? 'Run Web App' : 'Run project', 'Ctrl F5', 'Play'],
-        ...(web.isProject() ? [
-          ...(!web.full() ? [['runTerminal', 'Run in terminal', '', 'SquareTerminal']] : []),
-          ...web.menu(),
-          ['exportSite', 'Export site as ZIP', '', 'Download'],
-        ] : []),
-        ['script', 'Run active file', '', 'FileText'],
-        ['debug', 'Debug project', 'F5', 'Bug'],
-        ['breakpoint', 'Toggle breakpoint', 'F9', 'CircleDot'],
-        ['stop', 'Stop', 'Shift F5', 'Square'],
-        null,
-        ['test', 'Run tests', '', 'FlaskConical'],
-        [
-          'checkProject',
-          web.full() ? 'Check web workspace' : token ? 'Check project' : hasCompiler ? 'Check with Blood WASM' : 'Check project syntax',
-          '',
-          'CheckCircle2',
-        ],
-        ...(hasCompiler ? [['interpret', 'Run with interpreter', '', 'Play']] : []),
-        ...(!token ? [['exportWasm', 'Export .wasm (subset)', '', 'Download']] : []),
-        ['terminal', 'Toggle terminal', 'Ctrl ' + String.fromCharCode(96), 'SquareTerminal'],
-        null,
-        ['aboutRun', engine + ' runtime', '', 'Info'],
-      ]),
   };
-  function keydown(e) {
-    if ((e.ctrlKey || e.metaKey) && e.code === 'Backquote') {
-      actions.terminal();
-      return true;
-    }
-    if (e.key === 'F5') {
-      if (!e.repeat) (e.shiftKey ? stop : e.ctrlKey || e.metaKey ? actions.run : actions.debug)();
-      return true;
-    }
-    if (e.key === 'F9') {
-      if (!e.repeat) toggle();
-      return true;
-    }
-    if (session?.pause && (e.key === 'F10' || e.key === 'F11')) {
-      if (!e.repeat) resume(e.key === 'F10' ? 'over' : e.shiftKey ? 'out' : 'step');
-      return true;
-    }
-    return false;
-  }
   $('#split-output').onpointerdown = (e) => {
     const bar = e.currentTarget,
       initial = e.clientY,
@@ -798,7 +717,9 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
   return {
     actions,
     scheduleCheck,
-    keydown,
+    hasCompiler,
+    native: !!token,
+    get paused() { return !!session?.pause; },
     mark,
     debugFrame: (path) => {
       const selected = session?.selected;

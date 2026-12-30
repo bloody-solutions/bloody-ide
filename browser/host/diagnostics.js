@@ -1,4 +1,3 @@
-import { isolateHistory } from '@codemirror/commands';
 import { applicationSource, isSource } from './source-path.js';
 import { sourceIndex } from './symbols.js';
 import { namedCalls, records } from './wasm.js';
@@ -125,7 +124,6 @@ export function optionProblems(file, files, analysis) {
             view.dispatch({
               changes: { from, to, insert: replacement },
               selection: { anchor: from + replacement.length },
-              annotations: isolateHistory.of('full'),
               userEvent: 'input.complete',
             });
             view.focus();
@@ -202,7 +200,7 @@ export function entryProblem(files, analysis, missing = '') {
   }
 }
 
-// Ranges from the worker use CodeMirror's UTF-16 offsets. For errors that
+// Ranges from the worker use the editor's UTF-16 offsets. For errors that
 // only have a line (e.g. the interpreter), mark its non-whitespace content.
 export function failureProblem(data, files) {
   if (data.missingEntry) return entryProblem(files, null, data.missingEntry);

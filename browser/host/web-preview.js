@@ -13,27 +13,9 @@ function framePage() {
     WEB_FRAME_CLIENT.replace(/<\/script/gi, '<\\/script') + '</script>';
 }
 
-export function installWeb({ read, btn, icon, download, toast, resize, ensureActive }) {
-  const panel = document.createElement('section');
-  panel.id = 'web-preview';
-  panel.hidden = true;
-  panel.setAttribute('aria-label', 'Live preview');
-  panel.innerHTML =
-    '<div class="web-bar">' + icon('PanelsTopLeft', 16) +
-    '<strong>Preview</strong><span id="web-status" role="status"></span>' +
-    '<div class="grow"></div>' +
-    btn('webDocs', 'BookOpen', 'Web documentation') +
-    btn('restartWeb', 'RotateCw', 'Restart Web App') +
-    btn('expandWeb', 'Maximize', 'Expand preview') +
-    '<button data-act="exportSite" title="Export site as ZIP">' + icon('Download', 15) + 'Export</button>' +
-    btn('closeWeb', 'X', 'Close preview') + '</div>' +
-    '<div id="web-error" role="alert" hidden></div>' +
-    '<div id="web-launch" hidden><div>' + icon('PanelsTopLeft', 25) +
-    '<h2>Blood Web Tools</h2><p></p><a target="_blank" rel="noopener noreferrer" hidden>Open in browser</a>' +
-    '<button data-act="webTools">Download tools with project</button>' +
-    '<code>python3 bloide_web.py --trust-projects</code></div></div>';
+export function installWeb({ read, ui, download, toast, resize, ensureActive }) {
+  const panel = document.querySelector('#web-preview');
   const surface = document.querySelector('#surface');
-  surface.append(panel);
   const status = panel.querySelector('#web-status');
   const error = panel.querySelector('#web-error');
   let frame, timer, abort, committed, pending, version = 0, exporting = false;
@@ -55,7 +37,7 @@ export function installWeb({ read, btn, icon, download, toast, resize, ensureAct
   }
   function needTools() {
     state('Local build');
-    banner('Extract the ZIP and run the command below in its folder. It opens this project with the local compiler. Requires Blood 0.0.26, Python 3.10+, Clang and wasm-ld. Only run projects you trust.');
+    banner('Extract the ZIP and run the command below in its folder. It opens this project with the local compiler. Requires Blood 0.0.26, Clang and wasm-ld. Only run projects you trust.');
   }
   async function tools() {
     if (loading) return;
@@ -182,7 +164,7 @@ export function installWeb({ read, btn, icon, download, toast, resize, ensureAct
   function expand(full) {
     surface.classList.toggle('web-full', full);
     const button = panel.querySelector('[data-act="expandWeb"]');
-    button.innerHTML = icon(full ? 'Minimize' : 'Maximize');
+    button.innerHTML = ui('expand', full);
     button.title = full ? 'Restore split view' : 'Expand preview';
     button.setAttribute('aria-label', button.title);
     resize();
@@ -246,8 +228,6 @@ export function installWeb({ read, btn, icon, download, toast, resize, ensureAct
   }
   return {
     isProject, visible, changed, open, close, full, runCommand,
-    menu: () => local ? [['closeWeb', 'Stop web preview', '', 'Square']] :
-      [['webTools', 'Download Web Tools + project', '', 'Download']],
     actions: {
       webTools: tools,
       preview: () => visible() ? close() : open(),

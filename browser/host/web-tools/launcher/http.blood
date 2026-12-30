@@ -1,0 +1,135 @@
+namespace bloide.launcher
+
+const REQUEST_LIMIT: u64 = 16_777_216u64
+const ARTIFACT_LIMIT: u64 = 33_554_432u64
+
+struct Config {
+    root: str
+    authority: str
+    token: str
+    temp: str
+    compiler: str
+    seconds: u64
+    env: Vec<str>
+    x64: bool
+    exe: str
+}
+
+struct Fault { message: str }
+
+fn fault(text: str) -> Fault { Fault { message: text.clone() } }
+
+fn result(ok: bool, message: str) -> http.Response {
+    json_reply(200u16, "{\"ok\":${ok},\"message\":${std.json.encode(message)}}")
+}
+
+fn json_reply(status: u16, move text: str) -> http.Response {
+    http.Response.text(status, move text).with_content_type("application/json")
+}
+
+fn trusted(move response: http.Response) -> http.Response {
+    response.with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Cache-Control", "no-store")
+        .with_header("Referrer-Policy", "no-referrer")
+        .with_header("X-Frame-Options", "DENY")
+}
+
+// Reject duplicate headers instead of accepting only the first value.
+fn single(req: http.Request, key: str) -> Option<str> {
+    let span = req.head.headers
+    let start = span.off.to_u64()
+    let n = span.len.to_u64()
+    let bytes = req.rx.view_range(start, start + n)
+    let v = http.header_in(bytes, .{ off: 0u32, len: span.len }, key) ?? return .None
+    let end = v.off.to_u64() + v.len.to_u64()
+    let next = http.line_end_of(bytes, end, n) + 2u64
+    if next < n {
+        let rest = std.bytes.Span { off: next.to_u32(), len: (n - next).to_u32() }
+        if (try http.header_in(bytes, rest, key)) is .Ok { return .None }
+    }
+    let value = std.text.from_utf8_slice(bytes[v.off.to_u64()..end]) ?? return .None
+    .Some(value)
+}
+
+fn authorise(req: http.Request, cfg: Config) -> u16 {
+    if req.head.authority.len != 0u32 || (single(req, "Host") ?? "") != cfg.authority {
+        return 403u16
+    }
+    if req.method() is .Post {
+        let token = single(req, "X-Bloide-Web") ?? ""
+        if (single(req, "Origin") ?? "") != "http://${cfg.authority}" || !std.crypto.ct_eq(token, cfg.token) {
+            return 403u16
+        }
+        let mime = single(req, "Content-Type") ?? ""
+        if !mime.eq_ignore_ascii_case("application/json") { return 415u16 }
+        if req.head.chunked || (single(req, "Content-Length") is .None) { return 400u16 }
+    }
+    200u16
+}
+
+fn editor(req: http.Request, cfg: Config) -> http.Response needs { std.sys.Fs } {
+    let path = std.text.from_utf8_lossy(req.path())
+    if path == "/project" && req.method() is .Post {
+        let file = std.path.join(cfg.root, "Bloide-project.json")
+        if !(std.sys.Fs.exists(file) ?? false) {
+            return json_reply(200u16, "{\"ok\":true,\"project\":null}")
+        }
+        let info = std.sys.Fs.lstat(file) ?? return http.Response.status(400u16)
+        if !(info.kind is .File) || info.len > REQUEST_LIMIT { return http.Response.status(400u16) }
+        let bytes = std.sys.Fs.read(file) ?? return http.Response.status(400u16)
+        let doc = std.json.Doc.parse_bytes(bytes) ?? return http.Response.status(400u16)
+        if !doc.root().is_object() { return http.Response.status(400u16) }
+        return json_reply(200u16, "{\"ok\":true,\"project\":${doc.encode()}}")
+    }
+    if !(req.method() is .Get) && !(req.method() is .Head) { return http.Response.status(404u16) }
+    let html = path == "/" || path == "/Bloide.html"
+    if !html && !(path.starts_with("/blood-") && path.ends_with(".wasm.gz")
+        && !path[1u64..path.len()].contains("/") && valid_path(path[1u64..path.len()])) {
+        return http.Response.status(404u16)
+    }
+    let file = std.path.join(cfg.root, if html { "Bloide.html" } else { path[1u64..path.len()].clone() })
+    let st = std.sys.Fs.lstat(file) ?? return http.Response.status(404u16)
+    if !(st.kind is .File) { return http.Response.status(404u16) }
+    let bytes = std.sys.Fs.read(file) ?? return http.Response.status(404u16)
+    http.Response.bytes(200u16, move bytes)
+        .with_content_type(if html { "text/html; charset=utf-8" } else { "application/gzip" })
+}
+
+layer Editor(cfg: Config): http.Exchange needs { std.sys.Fs, Control } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 1u32)?
+        b.add(.Get, "/*asset", 2u32)?
+        b.add(.Post, "/project", 3u32)?
+        b.add(.Post, "/stop", 4u32)?
+        b.add_with_plan(.Post, "/build", 5u32, .Worker {})?
+    }
+    fn check_head(_meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        let code = authorise(req, cfg)
+        if code != 200u16 { return .Reply(http.Response.status(code)) }
+        .Proceed
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let code = authorise(req, cfg)
+        if code != 200u16 { return .Reply(http.Response.status(code)) }
+        if meta.route_id == 4u32 && req.method() is .Post {
+            Control.stop()
+            return .Reply(trusted(result(true, "Stopped.")))
+        }
+        .Reply(trusted(editor(req, cfg)))
+    }
+}
+
+layer Compiler(cfg: Config): http.WorkerHandler needs {
+    Control, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Net,
+    std.sys.Clock, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots
+} {
+    fn handle(_meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let code = authorise(req, cfg)
+        if code != 200u16 || !(req.method() is .Post) { return .Reply(http.Response.status(403u16)) }
+        let response = build(req.body_bytes(), cfg) catch {
+            Fault { message } => result(false, message),
+            std.sys.IoError { path, kind } => result(false, "${path}: ${kind.message()}"),
+        }
+        .Reply(trusted(move response))
+    }
+}

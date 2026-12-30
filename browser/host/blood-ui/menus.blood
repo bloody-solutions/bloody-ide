@@ -1,0 +1,278 @@
+namespace chrome
+
+priv fn item(mut v: web.View<()>, action: str, label: str, keys: str = "", glyph: str = "") {
+    v.el("button") { v =>
+        v.attr("data-act", action)
+        if glyph.is_empty() { v.leaf("i") } else { icon(mut v, glyph, 15u32) }
+        v.span { v => v.text(label) }
+        v.el("kbd") { v => v.text(keys) }
+    }
+}
+
+priv fn save_menu(mut v: web.View<()>, site: bool) {
+    item(mut v, "save", "Save locally", "Ctrl S", "Save")
+    item(mut v, "downloadFile", "Download file", "", "Download")
+    item(mut v, "archive", "Export project as ZIP", "", "Archive")
+    if site { item(mut v, "exportSite", "Export site as ZIP", "", "Download") }
+}
+
+priv fn more_menu(mut v: web.View<()>) {
+    item(mut v, "goto", "Go to line", "Ctrl G", "Hash")
+    item(mut v, "symbols", "Go to symbol", "Ctrl Shift O", "Waypoints")
+    v.leaf("hr")
+    item(mut v, "fold", "Fold all", "", "ChevronsDownUp")
+    item(mut v, "unfold", "Unfold all")
+    item(mut v, "wrap", "Toggle word wrap", "Alt Z", "WrapText")
+    item(mut v, "map", "Toggle minimap", "", "Map")
+}
+
+priv fn menu(mut wire: web.WireIn) -> str {
+    let name = read(mut wire)
+    let site = flag(mut wire)
+    web.render_html { v =>
+        if name == "runMenu" { run_menu(mut v, site, mut wire) }
+        else if name == "File" {
+            item(mut v, "project", "New project", "", "Package")
+            item(mut v, "new", "New file", "Ctrl Alt N", "FilePlus")
+            item(mut v, "newFolder", "New folder", "", "FolderPlus")
+            item(mut v, "open", "Open file", "Ctrl O", "FolderOpen")
+            item(mut v, "openFolder", "Open folder", "", "FolderPlus")
+            v.leaf("hr")
+            save_menu(mut v, site)
+            v.leaf("hr")
+            item(mut v, "rename", "Rename file", "", "Pencil")
+            item(mut v, "close", "Close tab", "Alt W", "X")
+        } else if name == "Edit" {
+            item(mut v, "undo", "Undo", "Ctrl Z", "Undo2")
+            item(mut v, "redo", "Redo", "Ctrl Shift Z", "Redo2")
+            v.leaf("hr")
+            item(mut v, "find", "Find and replace", "Ctrl F", "Search")
+            item(mut v, "search", "Search files", "Ctrl Shift F", "FileSearch")
+            item(mut v, "renameSymbol", "Rename symbol", "F2", "Pencil")
+            item(mut v, "selectAll", "Select all", "Ctrl A")
+            item(mut v, "comment", "Toggle comment", "Ctrl /")
+            v.leaf("hr")
+            item(mut v, "format", "Format document", "Shift Alt F", "Code")
+            item(mut v, "formatSelection", "Format selection", "Ctrl Alt F", "TextSelect")
+            item(mut v, "formatProject", "Format project", "", "Folder")
+            v.leaf("hr")
+            item(mut v, "indent", "Indent", "Tab")
+            item(mut v, "outdent", "Outdent", "Shift Tab")
+        } else if name == "View" {
+            item(mut v, "sidebar", "Toggle sidebar", "Ctrl B", "PanelLeft")
+            item(mut v, "zen", "Focus mode", "Ctrl Shift Enter", "Maximize")
+            item(mut v, "issues", "Problems", "Ctrl Shift M", "CircleAlert")
+            item(mut v, "terminal", "Terminal", "Ctrl `", "SquareTerminal")
+            item(mut v, "preview", "Live preview", "", "PanelsTopLeft")
+            v.leaf("hr")
+            more_menu(mut v)
+            v.leaf("hr")
+            item(mut v, "settings", "Settings", "Ctrl ,", "Settings")
+        } else if name == "Help" {
+            item(mut v, "help", "Keyboard shortcuts", "", "Keyboard")
+            item(mut v, "webDocs", "Web documentation", "", "BookOpen")
+            item(mut v, "aboutRun", "Run and debug", "", "Bug")
+            item(mut v, "licences", "Open-source licences", "", "Info")
+        } else if name == "saveOptions" {
+            save_menu(mut v, site)
+        } else if name == "more" {
+            more_menu(mut v)
+        } else {
+            // Contextual and debugger actions are provided by the active tool.
+            while wire.remaining() >= 4u64 {
+                let action = read(mut wire)
+                if action.is_empty() { v.leaf("hr") }
+                else {
+                    let label = read(mut wire)
+                    let keys = read(mut wire)
+                    let glyph = read(mut wire)
+                    if site || action != "exportSite" {
+                        item(mut v, action, label, keys, glyph)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn dialog_title(mut wire: web.WireIn) -> str {
+    let title = read(mut wire)
+    web.render_html { v =>
+        v.div(class: "topline") { v =>
+            v.h2 { v => v.text(title) }
+            button(mut v, "dismiss", "X", "Close", 18u32)
+        }
+    }
+}
+
+priv fn form_actions(mut v: web.View<()>, submit: str, archive: bool) {
+    v.leaf("p", class: "warning", id: "err")
+    v.div(class: "actions") { v =>
+        if archive {
+            v.el("button") { v =>
+                v.attr("type", "button")
+                v.attr("data-act", "archive")
+                v.text("Export files")
+            }
+        }
+        v.el("button") { v =>
+            v.attr("type", "button")
+            v.attr("data-act", "dismiss")
+            v.text("Cancel")
+        }
+        v.el("button", class: "primary") { v =>
+            v.attr("type", "submit")
+            v.text(submit)
+        }
+    }
+}
+
+priv fn entry(mut v: web.View<()>, id: str, text: str, val: str) {
+    v.label { v =>
+        v.text(text)
+        v.el("input", id: id) { v =>
+            v.attr("required", "")
+            v.attr("autocomplete", "off")
+            v.attr("value", val)
+        }
+    }
+}
+
+priv fn ask(mut wire: web.WireIn) -> str {
+    let label = read(mut wire)
+    let val = read(mut wire)
+    let submit = read(mut wire)
+    web.render_html { v =>
+        v.el("form") { v =>
+            entry(mut v, "answer", label, val)
+            form_actions(mut v, submit, false)
+        }
+    }
+}
+
+priv fn template(mut v: web.View<()>, key: str, glyph: str, label: str, detail: str) {
+    v.el("button") { v =>
+        v.attr("type", "button")
+        v.attr("data-template", key)
+        v.aria(.Pressed(key == "console"))
+        icon(mut v, glyph, 22u32)
+        v.el("strong") { v => v.text(label) }
+        v.el("small") { v => v.text(detail) }
+    }
+}
+
+priv fn project_form(mut v: web.View<()>) {
+    v.el("form") { v =>
+        v.div(class: "templates", role: "group", label: "Project template") { v =>
+            template(mut v, "console", "SquareTerminal", "Console", "Blood terminal app")
+            template(mut v, "web", "PanelsTopLeft", "Web App", "blood-web · HTML · CSS")
+            template(mut v, "islands", "Braces", "Web Islands", "Forms · Lists · WASM")
+            template(mut v, "site", "Files", "Static Site", "Multi-page · Local build")
+            template(mut v, "server", "SquareTerminal", "Full Stack", "SSR · SQLite · Live updates")
+        }
+        v.leaf("div", class: "web-note", hidden: true)
+        entry(mut v, "projectName", "Project name", default_name("console"))
+        v.p { v => v.text("Creating a project replaces this browser workspace. Export the current files first if you want to keep them.") }
+        form_actions(mut v, "Create", true)
+    }
+}
+
+priv fn picker(mut v: web.View<()>) {
+    v.div(class: "filter") { v =>
+        icon(mut v, "Search", 18u32)
+        v.el("input", autofocus: true, id: "filter") { v =>
+            v.attr("placeholder", "Type a name...")
+            v.attr("autocomplete", "off")
+        }
+    }
+    v.leaf("div", class: "scroll", id: "choices")
+}
+
+priv fn choices(mut wire: web.WireIn) -> str {
+    let symbols = flag(mut wire)
+    web.render_html { v =>
+        let i: u64 = 0u64
+        while wire.remaining() >= 4u64 {
+            let item_key = read(mut wire)
+            let name = read(mut wire)
+            let detail = read(mut wire)
+            let cls = if i == 0u64 { "selected" } else { "" }
+            v.el("button", class: cls) { v =>
+                v.attr("data-choice", "${i}")
+                if symbols { symbol_icon(mut v, item_key) } else { file_icon(mut v, item_key) }
+                v.span { v => v.text(name) }
+                v.el("small") { v => v.text(detail) }
+            }
+            i += 1u64
+        }
+        if i == 0u64 { v.p(class: "caption") { v => v.text("No matches") } }
+    }
+}
+
+priv fn confirmation(mut wire: web.WireIn, removing: bool) -> str {
+    let path = read(mut wire)
+    let detail = read(mut wire)
+    web.render_html { v =>
+        v.p { v =>
+            if removing {
+                v.text("Remove ")
+                v.el("strong") { v => v.text(path) }
+                v.text(detail)
+                v.text(" from this workspace? Unsaved edits will be lost. Files on disk stay intact.")
+            } else {
+                v.text("This replaces the current workspace in your browser. Export it first to keep a copy.")
+            }
+        }
+        v.div(class: "actions") { v =>
+            if !removing {
+                v.el("button") { v => v.attr("data-act", "archive"); v.text("Export project") }
+            }
+            v.el("button") { v => v.attr("data-act", "dismiss"); v.text("Cancel") }
+            v.el("button", class: "primary", id: "confirm") { v =>
+                v.text(if removing { "Remove" } else { "Open folder" })
+            }
+        }
+    }
+}
+
+priv fn target(mut wire: web.WireIn) -> str {
+    let title = read(mut wire)
+    let key = read(mut wire)
+    web.render_html { v =>
+        v.div(class: "menu-target") { v =>
+            if key == "file" { file_icon(mut v, title) }
+            else { icon(mut v, key) }
+            v.span { v => v.text(title) }
+        }
+    }
+}
+
+priv fn run_menu(mut v: web.View<()>, site: bool, mut wire: web.WireIn) {
+    let full = flag(mut wire)
+    let local = flag(mut wire)
+    let native = flag(mut wire)
+    let compiler = flag(mut wire)
+    item(mut v, "run", if site { "Run Web App" } else { "Run project" }, "Ctrl F5", "Play")
+    if site {
+        if !full { item(mut v, "runTerminal", "Run in terminal", "", "SquareTerminal") }
+        if local { item(mut v, "closeWeb", "Stop web preview", "", "Square") }
+        else { item(mut v, "webTools", "Download Web Tools + project", "", "Download") }
+        item(mut v, "exportSite", "Export site as ZIP", "", "Download")
+    }
+    item(mut v, "script", "Run active file", "", "FileText")
+    item(mut v, "debug", "Debug project", "F5", "Bug")
+    item(mut v, "breakpoint", "Toggle breakpoint", "F9", "CircleDot")
+    item(mut v, "stop", "Stop", "Shift F5", "Square")
+    v.leaf("hr")
+    item(mut v, "test", "Run tests", "", "FlaskConical")
+    let check = if full { "Check web workspace" }
+        else if native { "Check project" }
+        else if compiler { "Check with Blood WASM" }
+        else { "Check project syntax" }
+    item(mut v, "checkProject", check, "", "CheckCircle2")
+    if compiler { item(mut v, "interpret", "Run with interpreter", "", "Play") }
+    if !native { item(mut v, "exportWasm", "Export .wasm (subset)", "", "Download") }
+    item(mut v, "terminal", "Toggle terminal", "Ctrl `", "SquareTerminal")
+    v.leaf("hr")
+    item(mut v, "aboutRun", if native { "Native Blood runtime" } else { "Browser runtime" }, "", "Info")
+}

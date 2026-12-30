@@ -1,0 +1,216 @@
+/// Refine syntax spans using the declaration, parameters, and block scopes
+/// visible at each identifier. UTF-16 offsets stay compatible with scan().
+namespace bloide
+
+priv const PARAMETER: u32 = 8u32
+priv const INTERPOLATION: u32 = 13u32
+priv const VARIABLE: u32 = 14u32
+priv const FIELD: u32 = 15u32
+
+@derive(Copy)
+priv struct Name {
+    start: u64
+    end: u64
+}
+
+@derive(Copy)
+priv struct Shadow {
+    name: Name
+    depth: u64
+}
+
+priv struct Scope {
+    params: Vec<Name>
+    shadows: Vec<Shadow>
+    signature: bool = false
+    parens: u64 = 0u64
+    depth: u64 = 0u64
+    effects: u64 = 0u64
+    keyword: u32 = 0u32
+}
+
+priv fn name_eq(src: [u16], name: Name, start: u64, end: u64) -> bool {
+    if name.end - name.start != end - start { return false }
+    for i in 0..(end - start) {
+        if src[start + i] != src[name.start + i] { return false }
+    }
+    true
+}
+
+priv fn locate(scope: Scope, src: [u16], start: u64, end: u64) -> u64 {
+    for i in 0..scope.params.len() {
+        if name_eq(src, scope.params[i], start, end) { return i }
+    }
+    scope.params.len()
+}
+
+priv fn spelling(src: [u16], text: str) -> bool {
+    if src.len() != text.len() { return false }
+    for i in 0..src.len() {
+        if src[i] != text.byte(i).to_u16() { return false }
+    }
+    true
+}
+
+// Require adjacent '<', a nonempty type list, then an opening parenthesis.
+// Ordinary comparisons and shifts keep their operator colours.
+priv fn generic_call(src: [u16], end: u64) -> bool {
+    if end >= src.len() || src[end] != 60u16 { return false }
+    let limit = std.num.min(end + 500u64, src.len())
+    let close = 0u64
+    for i in (end + 1u64)..limit {
+        let c = src[i]
+        if c == 40u16 { return close > end + 1u64 }
+        if c == 9u16 || c == 32u16 { continue }
+        close = if c == 62u16 { i } else { 0u64 }
+        if c == 44u16 || c == 46u16 || c == 59u16 || c == 60u16 || c == 62u16 ||
+           c == 91u16 || c == 93u16 || c == 95u16 { continue }
+        if c > 127u16 || !std.text.is_ascii_alnum(c.to_u8()) { return false }
+    }
+    false
+}
+
+priv fn set_keyword(mut s: Scope, src: [u16]) {
+    if spelling(src, "mut") || spelling(src, "view") || spelling(src, "move") { return }
+    s.keyword = if spelling(src, "let") { 1u32 }
+        else if spelling(src, "for") { 2u32 }
+        else if spelling(src, "needs") || spelling(src, "fails") { 3u32 }
+        else { 0u32 }
+}
+
+priv fn punct(mut s: Scope, c: u16) {
+    if s.signature && c == 40u16 { s.parens += 1u64 }
+    if s.signature && c == 41u16 {
+        if s.parens > 0u64 { s.parens -= 1u64 }
+        if s.parens == 0u64 { s.signature = false }
+    }
+    if c == 123u16 {
+        if s.effects > 0u64 || (s.depth == 0u64 && s.keyword == 3u32) { s.effects += 1u64 }
+        else { s.depth += 1u64 }
+    } else if c == 125u16 {
+        if s.effects > 0u64 { s.effects -= 1u64 }
+        else if s.depth > 0u64 {
+            while !s.shadows.is_empty() {
+                let item = s.shadows[s.shadows.len() - 1u64]
+                if item.depth < s.depth { break }
+                s.params.push(item.name)
+                let _ = s.shadows.try_pop()
+            }
+            s.depth -= 1u64
+            if s.depth == 0u64 { s.params.clear() }
+        }
+    }
+}
+
+priv fn role(mut s: Scope, src: [u16], a: u64, b: u64, typed: bool) -> u32 {
+    let index = locate(s, src, a, b)
+    if s.signature && s.parens == 1u64 && typed {
+        if index == s.params.len() { s.params.push(Name { start: a, end: b }) }
+        return PARAMETER
+    }
+    if s.keyword == 1u32 || s.keyword == 2u32 {
+        if index < s.params.len() {
+            let item = s.params[index]
+            let _ = s.params.try_remove(index)
+            let depth = s.depth + (if s.keyword == 2u32 { 1u64 } else { 0u64 })
+            s.shadows.push(Shadow { name: item, depth })
+        }
+        return VARIABLE
+    }
+    if typed { return FIELD }
+    if index < s.params.len() { return PARAMETER }
+    VARIABLE
+}
+
+// Record groups are [token index, payload word count, ...colour triples].
+// Keep the original interpolation token intact for editing and navigation.
+priv fn interpolate(s: Scope, src: [u16], origin: u32, at: u64, a: u64, b: u64, mut spans: Vec<u32>) {
+    let braces = a + 1u64 < b && src[a + 1u64] == 123u16
+    let start = a + (if braces { 2u64 } else { 1u64 })
+    let stop = b - (if braces { 1u64 } else { 0u64 })
+    if start > stop { return }
+    let len = spans.len()
+    spans.push(at.to_u32())
+    spans.push(0u32)
+    spans.push(INTERPOLATION)
+    spans.push(a.to_u32() + origin)
+    spans.push(start.to_u32() + origin)
+    let inner = scan(std.utf16.utf16_to_utf8_lossy(src[start..stop]))
+    let j = 0u64
+    while j < inner.len() {
+        let tag = inner[j]
+        let lo = inner[j + 1u64].to_u64() + start
+        let hi = inner[j + 2u64].to_u64() + start
+        j += 3u64
+        if tag > FIELD || hi > stop { continue }
+        if (tag == VARIABLE || tag == 7u32) && generic_call(src[..stop], hi) { tag = 3u32 }
+        else if tag == VARIABLE && locate(s, src, lo, hi) < s.params.len() { tag = PARAMETER }
+        spans.push(tag)
+        spans.push(lo.to_u32() + origin)
+        spans.push(hi.to_u32() + origin)
+    }
+    if braces {
+        spans.push(INTERPOLATION)
+        spans.push(stop.to_u32() + origin)
+        spans.push(b.to_u32() + origin)
+    }
+    spans[len + 1u64] = (spans.len() - len - 2u64).to_u32()
+}
+
+// The host passes only the enclosing functions and the affected token
+// interval. If roles outside the edited interval change, expand its bounds.
+@export("bloide_roles")
+pub fn roles(src: [u16], origin: u32, mut data: [u32], first: u32, last: u32,
+             mut bounds: [u32], mut parts: [u32]) -> u32 {
+    let s = Scope { params: [], shadows: [] }
+    let spans: Vec<u32> = []
+    let i = 0u64
+    while i + 2u64 < data.len() {
+        let tag = data[i]
+        let from = data[i + 1u64]
+        let to = data[i + 2u64]
+        let at = i
+        i += 3u64
+        if tag == 20u32 {
+            s = Scope { params: [], shadows: [], signature: true }
+            continue
+        }
+        if from < origin || to < from || (to - origin).to_u64() > src.len() || from == to {
+            s.keyword = 0u32
+            continue
+        }
+        let a = (from - origin).to_u64()
+        let b = (to - origin).to_u64()
+        if tag == 1u32 {
+            set_keyword(mut s, src[a..b])
+            continue
+        }
+        let extend = false
+        if tag == 11u32 { punct(mut s, src[a]) }
+        else if tag == INTERPOLATION && at >= first.to_u64() {
+            interpolate(s, src, origin, at, a, b, mut spans)
+            extend = true
+        } else if (tag == VARIABLE || tag == 7u32) && generic_call(src, b) {
+            data[at] = 3u32
+        } else if tag == VARIABLE || tag == PARAMETER || tag == FIELD {
+            let typed = i + 2u64 < data.len() && data[i] == 11u32 &&
+                data[i + 1u64] >= origin && (data[i + 1u64] - origin).to_u64() < src.len() &&
+                src[(data[i + 1u64] - origin).to_u64()] == 58u16
+            let kind = role(mut s, src, a, b, typed)
+            data[at] = kind
+            extend = tag != kind
+        }
+        if extend {
+            if at < first.to_u64() {
+                bounds[0] = std.num.min(bounds[0], at.to_u32())
+                bounds[1] = std.num.min(bounds[1], from)
+            } else if at >= last.to_u64() {
+                bounds[2] = i.to_u32()
+                bounds[3] = std.num.max(bounds[3], to)
+            }
+        }
+        if tag != 6u32 { s.keyword = 0u32 }
+    }
+    if spans.len() <= parts.len() { let _ = std.slice.copy_from(mut parts, spans.view_of()) }
+    spans.len().to_u32()
+}

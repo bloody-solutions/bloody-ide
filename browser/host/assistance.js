@@ -1,28 +1,13 @@
-import {
-  hoverTooltip,
-  activateHover,
-  closeHoverTooltips,
-  EditorView,
-  ViewPlugin,
-} from '@codemirror/view';
-import {
-  autocompletion,
-  completionStatus,
-  closeCompletion,
-  snippet,
-  snippetCompletion,
-  setSelectedCompletion,
-  startCompletion,
-} from '@codemirror/autocomplete';
+import { snippet, snippetCompletion } from './blood-editor/popups.js';
 import { context, argNames } from './symbols.js';
 import { reference } from './reference.js';
 import { records } from './wasm.js';
 import { colourBindings, colourCount, drawColour } from './bindings.js';
-import { Facet } from '@codemirror/state';
+
 
 // Each tab owns the lookup and navigation callbacks used by F1 and F12.
 // The context menu can target a position other than the main cursor.
-export const symbolActions = Facet.define({ combine: (providers) => providers[0] });
+export const symbolActions = Symbol('symbols');
 
 function part(tag, cls, text) {
   const n = document.createElement(tag);
@@ -216,21 +201,6 @@ function completion(item, model, addCall) {
   else if (item.insertName) c.apply = item.insertName;
   return c;
 }
-export function mouseSelect(view) {
-  function choose(e) {
-    const row = e.target.closest('.cm-tooltip-autocomplete li[role="option"]');
-    if (!row || row.hasAttribute('aria-selected')) return;
-    const idx = Number(row.id.split('-').pop());
-    if (Number.isInteger(idx) && completionStatus(view.state) === 'active')
-      view.dispatch({ effects: setSelectedCompletion(idx) });
-  }
-  view.dom.addEventListener('pointermove', choose);
-  return {
-    destroy() {
-      view.dom.removeEventListener('pointermove', choose);
-    },
-  };
-}
 export function languageHelp(file, host, analysis, snippets) {
   const lookup = (state, pos) => {
     const { src, data } = state.field(analysis);
@@ -259,28 +229,17 @@ export function languageHelp(file, host, analysis, snippets) {
       label: declaration ? 'Find usages' : 'Go to definition',
       run() {
         dismissed = true;
-        if (view.state.field(hover.active).length) view.dispatch({ effects: closeHoverTooltips });
+        view.hidePopups();
         if (declaration) host.findUsages(item.name, hit);
         else go(item, from);
       },
     };
   }
-  const moved = (tr) => tr.docChanged || (tr.selection && !tr.selection.eq(tr.startState.selection));
-  const hover = hoverTooltip(
-    (view, pos, side) => {
-      if (dismissed || completionStatus(view.state) || document.getElementById('pop')?.hidden === false)
-        return null;
-      const hit = symbol(view.state, pos);
-      if (!hit || (hit.from === pos && side < 0) || (hit.to === pos && side > 0)) return null;
-      return {
-        pos: hit.from,
-        end: hit.to,
-        above: true,
-        create: () => hoverCard(view, hit, navigation(view, hit), () => host.debugFrame?.(file.path)),
-      };
-    },
-    { hoverTime: 180, hideOn: moved },
-  );
+  function hover(view, pos) {
+    if (dismissed) return;
+    const hit = symbol(view.state,pos);
+    if (hit) return { pos: hit.from, create: () => hoverCard(view,hit,navigation(view,hit),() => host.debugFrame?.(file.path)) };
+  }
   const complete = (ctx) => {
     const term = ctx.matchBefore(/@?\w*/);
     if (!term || ctx.state.field(analysis).limit) return null;
@@ -334,69 +293,13 @@ export function languageHelp(file, host, analysis, snippets) {
       return true;
     }
     dismissed = false;
-    closeCompletion(view);
-    activateHover(view, hit.from, 1, {
-      tooltip: hover,
-      until: moved,
-    });
+    view.showHover(pos);
     return true;
   }
-  const links = EditorView.domEventHandlers({
-    mousedown(e, view) {
-      if (e.button !== 0 || !(e.ctrlKey || e.metaKey)) return false;
-      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
-      if (pos == null) return false;
-      const action = navigation(view, symbol(view.state, pos));
-      if (!action) return false;
-      e.preventDefault();
-      queueMicrotask(action.run);
-      return true;
-    },
-    mousemove(e, view) {
-      if (e.movementX || e.movementY) dismissed = false;
-      view.contentDOM.classList.toggle('go-mod', e.ctrlKey || e.metaKey);
-    },
-    mouseleave(e, view) {
-      dismissed = false;
-      view.contentDOM.classList.remove('go-mod');
-    },
-    keydown(e, view) {
-      if (e.key === 'Control' || e.key === 'Meta') view.contentDOM.classList.add('go-mod');
-    },
-    keyup(e, view) {
-      if (e.key === 'Control' || e.key === 'Meta') view.contentDOM.classList.remove('go-mod');
-    },
-    blur(e, view) {
-      view.contentDOM.classList.remove('go-mod');
-    },
-  });
-  const commands = [
-    { key: 'F12', run: definition },
-    { key: 'F1', run: show },
-    { key: 'F2', run: rename },
-    { key: 'Ctrl-Space', run: startCompletion },
-    {
-      key: 'Escape',
-      run: (v) => {
-        if (!v.state.field(hover.active).length) return false;
-        v.dispatch({ effects: closeHoverTooltips });
-        return true;
-      },
-    },
-  ];
-  const extensions = [
-    symbolActions.of({ symbol, go, show, isDeclaration, rename }),
-    hover,
-    links,
-    ViewPlugin.define(mouseSelect),
-    autocompletion({
-      override: [complete],
-      icons: true,
-      activateOnTyping: true,
-      activateOnTypingDelay: 75,
-      interactionDelay: 25,
-      maxRenderedOptions: 45,
-    }),
-  ];
-  return { commands, extensions };
+  return {
+    key: symbolActions, service: {symbol,go,show,isDeclaration,rename},
+    hover, complete, F1: show, F2: rename, F12: definition,
+    moved() { dismissed = false; },
+    link(view,pos) { return navigation(view,symbol(view.state,pos)); },
+  };
 }
