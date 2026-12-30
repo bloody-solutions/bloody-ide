@@ -81,3 +81,45 @@ def exercise(page):
     keyboard.press("Control+z")
     expect(rows.last).to_have_text("// world")
     cdp.detach()
+
+    # A virtual outline exposes .at(), including after an incremental edit.
+    keyboard.press("Control+a")
+    keyboard.insert_text("namespace test\n" + "\n".join(
+        f"fn item_{i}(x: u64) -> u64 {{ x }}" for i in range(260)))
+    keyboard.press("Control+Home")
+    keyboard.press("End")
+    keyboard.insert_text("_edit")
+    row = page.locator('#outline [data-symbol]').filter(has_text="item_0").first
+    row.click(button="right")
+    page.locator('#pop [data-act="ctxDefinition"]').click()
+    expect(page.locator("#position")).to_contain_text("Ln 2,")
+
+    # The filtered result keeps its original index, not its filtered position.
+    keyboard.press("Control+Shift+o")
+    page.locator("#filter").fill("item_157")
+    page.locator("#filter").press("Enter")
+    expect(page.locator("#position")).to_contain_text("Ln 159,")
+    keyboard.press("Control+p")
+    page.locator("#filter").fill("src/math")
+    page.locator("#filter").press("Enter")
+    expect(page.locator("#tabs .active")).to_have_attribute("title", "src/math.blood")
+
+    # Hover swaps just the active menu and reuses the already rendered rows.
+    menu = page.locator("#pop")
+    file = page.locator('#menubar [data-act="File"]')
+    file.click()
+    saved = menu.locator('[data-act="archive"]').element_handle()
+    page.locator('#menubar [data-act="Edit"]').hover()
+    expect(menu.locator('[data-act="undo"]')).to_be_visible()
+    expect(file).to_have_attribute("aria-expanded", "false")
+    file.hover()
+    assert saved.evaluate("el => el.isConnected")
+    expect(menu.locator('[data-act="exportSite"]')).to_have_count(0)
+    keyboard.press("Escape")
+    save = page.locator('header [data-act="saveOptions"]')
+    save.hover()
+    expect(page.locator("#control-hint")).to_have_text("More save options")
+    save.click()
+    expect(page.locator("#control-hint")).to_be_hidden()
+    expect(menu.locator('[data-act="downloadFile"]')).to_be_visible()
+    keyboard.press("Escape")

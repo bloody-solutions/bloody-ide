@@ -1,84 +1,21 @@
-import { snippet, snippetCompletion } from './blood-editor/popups.js';
+import { editorPanel, snippet, snippetCompletion } from './blood-editor/popups.js';
 import { context, argNames } from './symbols.js';
 import { reference } from './reference.js';
-import { records } from './wasm.js';
-import { colourBindings, colourCount, drawColour } from './bindings.js';
+import { codeFields } from './blood-ui/code.js';
 
-
-// Each tab owns the lookup and navigation callbacks used by F1 and F12.
-// The context menu can target a position other than the main cursor.
 export const symbolActions = Symbol('symbols');
 
-function part(tag, cls, text) {
-  const n = document.createElement(tag);
-  n.className = cls;
-  n.textContent = text;
-  return n;
-}
-
-// Use the editor's Blood lexer and binding colours without creating another
-// editor. Keep unmarked whitespace, and treat all project text as plain text.
-function codeFragment(node, parameters, ownerKind) {
-  const source = node.textContent;
-  if (!source || source.length > 4096) return node;
-  let data, embedded;
-  try {
-    data = records(source);
-    embedded = colourBindings(source, data);
-  } catch {
-    return node;
-  }
-  const content = document.createDocumentFragment();
-  let cursor = 0;
-  function addToken(tag, from, to) {
-    const token = source.slice(from, to);
-    // A bare owner lacks its declaration keyword. Keep the lexer's colours
-    // on any qualified prefix, and colour the last identifier by its role.
-    if (ownerKind && to === source.length) tag = ownerKind === 'function' ? 3 : 2;
-    else if (tag === 8) parameters.add(token);
-    else if ((tag === 14 || tag === 15) && parameters.has(token)) tag = 8;
-    if (from > cursor) content.append(source.slice(cursor, from));
-    content.append(part('span', 'tok' + tag, token));
-    cursor = to;
-  }
-  for (let i = 0; i < data.length; i += 3)
-    if (data[i] < colourCount) drawColour(data, i, embedded, addToken);
-  if (cursor < source.length) content.append(source.slice(cursor));
-  node.replaceChildren(content);
-  return node;
-}
-
 function docCard(item, action) {
-  const card = part('div', 'symbol-doc', '');
-  const head = part('div', 'doc-head', '');
-  head.append(
-    part('span', 'doc-kind ' + item.kind, item.kind),
-    part(
-      'span',
-      'doc-origin',
-      item.web ? 'blood-web v4' : item.library ? 'Blood 0.0.26' : item.file ? item.path + ' · ' + item.line : 'Blood',
-    ),
-  );
-  const parameters = new Set(item.kind === 'parameter' ? [item.name] : []);
-  const signature = codeFragment(part('div', 'doc-signature', item.signature), parameters);
-  const desc = part('div', 'doc-description', '');
-  if (item.relation) {
-    const { label, name, kind } = item.relation;
-    desc.append(label, codeFragment(part('code', '', name), parameters, kind), '.');
-  } else {
-    const explanation = item.description || '';
-    for (const [i, s] of explanation.split('`').entries())
-      desc.append(i % 2 ? codeFragment(part('code', '', s), parameters) : document.createTextNode(s));
-  }
-  card.append(head, signature, desc);
+  const relation = item.relation;
+  const fields = relation ? codeFields(relation.name, true)
+    : (item.description || '').split('`').flatMap((s, i) => i % 2 ? codeFields(s) : s);
+  const card = editorPanel('symbolCard', item.kind, item.name, !!item.web, !!item.library,
+    item.file ? item.path : '', item.line, action?.nav, /Mac|iPhone|iPad/.test(navigator.platform),
+    relation?.kind, relation?.label, codeFields(item.signature), fields);
   if (action) {
-    const jump = part('button', 'doc-link', action.label);
-    jump.append(
-      part('kbd', '', /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ + click' : 'Ctrl + click'),
-    );
-    jump.addEventListener('mousedown', (e) => e.preventDefault());
+    const jump = card.querySelector('.doc-link');
+    jump.onmousedown = e => e.preventDefault();
     jump.onclick = action.run;
-    card.append(jump);
   }
   return card;
 }
@@ -104,33 +41,16 @@ function pausedValue(hit, frame, doc) {
   return value;
 }
 
-function valueRows(node, depth = 0) {
-  const rows = part('div', depth ? 'debug-fields' : 'debug-value', '');
-  const fields = node.children?.length ? node.children : [{ name: 'Value', value: node.value }];
-  for (const field of fields) {
-    const expandable = field.children?.length;
-    const row = part(expandable ? 'summary' : 'div', 'debug-row', '');
-    const key = /^\d+$/.test(field.name) ? '[' + field.name + ']' : field.name;
-    const str = String(field.value);
-    const colour = str.startsWith('"')
-      ? 'tok4'
-      : /^-?\d/.test(str)
-        ? 'tok5'
-        : /^(true|false)$/.test(str)
-          ? 'tok10'
-          : 'tok2';
-    row.append(part('span', 'debug-key', key), part('code', colour, str));
-    if (expandable) {
-      const details = part('details', '', '');
-      details.append(row);
-      details.addEventListener('toggle', () => {
-        if (details.open && details.childElementCount === 1)
-          details.append(valueRows(field, depth + 1));
-      });
-      rows.append(details);
-    } else rows.append(row);
+function valueRows(node, frame) {
+  const fields = node.children?.length ? node.children : [{name: 'Value', value: node.value}];
+  const rows = editorPanel('debugValue', !frame, !!node.truncated, frame?.name, frame?.line,
+    fields.flatMap(field => [field.name, String(field.value), !!field.children?.length]));
+  for (const details of rows.querySelectorAll('details')) {
+    details.ontoggle = () => {
+      if (details.open && details.childElementCount === 1)
+        details.append(valueRows(fields[details.dataset.field]));
+    };
   }
-  if (node.truncated) rows.append(part('div', 'debug-more', '…'));
   return rows;
 }
 
@@ -148,8 +68,7 @@ function hoverCard(view, hit, action, currentFrame) {
     const value = pausedValue(hit, frame, view.state.doc);
     kind.classList.toggle('doc-paused', !!value);
     if (!value) return;
-    details = valueRows(value);
-    details.setAttribute('aria-label', 'Paused in ' + frame.name + ', line ' + frame.line);
+    details = valueRows(value, frame);
     signature.after(details);
   }
   update();
@@ -226,7 +145,7 @@ export function languageHelp(file, host, analysis, snippets) {
     const { item, from } = hit;
     const declaration = isDeclaration(hit);
     return {
-      label: declaration ? 'Find usages' : 'Go to definition',
+      nav: declaration ? 'usages' : 'definition',
       run() {
         dismissed = true;
         view.hidePopups();
@@ -238,7 +157,8 @@ export function languageHelp(file, host, analysis, snippets) {
   function hover(view, pos) {
     if (dismissed) return;
     const hit = symbol(view.state,pos);
-    if (hit) return { pos: hit.from, create: () => hoverCard(view,hit,navigation(view,hit),() => host.debugFrame?.(file.path)) };
+    if (hit) return { pos: hit.from, to: hit.to,
+      create: () => hoverCard(view,hit,navigation(view,hit),() => host.debugFrame?.(file.path)) };
   }
   const complete = (ctx) => {
     const term = ctx.matchBefore(/@?\w*/);

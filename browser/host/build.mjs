@@ -78,6 +78,7 @@ async function webClient(preview) {
 }
 const artefact = await build({
   entryPoints: ['app.js'],
+  metafile: true,
   loader: { '.webp': 'dataurl' },
   bundle: true,
   format: 'iife',
@@ -125,6 +126,11 @@ const artefact = await build({
     DEMO_PROJECT: JSON.stringify(readProject('../../example')),
   },
 });
+// Only the generated reference data belongs in the browser WASM module.
+for (const path of Object.keys(artefact.metafile.inputs)) {
+  if (/node_modules\/(?:@codemirror\/|@vscode\/|vscode-)/.test(path))
+    throw Error('Unexpected editor dependency in the browser bundle: ' + path);
+}
 const officialFont = (name) => fs.readFileSync('fonts/' + name + '.woff2').toString('base64');
 let css = read('bloide.css')
   .replace('%ANTON%', officialFont('anton'))

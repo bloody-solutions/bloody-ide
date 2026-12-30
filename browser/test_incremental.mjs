@@ -139,6 +139,33 @@ const broken = current.update({ changes: { from: body, insert: '(' } }).state;
 assert.ok(broken.analysis.errors.length);
 assert.deepEqual(snapshot(broken), snapshot(make(broken.doc.source)));
 
+// The lexer, rather than a source regex, decides whether each fn starts
+// a clean section. A fn in a string or a nested scope must never be a cut.
+const mixed = [
+  'namespace x',
+  'pub fn first(n: str) {',
+  '    let s = """',
+  'fn fake() {}',
+  '    """',
+  '    fn nested() {}',
+  '    "$n"',
+  '}',
+  'priv fn second() { r#"🩸"# }',
+  'fn third() {}',
+].join('\n');
+const sections = make(mixed);
+assert.deepEqual([...sections.analysis.cuts],
+  ['pub fn first', 'priv fn second', 'fn third'].map(text => mixed.indexOf(text)));
+const inString = mixed.indexOf('fake');
+const changedLiteral = sections.update({changes:{from:inString, insert:'other_'}}).state;
+verifyRegion(changedLiteral);
+assert.deepEqual([...changedLiteral.analysis.materialise().cuts],
+  [...make(changedLiteral.doc.source).analysis.cuts]);
+const closing = mixed.lastIndexOf('"""');
+const opened = sections.update({changes:{from:closing, to:closing + 3}}).state;
+assert.deepEqual(snapshot(opened), snapshot(make(opened.doc.source)));
+assert.equal(opened.analysis.materialise, undefined);
+
 // Editing a signature refreshes uses in its own body, including contracts.
 // Field labels and accesses must never adopt the colour of a parameter.
 const annotated = `fn example(value : u64)

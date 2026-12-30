@@ -1,26 +1,9 @@
-import { unpack, records } from './wasm.js';
-import { colourBindings, colourCount, drawColour } from './bindings.js';
+import { unpack } from './wasm.js';
+import { draw } from './blood-ui/bridge.js';
+import { codeFields } from './blood-ui/code.js';
 
 let index;
 const normalise = (text) => text.toLowerCase().replace(/\s+/g, ' ').trim();
-
-function code(node, text) {
-  node.textContent = '';
-  const tokens = records(text);
-  const colours = colourBindings(text, tokens);
-  let at = 0;
-  function token(tag, from, to) {
-    if (at < from) node.append(text.slice(at, from));
-    const span = document.createElement('span');
-    span.className = 'tok' + tag;
-    span.textContent = text.slice(from, to);
-    node.append(span);
-    at = to;
-  }
-  for (let i = 0; i < tokens.length; i += 3)
-    if (tokens[i] < colourCount) drawColour(tokens, i, colours, token);
-  node.append(text.slice(at));
-}
 
 export function showWebGuide({ dialog, open, local }) {
   dialog('Web documentation', WEB_GUIDE, 'web-guide');
@@ -62,16 +45,8 @@ export function showWebGuide({ dialog, open, local }) {
     const kind = api.querySelector('.doc-kind');
     kind.className = 'doc-kind ' + item.kind;
     kind.textContent = item.kind;
-    code(api.querySelector('pre'), item.signature);
-    const description = api.querySelector('p');
-    description.textContent = '';
-    for (const [i, s] of (item.description || '').split('`').entries()) {
-      if (i % 2) {
-        const inline = document.createElement('code');
-        inline.textContent = s;
-        description.append(inline);
-      } else description.append(s);
-    }
+    api.querySelector('pre').innerHTML = draw('guideSignature', codeFields(item.signature));
+    api.querySelector('p').innerHTML = draw('guideDescription', item.description);
     const source = find('#guide-source');
     source.textContent = item.path + ' · ' + item.line;
     source.onclick = () => open({ ...item, name: item.name.split('.').pop(), library: true, web: true });

@@ -61,5 +61,29 @@ export function mountChrome(shortcut) {
     if (node.hasAttribute('aria-label'))
       node.setAttribute('aria-label', shortcut(node.getAttribute('aria-label')));
   }
+  const hint = document.getElementById('control-hint');
+  const menu = document.getElementById('pop');
+  function clearHint() { hint.hidden = true; }
+  for (const button of document.querySelectorAll('[data-hint]')) {
+    if (button.hasAttribute('aria-label'))
+      button.setAttribute('aria-label', shortcut(button.getAttribute('aria-label')));
+    function show() {
+      if (!menu.hidden || button.disabled) return;
+      const rect = button.getBoundingClientRect();
+      const side = button.parentElement.id === 'rail';
+      hint.style.setProperty('--x', (side ? rect.right + 7 : rect.left) + 'px');
+      hint.style.setProperty('--y', (side ? rect.top : rect.bottom + 5) + 'px');
+      hint.textContent = shortcut(button.dataset.hint);
+      hint.hidden = false;
+    }
+    button.addEventListener('pointerenter', event => {
+      if (event.pointerType !== 'touch' && !event.buttons) show();
+    });
+    button.addEventListener('focus', () => { if (button.matches(':focus-visible')) show(); });
+    for (const key of ['pointerleave', 'pointerdown', 'blur']) button.addEventListener(key, clearHint);
+  }
+  window.addEventListener('keydown', clearHint, true);
+  window.addEventListener('resize', clearHint);
+  window.addEventListener('blur', clearHint);
   return draw;
 }

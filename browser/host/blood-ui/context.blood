@@ -1,0 +1,104 @@
+namespace chrome
+
+/// Decide both the available actions and their order from a snapshot of the
+/// target. The browser only binds command IDs to live workspace objects.
+priv fn editor_context(mut v: web.View<()>, mut wire: web.WireIn) {
+    let outline = flag(mut wire)
+    let language = flag(mut wire)
+    let help = flag(mut wire)
+    let fix = read(mut wire)
+    let symbol = flag(mut wire)
+    let declaration = flag(mut wire)
+    let linked = flag(mut wire)
+    let docs = flag(mut wire)
+    let rename = flag(mut wire)
+    let qualified = flag(mut wire)
+    let point = read(mut wire)
+    let selected = flag(mut wire)
+    let writable = flag(mut wire)
+    if help { item(mut v, "ctxHelp", "Show documentation", "F1", "BookOpen") }
+    if !fix.is_empty() {
+        item(mut v, "ctxFix", fix, "", "Check")
+        v.leaf("hr")
+    }
+    if symbol {
+        if declaration { item(mut v, "ctxUsages", "Find usages", "", "FileSearch") }
+        else if linked || outline {
+            item(mut v, "ctxDefinition", "Go to definition", if linked { "F12" } else { "" }, "Waypoints")
+        }
+        if docs { item(mut v, "ctxHelp", "Show documentation", "F1", "BookOpen") }
+        if !declaration { item(mut v, "ctxUsages", "Find usages", "", "FileSearch") }
+        if rename && writable { item(mut v, "ctxRename", "Rename symbol", "F2", "Pencil") }
+        item(mut v, "ctxName", "Copy symbol name", "", "Copy")
+        if qualified { item(mut v, "ctxQualified", "Copy qualified name", "", "AtSign") }
+    }
+    if !point.is_empty() {
+        let label = if point == "set" { "Remove breakpoint" } else { "Add breakpoint" }
+        item(mut v, "ctxBreakpoint", label, "F9", "CircleDot")
+    }
+    if outline { return }
+    if symbol || !point.is_empty() || (help && fix.is_empty()) { v.leaf("hr") }
+    if language && writable {
+        if selected { item(mut v, "ctxFormatSelection", "Format selection", "Ctrl Alt F", "TextSelect") }
+        item(mut v, "ctxFormat", "Format document", "Shift Alt F", "Code")
+        item(mut v, "ctxFormatProject", "Format project", "", "Folder")
+        v.leaf("hr")
+    }
+    if selected {
+        if writable { item(mut v, "ctxCut", "Cut", "Ctrl X", "Scissors") }
+        item(mut v, "ctxCopy", "Copy", "Ctrl C", "Copy")
+    }
+    if writable { item(mut v, "ctxPaste", "Paste", "Ctrl V", "Clipboard") }
+    item(mut v, "ctxSelect", "Select all", "Ctrl A", "TextSelect")
+}
+
+priv fn workspace_context(mut v: web.View<()>, mut wire: web.WireIn) {
+    let kind = read(mut wire)
+    let active = flag(mut wire)
+    let others = flag(mut wire)
+    let right = flag(mut wire)
+    let closed = flag(mut wire)
+    if kind == "tab" || kind == "file" {
+        if kind == "tab" {
+            item(mut v, "closeOne", "Close tab", if active { "Alt W" } else { "" }, "X")
+            if others { item(mut v, "closeOthers", "Close other tabs", "", "Files") }
+            if right { item(mut v, "closeRight", "Close tabs to the right", "", "ArrowRight") }
+            if others { item(mut v, "closeAll", "Close all tabs", "", "ChevronsDownUp") }
+            v.leaf("hr")
+            item(mut v, "reveal", "Reveal in Explorer", "", "FolderOpen")
+        } else {
+            item(mut v, "openOne", "Open", "", "FileText")
+            item(mut v, "duplicate", "Duplicate", "", "Files")
+        }
+        item(mut v, "renameOne", "Rename", "", "Pencil")
+        item(mut v, "copyPath", "Copy relative path", "", "Copy")
+        item(mut v, "downloadOne", "Download", "", "Download")
+        if kind == "file" {
+            v.leaf("hr")
+            item(mut v, "remove", "Remove from workspace", "", "Trash2")
+        }
+    } else if kind == "strip" {
+        item(mut v, "new", "New file", "", "FilePlus")
+        item(mut v, "quick", "Go to file", "Ctrl P", "Search")
+        if right { item(mut v, "closeAll", "Close all tabs", "", "X") }
+    } else {
+        item(mut v, "newIn", "New file", "", "FilePlus")
+        item(mut v, "newFolder", "New folder", "", "FolderPlus")
+        v.leaf("hr")
+        if closed { item(mut v, "toggleFolder", "Expand folder", "", "ChevronRight") }
+        else { item(mut v, "toggleFolder", "Collapse folder", "", "ChevronDown") }
+        if kind == "folder" {
+            item(mut v, "findIn", "Find in folder", "", "FileSearch")
+            item(mut v, "renameDir", "Rename", "", "Pencil")
+            item(mut v, "copyPath", "Copy relative path", "", "Copy")
+            item(mut v, "folderZip", "Download folder as ZIP", "", "Archive")
+            v.leaf("hr")
+            item(mut v, "remove", "Remove from workspace", "", "Trash2")
+        } else {
+            item(mut v, "findIn", "Search project", "", "FileSearch")
+            item(mut v, "openFolder", "Open folder", "", "FolderOpen")
+            item(mut v, "formatProject", "Format project", "", "Code")
+            item(mut v, "archive", "Export project as ZIP", "", "Archive")
+        }
+    }
+}

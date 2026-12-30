@@ -177,3 +177,30 @@ for (const {index, segment} of new Intl.Segmenter('fr', {granularity:'grapheme'}
 }
 clusters.destroy();
 console.log('Blood commands passed comments, multi-cursor editing, pairing, completion ranking, snippets and long graphemes.');
+
+// Headless rendering uses the same WASM frame and style plan as the DOM.
+const picture = new BloodDocument('  foofoo \nbar\nbaz\nend', 2, 5);
+const style = n => 1 << n;
+const runs = (marks, highlight = false) => [...picture.paint(0,9,marks,highlight)];
+assert.deepEqual(runs([2,5,3],true),
+  [2,style(17),5,style(3),8,style(24),9,style(18)]);
+assert.deepEqual(runs([2,5,22,3,7,19,4,8,19,8,8,21]),
+  [2,style(17),3,style(23),4,style(19)|style(23),5,style(19)|style(23),
+   7,style(19),8,style(19),9,style(18)|style(20)]);
+assert.deepEqual([...picture.paint(10,13,[7,16,19],false)], [3,style(19)]);
+assert.deepEqual([...picture.paint(10,10,[],false)], []);
+const plan = picture.frame(1,4,[0,3,0,0,0,0,0],[1,3],[{from:11},{from:12}],[10,16]);
+assert.deepEqual([...plan], [1,4,1,1,0,
+  0,9,5,0, 10,13,8,1, 14,17,22,0, 18,21,0,0]);
+picture.select(11);
+const dirty = picture.frame(1,4,[1,0,1,0,15,10,13],[],[],[]);
+assert.deepEqual([dirty[7],dirty[11],dirty[15],dirty[19]], [0,1,0,32]);
+picture.select(21,0);
+assert.equal(picture.frame(2,3,[0,0,0,0,0,0,0],[],[],[])[3],3);
+picture.destroy();
+const many = new BloodDocument('ab '.repeat(512),0,2);
+assert.equal(many.paint(0,many.length,[],true).length,2046);
+assert.equal(many.wasm.doc_window(5000,0,32,0,4800,true), (4772n << 32n) | 4828n);
+assert.equal(many.wasm.doc_window(5000,0,32,1,4800,true),5000n);
+many.destroy();
+console.log('Blood frame, clipping, folded rows, style layers and selection overlays passed.');

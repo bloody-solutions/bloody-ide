@@ -1,0 +1,137 @@
+namespace chrome
+
+/// The lexer emits tag/text pairs, with "0" for gaps and an empty tag to
+/// terminate a fragment. A name from the signature may recur in prose.
+priv fn symbol_code(mut v: web.View<()>, mut wire: web.WireIn, mut parameters: Map<str, bool>, owner: str) {
+    while wire.remaining() >= 4u64 {
+        let tag = read(mut wire)
+        if tag.is_empty() { break }
+        let token = read(mut wire)
+        if tag == "0" {
+            v.text(token)
+            continue
+        }
+        if tag == "owner" {
+            tag = if owner == "function" { "3" } else { "2" }
+        } else if tag == "8" {
+            parameters.insert(token.clone(), true)
+        } else if (tag == "14" || tag == "15") && parameters.contains(token) {
+            tag = "8"
+        }
+        let cls = "tok${tag}"
+        v.span(class: cls) { v => v.text(token) }
+    }
+}
+
+priv fn symbol_card(mut wire: web.WireIn) -> str {
+    let kind = read(mut wire)
+    let name = read(mut wire)
+    let web_api = flag(mut wire)
+    let library = flag(mut wire)
+    let path = read(mut wire)
+    let line = read(mut wire)
+    let nav = read(mut wire)
+    let mac = flag(mut wire)
+    let owner = read(mut wire)
+    let label = read(mut wire)
+    let origin = if web_api { "blood-web v4" } else if library { "Blood 0.0.26" }
+        else if !path.is_empty() { "${path} · ${line}" } else { "Blood" }
+    let params: Map<str, bool> = Map.new()
+    if kind == "parameter" { params.insert(name, true) }
+    web.render_html { v =>
+        v.div(class: "symbol-doc") { v =>
+            v.div(class: "doc-head") { v =>
+                let cls = "doc-kind ${kind}"
+                v.span(class: cls) { v => v.text(kind) }
+                v.span(class: "doc-origin") { v => v.text(origin) }
+            }
+            v.div(class: "doc-signature") { v => symbol_code(mut v, mut wire, mut params, "") }
+            v.div(class: "doc-description") { v =>
+                if !owner.is_empty() {
+                    v.text(label)
+                    v.code { v => symbol_code(mut v, mut wire, mut params, owner) }
+                    v.text(".")
+                } else {
+                    while wire.remaining() >= 4u64 {
+                        v.text(read(mut wire))
+                        if wire.remaining() >= 4u64 {
+                            v.code { v => symbol_code(mut v, mut wire, mut params, "") }
+                        }
+                    }
+                }
+            }
+            if !nav.is_empty() {
+                v.el("button", class: "doc-link") { v =>
+                    v.text(if nav == "usages" { "Find usages" } else { "Go to definition" })
+                    v.el("kbd") { v => v.text(if mac { "⌘ + click" } else { "Ctrl + click" }) }
+                }
+            }
+        }
+    }
+}
+
+priv fn digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn debug_colour(s: str) -> str {
+    if s.starts_with("\"") { return "tok4" }
+    let i = if s.starts_with("-") { 1u64 } else { 0u64 }
+    if i < s.len() && std.text.is_ascii_digit(s.byte(i)) { return "tok5" }
+    if s == "true" || s == "false" { return "tok10" }
+    "tok2"
+}
+
+priv fn debug_entry(mut v: web.View<()>, key: str, val: str, expandable: bool) {
+    v.el(if expandable { "summary" } else { "div" }, class: "debug-row") { v =>
+        v.span(class: "debug-key") { v => v.text(if digits(key) { "[${key}]" } else { key.clone() }) }
+        let cls = debug_colour(val)
+        v.el("code", class: cls) { v => v.text(val) }
+    }
+}
+
+/// Render just one layer. The browser requests children on the first toggle.
+priv fn debug_value(mut wire: web.WireIn) -> str {
+    let nested = flag(mut wire)
+    let truncated = flag(mut wire)
+    let frame = read(mut wire)
+    let line = read(mut wire)
+    web.render_html { v =>
+        v.div(class: if nested { "debug-fields" } else { "debug-value" }) { v =>
+            if !nested { v.attr("aria-label", "Paused in ${frame}, line ${line}") }
+            let i = 0u64
+            while wire.remaining() >= 4u64 {
+                let key = read(mut wire)
+                let val = read(mut wire)
+                if flag(mut wire) {
+                    v.el("details") { v =>
+                        v.attr("data-field", "${i}")
+                        debug_entry(mut v, key, val, true)
+                    }
+                } else { debug_entry(mut v, key, val, false) }
+                i += 1u64
+            }
+            if truncated { v.div(class: "debug-more") { v => v.text("…") } }
+        }
+    }
+}
+
+priv fn guide_signature(mut wire: web.WireIn) -> str {
+    let params: Map<str, bool> = Map.new()
+    web.render_html { v => symbol_code(mut v, mut wire, mut params, "") }
+}
+
+priv fn guide_description(mut wire: web.WireIn) -> str {
+    let text = read(mut wire)
+    let parts = text.split("`")
+    web.render_html { v =>
+        for i in 0..parts.len() {
+            if i % 2u64 == 1u64 { v.code { v => v.text(parts[i]) } }
+            else { v.text(parts[i]) }
+        }
+    }
+}

@@ -27,43 +27,41 @@ function rowOf(node) {
   return (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.cm-line');
 }
 
-// Split only where token colours, diagnostics, selection or bracket markers
-// change. Project text is always written via textContent, never parsed as HTML.
-function decorate(el,line,parts,folded,caret) {
-  const text = line.text;
-  const signature = parts.join('|');
-  if (el.text === text && el.styles === signature && el.folded === folded) return;
-  // Keep the contenteditable text nodes, and with them the native caret,
-  // while a token changes length. Rebuild only if its style boundaries
-  // require a different DOM structure (including folds and composition).
+// The Blood compositor returns pairs of UTF-16 end offsets and class masks.
+// Map them to static CSS class names. Project text never enters innerHTML.
+const classes = [
+  ...Array.from({length:16},(_,i) => 'tok'+i), 'pair', 'guide','cm-trailingSpace',
+  'cm-lintRange-error','extra-caret','cm-selectionBackground','cm-searchMatch',
+  'cm-searchMatch cm-searchMatch-selected','cm-selectionMatch'
+];
+const token = new Map(classes.slice(0,16).map((name,i) => [name,i]));
+const masks = new Map([[0,'']]);
+function className(mask) {
+  let name = masks.get(mask);
+  if (name == null) {
+    const values = [];
+    for (let bits=mask; bits; bits &= bits-1) values.push(classes[31-Math.clz32(bits & -bits)]);
+    masks.set(mask,name=values.join(' '));
+  }
+  return name;
+}
+function equalRuns(a,b) {
+  if (a?.length !== b.length) return false;
+  for (let i=0;i<a.length;i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function decorate(el,text,runs,folded,caret) {
+  if (el.text === text && el.folded === folded && equalRuns(el.styles,runs)) return;
   const reuse = !!(el.text && text && !folded && !el.folded);
   el.text = text;
-  el.styles = signature;
+  el.styles = runs;
   el.folded = folded;
-  const runs = [];
-  function write(a,b,cls) {
-    if (a >= b) return;
-    runs.push({cls, value:text.slice(a,b)});
-  }
-  let at = 0;
-  if (parts.length) {
-    const edges = [];
-    for (let i=0;i<parts.length;i+=3) {
-      edges.push([parts[i],1,parts[i+2]],[parts[i+1],-1,parts[i+2]]);
-    }
-    edges.sort((a,b) => a[0]-b[0] || a[1]-b[1]);
-    const classes = new Set();
-    for (const [pos,action,name] of edges) {
-      if (pos > at) write(at,pos,[...classes].join(' '));
-      at = pos;
-      if (action > 0) classes.add(name);
-      else classes.delete(name);
-    }
-  }
-  write(at,text.length,'');
-  if (reuse && runs.length === el.childNodes.length) {
-    let node = el.firstChild;
-    for (const {cls,value} of runs) {
+  if (reuse && runs.length === 2*el.childNodes.length) {
+    let node = el.firstChild, start = 0;
+    for (let i=0;i<runs.length;i+=2) {
+      const cls = className(runs[i+1]);
+      const value = text.slice(start,runs[i]);
+      start = runs[i];
       if (cls ? node.className !== cls || node.firstChild?.nodeType !== 3 : node.nodeType !== 3) break;
       const leaf = cls ? node.firstChild : node;
       if (leaf.data !== value) {
@@ -88,7 +86,11 @@ function decorate(el,line,parts,folded,caret) {
     if (!node) return;
   }
   const fragment = document.createDocumentFragment();
-  for (const {cls,value} of runs) {
+  let start = 0;
+  for (let i=0;i<runs.length;i+=2) {
+    const cls = className(runs[i+1]);
+    const value = text.slice(start,runs[i]);
+    start = runs[i];
     if (cls) element(fragment,cls,'span',value);
     else fragment.append(value);
   }
@@ -195,15 +197,24 @@ export class EditorView {
       this.hoverY = e.clientY;
       this.state.help?.moved?.();
       clearTimeout(this.hoverTimer);
+      if (this.menu) return;
       const x = e.clientX, y = e.clientY;
+      // Short dwell for a first look, then follow neighbouring symbols.
+      // Don't postpone indefinitely on slow pointer drift within one token.
+      const now = performance.now();
+      this.hoverStart ??= now;
+      const delay = this.tip || e.ctrlKey || e.metaKey ? 24 : 70;
       this.hoverTimer = setTimeout(()=>{
+        this.hoverStart = undefined;
         if (this.menu || !this.dom.isConnected) return;
         const pos = this.posAtCoords({x,y});
-        if (pos !== this.tip?.pos) this.showHover(pos);
-      },175);
+        const tip = this.tip;
+        if (tip && pos >= tip.from && pos <= tip.to) return;
+        this.showHover(pos);
+      }, Math.min(delay, Math.max(0, 2 * delay - (now - this.hoverStart))));
     });
     on(content,'mouseleave',() => {
-      this.hoverX = this.hoverY = undefined;
+      this.hoverX = this.hoverY = this.hoverStart = undefined;
       clearTimeout(this.hoverTimer);
       this.hoverTimer = setTimeout(()=>{if (!this.menu) this.hidePopups();},130);
     });
@@ -228,6 +239,7 @@ export class EditorView {
   focus() { this.contentDOM.focus({preventScroll:true}); this.sync(); }
   destroy() { this.hidePopups(); this.abort.abort(); this.observer.disconnect(); this.dom.remove(); }
   hidePopups() {
+    this.hoverStart = undefined;
     clearTimeout(this.hoverTimer);
     clearTimeout(this.completionTimer);
     this.completionTimer = 0;
@@ -408,21 +420,16 @@ export class EditorView {
   draw(force,tr) {
     if (this.composing) return;
     const {doc,selection,analysis,issues,points,paused,prefs,folds} = this.state;
-    const {head,from,to} = selection.main;
-    const active = doc.lineAt(head).number;
+    const {head} = selection.main;
     const scroll = this.scrollDOM;
     const height = Math.ceil(this.height/this.lineHeight)+1;
-    let top = Math.min(Math.max(0,doc.lines-height+1),Math.max(0,Math.floor(scroll.scrollTop/this.lineHeight)));
-    if (tr?.scroll && !prefs.wrap && !folds.size) {
-      const target = tr.scroll.pos == null ? active : doc.lineAt(tr.scroll.pos).number;
-      if (tr.scroll.pos != null || target <= top || target >= top+height)
-        top = Math.max(0,target-(height>>1));
-    }
-    const span = doc.buffer.wasm.doc_window(doc.lines,top,height,Number(!!prefs.wrap || !!folds.size));
+    const target = tr?.scroll ? doc.lineAt(tr.scroll.pos ?? head).number : 0;
+    const span = doc.buffer.wasm.doc_window(doc.lines, Math.max(0,Math.floor(scroll.scrollTop/this.lineHeight)),
+      height,Number(!!prefs.wrap || !!folds.size), target, tr?.scroll?.pos != null);
     const first = Number(span>>32n)+1, end = Number(span & 0xffffffffn);
     this.virtual = first !== 1 || end !== doc.lines;
-    if (!force && this.windowStart === first && this.windowEnd === end) return;
     const firstDraw = this.windowStart !== first || this.windowEnd !== end;
+    if (!force && !firstDraw) return;
     this.windowStart = first;
     this.windowEnd = end;
     const content = this.contentDOM;
@@ -431,7 +438,7 @@ export class EditorView {
       this.topPad = topPad;
       content.style.paddingTop = this.gutters.style.paddingTop = (topPad+(this.state.readOnly ? 10 : 13))+'px';
     }
-    const bottomPad = Math.max(0,doc.lines-end)*this.lineHeight;
+    const bottomPad = (doc.lines-end)*this.lineHeight;
     if (this.bottomPad !== bottomPad) {
       this.bottomPad = bottomPad;
       content.style.paddingBottom = (bottomPad + 55)+'px';
@@ -440,68 +447,54 @@ export class EditorView {
     const paired = structure?.pairs;
     const match = paired?.has(head) ? head : head-1;
     const other = paired?.get(match);
-    const marked = to-from >= 2 && to-from < 128 ? doc.source.slice(from,to) : '';
-    const clipped = this.virtual && !selection.main.empty &&
-      (from < doc.line(first).from || to > doc.line(end).to);
-    let hit = this.search?.locate(doc.line(first).from);
-    const numbers = [];
-    const hidden = new Set();
-    if (structure && folds.size) for (const start of folds) {
-      const fold = structure.folds.get(start);
-      if (!fold) continue;
-      const a = doc.lineAt(start).number, b = doc.lineAt(fold.to).number;
-      for (let n=a+1; n<=b; n++) hidden.add(n);
-    }
-    const issueAt = new Map();
-    for (const issue of issues) {
-      const n = doc.lineAt(Math.min(issue.from,doc.length)).number;
-      if (!issueAt.has(n)) issueAt.set(n,issue);
+    const foldedSpans = [];
+    for (const start of folds) {
+      const fold = structure?.folds.get(start);
+      if (fold) foldedSpans.push(start,fold.to);
     }
     const previous = tr?.startState;
     const caret = (tr?.userEvent === 'type' || tr?.userEvent === 'backspace') &&
       selection.main.empty && previous.selection.main.empty && previous.selection.ranges.length === 1 &&
       this.hasFocus && !this.clippedSelection && this.syncedCaret;
-    const oldPair = this.prevPair;
-    this.prevPair = other;
-    const changed = analysis?.changed;
-    const only = !firstDraw && !this.search && !marked && !this.highlighted &&
+    const changed = doc !== previous?.doc && analysis?.changed;
+    const only = !firstDraw && this.rows.size === end-first+1 && !this.search && !this.highlighted && selection.ranges.length === 1 &&
       previous && issues === previous.issues && points === previous.points && previous.paused === paused &&
-      !folds.size && (doc === previous.doc || (changed && doc.lines === previous.doc.lines));
-    this.highlighted = !!(marked || this.search || selection.ranges.length > 1);
-    const rows = new Map();
-    for (let n=first; n<=end; n++) {
-      if (hidden.has(n)) continue;
-      numbers.push(n);
+      !folds.size && !previous.folds.size && (doc === previous.doc || (changed && doc.lines === previous.doc.lines));
+    // Row flags and offsets follow the compact layout.blood frame format.
+    const plan = doc.buffer.frame(first,end,[only ? 1 : 0, paused, this.active, this.partner,
+      other == null ? 0 : other+1, changed ? changed.from : doc.length+1, changed ? changed.end : 0],
+      points || [],issues,foldedSpans);
+    const active = this.active = plan[2], clipped = plan[3] & 2;
+    this.partner = plan[4];
+    this.highlighted = !!(plan[3] || this.search || selection.ranges.length > 1);
+    let hit = this.search?.locate(plan[5]);
+    const rows = only ? this.rows : new Map();
+    // Layer numbers follow the CSS class table and paint.blood.
+    const marks = [];
+    const add = (a,b,cls) => marks.push(a,b,token.get(cls));
+    const colour = (a,b,style) => add(a,b,style.spec.class);
+    for (let n=first, i=5; n<=end; n++, i+=4) {
+      const start = plan[i], stop = plan[i+1], flags = plan[i+2];
+      if (flags & 16) continue;
       let el = this.rows.get(n);
-      const old = el?.text != null;
       if (!el) {
         el = element(null,'cm-line');
         el.no = element(null,'cm-gutterElement','div',String(n));
         el.err = element(null,'cm-gutterElement');
         el.fold = element(null,'cm-gutterElement');
       }
-      rows.set(n,el);
-      if (only && old && n !== active && n !== this.active && oldPair == null && other == null) {
-        if (doc === previous.doc || el.start + el.text.length < changed.from) continue;
-        const delta = doc.length - previous.doc.length;
-        if (el.start + delta > changed.end) {
-          if (delta) el.start = el.no.start = el.err.start = el.fold.start = el.start + delta;
-          continue;
-        }
+      if (!only) rows.set(n,el);
+      if (el.start !== start) el.start = el.no.start = el.err.start = el.fold.start = start;
+      if ((flags & 32) && el.text != null) continue;
+      if (el.flags !== (flags & 7)) {
+        el.flags = flags & 7;
+        el.classList.toggle('cm-activeLine',!!(flags & 1));
+        el.no.classList.toggle('cm-activeLineGutter',!!(flags & 1));
+        el.classList.toggle('paused-line',!!(flags & 2));
+        el.no.classList.toggle('breakpoint',!!(flags & 4));
       }
-      const line = doc.line(n);
-      el.start = el.no.start = el.err.start = el.fold.start = line.from;
-      if (only && old && n !== active && n !== this.active &&
-          !(line.from <= oldPair && oldPair <= line.to) &&
-          !(line.from <= other && other <= line.to) &&
-          (doc === previous.doc || line.to < changed.from || line.from > changed.end)) continue;
-      const isActive = active === n;
-      el.classList.toggle('cm-activeLine',isActive);
-      el.classList.toggle('paused-line',paused === n);
-      el.no.classList.toggle('breakpoint',!!points?.includes(n));
-      el.no.classList.toggle('cm-activeLineGutter',isActive);
-      const foldable = structure?.folds.has(line.from);
-      const folded = folds.has(line.from);
+      const foldable = structure?.folds.has(start);
+      const folded = !!(flags & 8);
       if (!!el.fold.firstChild !== !!foldable) {
         el.fold.replaceChildren();
         if (foldable) element(el.fold,'triangle','span');
@@ -510,55 +503,34 @@ export class EditorView {
         el.fold.firstChild.classList.toggle('folded',folded);
         el.fold.firstChild.title = folded ? 'Unfold' : 'Fold';
       }
-      const issue = issueAt.get(n);
+      const issue = issues[plan[i+3]-1];
       if (el.err.issue !== issue) {
         el.err.issue = issue;
         el.err.replaceChildren();
         if (issue) element(el.err,'cm-lint-marker-error','span').title = issue.message;
       }
-      const parts = [];
-      const add = (a,b,cls) => {
-        if (a < line.to && b > line.from)
-          parts.push(Math.max(0,a-line.from),Math.min(line.length,b-line.from),cls);
-      };
-      if (analysis) analysis.marks.between(line.from,line.to,(a,b,style) => add(a,b,style.spec.class));
-      else if (this.state.web) highlightWeb(this.state,line.from,line.to,add);
-      if (other != null) {
-        add(match,match+1,'pair');
-        add(other,other+1,'pair');
+      marks.length = 0;
+      if (analysis) analysis.marks.between(start,stop,colour);
+      else if (this.state.web) highlightWeb(this.state,start,stop,add);
+      if (other != null) marks.push(match,match+1,16,other,other+1,16);
+      for (const d of issues) marks.push(d.from,d.to,19);
+      if (selection.ranges.length > 1 || clipped) for (const s of selection.ranges) {
+        if (s !== selection.main || clipped) marks.push(s.from,s.to,21);
       }
-      const white = line.text.match(/^[ \t]+/);
-      if (white) add(line.from,line.from+white[0].length,'guide');
-      const tail = line.text.match(/[ \t]+$/);
-      if (tail) add(line.from+tail.index,line.to,'cm-trailingSpace');
-      for (const d of issues)
-        add(Math.min(d.from,doc.length-1),Math.max(d.to,d.from+1),'cm-lintRange-error');
-      if (selection.ranges.length > 1 || this.virtual) for (const s of selection.ranges) {
-        if (s === selection.main && !clipped) continue;
-        add(s.from,s.empty ? s.from+1 : s.to,s.empty ? 'extra-caret' : 'cm-selectionBackground');
+      while (hit && hit.from < stop) {
+        marks.push(hit.from,hit.to,22);
+        if (hit.to > stop) break;
+        hit = this.search.locate(hit.to);
       }
-      if (this.search) {
-        while (hit && hit.from < line.to) {
-          add(hit.from,hit.to,hit.from === from && hit.to === to ? 'cm-searchMatch cm-searchMatch-selected' : 'cm-searchMatch');
-          if (hit.to > line.to) break;
-          hit = this.search.locate(hit.to);
-        }
-      } else if (marked && marked.length <= line.length) {
-        for (let i=line.text.indexOf(marked); i>=0; i=line.text.indexOf(marked,i+marked.length)) {
-          const a = i+line.from;
-          if (a !== from) add(a,a+marked.length,'cm-selectionMatch');
-        }
-      }
-      decorate(el,line,parts,folded,n === active && caret);
+      const runs = doc.buffer.paint(start,stop,marks,!!(plan[3]&1) && !this.search);
+      decorate(el,doc.source.slice(start,stop),runs,folded,n === active && caret);
     }
-    this.active = active;
-    for (const [n,row] of this.rows) if (!rows.has(n)) {
+    if (!only) for (const [n,row] of this.rows) if (!rows.has(n)) {
       row.remove(); row.no.remove(); row.err.remove(); row.fold.remove();
     }
     if (firstDraw || this.rows.size !== rows.size || folds.size || !tr) {
       let i = 0;
-      for (const n of numbers) {
-        const row = rows.get(n);
+      for (const row of rows.values()) {
         const insert = (root,node) => {
           if (root.children[i] !== node) root.insertBefore(node,root.children[i] || null);
         };

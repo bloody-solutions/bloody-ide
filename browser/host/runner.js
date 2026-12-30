@@ -252,10 +252,10 @@ export function installRunner({ ui, read, navigate, showPanel, dialog, toast, re
       paused = !!session?.pause;
     main.innerHTML = ui('run', active);
     main.dataset.act = active ? 'stop' : 'run';
-    main.title = active ? 'Stop (Shift+F5)' : 'Run project (' + keyHint + ')';
+    main.dataset.hint = active ? 'Stop (Shift+F5)' : 'Run project (' + keyHint + ')';
     main.setAttribute('aria-label', active ? 'Stop' : 'Run');
     debug.innerHTML = ui('debug', paused);
-    debug.title = paused ? 'Continue (F5)' : 'Start debugging (F5)';
+    debug.dataset.hint = paused ? 'Continue (F5)' : 'Start debugging (F5)';
     debug.setAttribute('aria-label', paused ? 'Continue' : 'Debug');
     debug.disabled = active && !paused;
     controls.hidden = !paused;

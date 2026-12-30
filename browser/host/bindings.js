@@ -3,60 +3,55 @@ import { lexer } from './wasm.js';
 export const colourCount = 16;
 
 export function drawColour(data, i, embedded, add) {
-  const parts = data[i] === 13 && embedded?.get(i);
+  const parts = data[i] === 13 && embedded?.get(data[i + 1]);
   if (!parts) return add(data[i], data[i + 1], data[i + 2]);
   for (let j = 0; j < parts.length; j += 3) add(parts[j], parts[j + 1], parts[j + 2]);
 }
 
-// Keep the entire enclosing function for lexical scope, but don't copy
-// unrelated text and tokens over the WASM boundary on each keystroke.
-export function colourBindings(src, data, patch) {
-  if (!data.length) return;
-  const first = patch?.first ?? 0, last = patch?.last ?? data.length;
-  let start = first, stop = last;
-  while (start && data[start] !== 20) start -= 3;
-  while (stop < data.length && data[stop] !== 20) stop += 3;
-  if (start === stop) return;
-  const origin = start ? data[start + 1] : 0;
-  const end = stop < data.length ? data[stop + 1] : src.length;
-  const units = end - origin, words = stop - start;
+// Retain the scratch allocation across synchronous calls, but never a view
+// into the compiler heap. Scanning and interpolation can grow WASM memory.
+let module, capacity = 0, address = 0;
+export function editorRecords(src, mode = 0) {
   const lib = lexer();
-  let capacity = 128;
+  let words = Math.max(256, Math.ceil(src.length * 1.8));
   for (;;) {
-    const size = 16 + 4 * (words + capacity) + 2 * units;
-    const ptr = lib.blood_alloc(size, 16) >>> 0;
-    if (!ptr) throw new RangeError('Cannot allocate Blood binding buffer');
-    try {
-      const tokens = ptr + 16, spans = tokens + 4 * words, code = spans + 4 * capacity;
-      const view = new Uint16Array(lib.memory.buffer, code, units);
-      for (let i = 0; i < units; i++) view[i] = src.charCodeAt(origin + i);
-      new Uint32Array(lib.memory.buffer, tokens, words).set(data.subarray(start, stop));
-      new Uint32Array(lib.memory.buffer, ptr, 4).set([
-        first - start, patch?.from ?? 0, last - start, patch?.end ?? src.length,
-      ]);
-      const n = lib.bloide_roles(code, units, origin, tokens, words, first - start,
-        last - start, ptr, 4, spans, capacity) >>> 0;
-      if (n > capacity) {
-        capacity = n;
-        continue;
+    const size = words * 4 + 2 * src.length;
+    if (module !== lib || capacity < size) {
+      if (module === lib && address) lib.blood_free(address, capacity);
+      module = lib;
+      capacity = 2 ** Math.ceil(Math.log2(size));
+      address = lib.blood_alloc(capacity, 16) >>> 0;
+      if (!address) {
+        capacity = 0;
+        throw new RangeError('Cannot allocate Blood editor buffer');
       }
-      data.set(new Uint32Array(lib.memory.buffer, tokens, words), start);
-      if (patch) {
-        const bounds = new Uint32Array(lib.memory.buffer, ptr, 4);
-        patch.first = start + bounds[0];
-        patch.from = bounds[1];
-        patch.last = start + bounds[2];
-        patch.end = bounds[3];
-      }
-      if (!n) return;
-      const entries = new Uint32Array(lib.memory.buffer, spans, n).slice();
-      const embedded = new Map();
-      for (let at = 0; at < n;) {
-        const index = start + entries[at++], length = entries[at++];
-        embedded.set(index, entries.subarray(at, at + length));
-        at += length;
-      }
-      return embedded;
-    } finally { lib.blood_free(ptr, size); }
+    }
+    const input = address + 4 * words;
+    const code = new Uint16Array(lib.memory.buffer, input, src.length);
+    for (let i = 0; i < code.length; i++) code[i] = src.charCodeAt(i);
+    const count = lib.bloide_editor(input, src.length, mode, address, words) >>> 0;
+    if (!count) return;
+    if (count > words) {
+      words = count;
+      continue;
+    }
+    const records = new Uint32Array(lib.memory.buffer, address, count).slice();
+    const [cut, extra, lines] = records;
+    const data = records.subarray(4, cut), cuts = records.subarray(cut, extra);
+    const nested = new Map();
+    for (let at = extra; at < count;) {
+      const index = records[at++], length = records[at++];
+      nested.set(data[index + 1], records.subarray(at, at + length));
+      at += length;
+    }
+    return { data, cuts, lines, nested };
   }
+}
+
+// Adapt callers with preallocated, uncoloured records.
+export function colourBindings(src, data) {
+  if (!data.length) return;
+  const result = editorRecords(src);
+  data.set(result.data);
+  return result.nested;
 }

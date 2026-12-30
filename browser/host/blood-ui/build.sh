@@ -9,6 +9,7 @@ echo "024eb61a8b911d560a6085c679893fa4424a59e69c721aa74f4e01720de5b498  ../blood
 unzip -q ../blood-web/workspace.zip 'pkg/web/*' 'pkg/motion/*' 'pkg/verify/*' -d "$stage"
 cp ./*.blood "$stage/ui/"
 node atlas.mjs "$stage/ui/atlas.blood"
+node web-data.mjs "$stage/ui/web_data.blood"
 cat > "$stage/workspace.blood" <<'WORKSPACE'
 Workspace {
     toolchain: "0.0.26"
@@ -21,4 +22,5 @@ WORKSPACE
     --target wasm32-unknown-unknown --opt z --lto full
 )
 node test.mjs "$stage/target/ui.wasm"
+node test-web.mjs "$stage/target/ui.wasm"
 install -m 644 "$stage/target/ui.wasm" ui.wasm

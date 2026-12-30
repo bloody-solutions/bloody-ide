@@ -12,3 +12,32 @@ pub fn analyse(bytes: [u8], mut output: [u32]) -> u32 {
     }
     records.len().to_u32()
 }
+
+// A single call lexes, binds, locates independent cuts and colours embedded
+// expressions. A nonzero mode requests an edit. Return zero when the new
+// fragment could change the lexical state of a subsequent section.
+@export("bloide_editor")
+pub fn editor(src: [u16], mode: u32, mut output: [u32]) -> u32 {
+    let sections = Sections {}
+    let data = indexed_scan(std.utf16.utf16_to_utf8_lossy(src), mut sections)
+    if mode != 0u32 {
+        if !sections.closed { return 0u32 }
+        if mode == 2u32 && (sections.starts.is_empty() || sections.starts[0u64] != 0u32) { return 0u32 }
+    }
+    let count = data.len()
+    let bounds = [0u32; 4]
+    let spans = bind(src, 0u32, mut data.view_of_mut(), 0u32, count.to_u32(), mut bounds)
+    let cut = 4u64 + count
+    let extra = cut + sections.starts.len()
+    let size = extra + spans.len()
+    if size <= output.len() {
+        output[0] = cut.to_u32()
+        output[1] = extra.to_u32()
+        output[2] = sections.rows
+        output[3] = if sections.closed { 1u32 } else { 0u32 }
+        let _ = std.slice.copy_from(mut output[4u64..cut], data.view_of())
+        let _ = std.slice.copy_from(mut output[cut..extra], sections.starts.view_of())
+        let _ = std.slice.copy_from(mut output[extra..size], spans.view_of())
+    }
+    size.to_u32()
+}

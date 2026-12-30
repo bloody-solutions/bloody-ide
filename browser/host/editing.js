@@ -1,4 +1,4 @@
-import { colourBindings, colourCount } from './bindings.js';
+import { editorRecords, colourCount } from './bindings.js';
 import { languageHelp } from './assistance.js';
 import { webHelp } from './web-assistance.js';
 import { isBlood, isManifest } from './source-path.js';
@@ -6,7 +6,7 @@ import sources from '../catalogue/sources.json';
 import { analysis, Session } from './blood-editor/session.js';
 import { EditorView } from './blood-editor/view.js';
 import { snippet } from './blood-editor/popups.js';
-import { records, parse, unpack } from './wasm.js';
+import { parse, unpack } from './wasm.js';
 
 export { analysis, EditorView };
 export { selectAll, undo, redo } from './blood-editor/session.js';
@@ -72,79 +72,40 @@ function wordAt(data, pos) {
   return lo * 3;
 }
 
-// The Blood lexer operates on whole lines. Keep pairs that surround the
-// edit intact and expand the replacement to include any pair it cuts.
-// If a change can alter the lexer state or bracket stack past the end of
-// the range, let the full Blood scan take care of propagation and recovery.
-function patch(prev, tr, src) {
-  const doc = tr.startState.doc;
-  let from = doc.length,
-    to = 0;
-  tr.changes.iterChangedRanges((a, b) => {
-    from = Math.min(from, a);
-    to = b;
-  });
-  for (let pass = 0; ; pass++) {
-    from = from ? prev.src.lastIndexOf('\n',from-1)+1 : 0;
-    to = prev.src.indexOf('\n',to);
-    if (to < 0) to = doc.length;
-    if (pass > 6 || (from === 0 && to === doc.length)) return;
-    let left = from,
-      right = to;
-    const old = prev.src.slice(from, to);
-    for (const m of old.matchAll(/[()[\]{}]/g)) {
-      const pair = prev.pairs.get(from + m.index);
-      if (pair < left) left = pair;
-      if (pair > right) right = pair;
-    }
-    if (left === from && right === to) break;
-    from = left;
-    to = right;
+// Every cut comes from the scanner. No delimiter, multiline token or
+// parameter scope straddles the replaced section, so copying the cached
+// triples only requires remapping positions in the changed part and suffix.
+function replaceSlice(base, local, first, last, offset, delta, stride) {
+  const values = new Uint32Array(first + local.length + base.length - last);
+  values.set(base.subarray(0, first));
+  values.set(local, first);
+  values.set(base.subarray(last), first + local.length);
+  for (let i = first; i < first + local.length; i++) {
+    if (stride === 1 || i % 3) values[i] += offset;
   }
-  const delta = src.length - doc.length,
-    end = to + delta;
-  const slice = src.slice(from, end);
-  const old = prev.data,
-    first = wordAt(old, from),
-    last = wordAt(old, to);
-  // Raw and triple-quoted strings can continue across lines. An empty
-  // line or a string token in column one might already be inside one.
-  if (
-    prev.multiline &&
-    (!prev.src[from] ||
-      prev.src[from] === '\n' ||
-      (old[first + 1] === from && [4, 12, 13].includes(old[first])))
-  )
-    return;
-  if (multiline.test(prev.src.slice(from, to)) || multiline.test(slice)) return;
-  if (prev.errors.some((e) => e.from >= from && e.from < to)) return;
-  const chunk = records(slice);
-  for (let i = 0; i < chunk.length; i += 3) if (chunk[i] >= 40) return;
-  return splice(prev, chunk, from, to, end, first, last);
+  if (delta) for (let i = first + local.length; i < values.length; i++) {
+    if (stride === 1 || i % 3) values[i] += delta;
+  }
+  return values;
 }
 
-function splice(prev, chunk, from, to, end, first = wordAt(prev.data, from), last = wordAt(prev.data, to)) {
-  const old = prev.data, delta = end - to;
-  for (let i = 0; i < chunk.length; i += 3) {
-    chunk[i + 1] += from;
-    chunk[i + 2] += from;
+function merge(src, base, chunk, range, delta) {
+  const { from, to } = range;
+  const data = replaceSlice(base.data, chunk.data, wordAt(base.data, from),
+    wordAt(base.data, to), from, delta, 3);
+  const cuts = replaceSlice(base.cuts, chunk.cuts, lowerBound(base.cuts, from),
+    lowerBound(base.cuts, to), from, delta, 1);
+  const nested = new Map();
+  const relocate = (at, spans, by) =>
+    nested.set(at + by, by ? spans.map((n,i) => i % 3 ? n + by : n) : spans);
+  for (const [at, spans] of base.nested) {
+    if (at < from) nested.set(at, spans);
+    else if (at >= to) relocate(at, spans, delta);
   }
-  const data = new Uint32Array(first + chunk.length + old.length - last);
-  data.set(old.subarray(0, first));
-  data.set(chunk, first);
-  data.set(old.subarray(last), first + chunk.length);
-  if (delta) {
-    for (let i = first + chunk.length; i < data.length; i += 3) {
-      if (data[i + 1] >= to) data[i + 1] += delta;
-      if (data[i + 2] > to) data[i + 2] += delta;
-    }
-  }
-  // An edit entirely within a line comment cannot introduce bindings or
-  // shift the lexical scope. Preserve the colours of all other lines.
-  const comment = last - first === 3 && old[first] === 6 && chunk.length === 3 && chunk[0] === 6;
-  return { data, from, end, first, last: first + chunk.length, comment };
+  for (const [at, spans] of chunk.nested) relocate(at, spans, from);
+  return assemble(src, {data, cuts, nested, lines: base.lines + chunk.lines - range.breaks});
 }
-const multiline = /"""|r#*"/;
+
 // In dense source files a hash table allocates two entries for every pair
 // on each edit. Store the partner plus one directly by UTF-16 position.
 // Sparse documents (including plain prose) still use a small Map.
@@ -157,34 +118,6 @@ class BracketIndex {
     for (let i = 0; i < this.ends.length; i++) if (this.ends[i]) yield i;
   }
 }
-// Treat a complete function (or the file header) as one independently
-// colourable region. Blood resets the parameter/shadow state at each fn.
-// Never cut a multiline pair, a raw or triple string, or a malformed scope.
-// Only a flat snapshot owns these boundaries, never another partial revision.
-const signature = /^[ \t]*(?:(?:priv|pub)[ \t]+)?fn[ \t]+$/;
-const maxRegion = 16384;
-const regions = new WeakMap();
-
-function boundaries(base) {
-  let index = regions.get(base);
-  if (index) return index;
-  const { src, outline, folds } = base;
-  const starts = [0];
-  const ranges = [...folds].sort((a, b) => a[0] - b[0]);
-  let next = 0, closed = 0;
-  for (const item of outline) {
-    if (item.kind !== 'function') continue;
-    const start = src.lastIndexOf('\n', item.pos - 1) + 1;
-    if (start === starts.at(-1) || !signature.test(src.slice(start, item.pos))) continue;
-    while (next < ranges.length && ranges[next][0] < start)
-      closed = Math.max(closed, ranges[next++][1].to);
-    if (closed < start) starts.push(start);
-  }
-  index = { starts, rows: outline.filter(item => item.kind !== 'namespace') };
-  regions.set(base, index);
-  return index;
-}
-
 function lowerBound(rows, pos) {
   let lo = 0, hi = rows.length;
   while (lo < hi) {
@@ -253,18 +186,14 @@ function activeRegion(src, base, chunk, range) {
       }
     },
   };
-  const names = chunk.outline.filter(item => item.kind !== 'namespace');
-  const added = chunk.src.split('\n').length - breaks;
+  const names = chunk.symbols;
+  const added = chunk.lines - breaks;
   const symbols = symbolWindow(rows, first, last, names, from, lines, delta, added);
   // Diagnostics, minimap and semantic queries still consume contiguous
   // offsets. Materialise that index once if requested. No revision chains.
   let flat;
   function materialise() {
-    if (!flat) {
-      const part = splice(base, chunk.data.slice(), from, to, end);
-      flat = assemble(src, base, part.data, part, false);
-    }
-    return flat;
+    return flat ??= merge(src, base, chunk, range, delta);
   }
   return {
     src, symbols, marks, structure: { pairs, folds }, changed: { from, end }, limit: false,
@@ -285,11 +214,12 @@ function regionEdit(doc, prev, tr) {
   if (!range || a < range.from || b > prev.changed.end) {
     // A move to another function seals the previous patch before rebasing.
     base = prev.materialise?.() ?? prev;
-    if (base.limit || base.errors.length || base.multiline || base.data.length < 1200) return;
-    const { starts, rows } = boundaries(base);
-    const i = lowerBound(starts, a + 1) - 1;
-    const from = starts[i], to = i + 1 < starts.length ? starts[i + 1] - 1 : base.src.length;
-    if (b > to || to - from > maxRegion || (!from && to === base.src.length)) return;
+    const {cuts, symbols: rows} = base;
+    if (base.limit || base.errors.length || !cuts.length) return;
+    const i = lowerBound(cuts, a + 1);
+    const from = i ? cuts[i - 1] : 0;
+    const to = i < cuts.length ? cuts[i] - 1 : base.src.length;
+    if (b > to || (!from && to === base.src.length)) return;
     range = {
       from, to, rows,
       first: lowerBound(rows, from), last: lowerBound(rows, to),
@@ -298,46 +228,29 @@ function regionEdit(doc, prev, tr) {
   }
   const { from, to } = range;
   const src = doc.source, end = to + src.length - base.src.length;
-  if (end - from > maxRegion) return;
   const text = src.slice(from, end);
-  if (multiline.test(text)) return;
-  const chunk = scan(text);
-  if (chunk.limit || chunk.errors.length) return;
-  const head = chunk.outline[0];
-  if (from && (head?.kind !== 'function' || !signature.test(text.slice(0, head.pos)))) return;
-  return activeRegion(src, base, chunk, range);
+  const scanned = editorRecords(text, from ? 2 : 1);
+  if (!scanned) return;
+  const chunk = assemble(text, scanned);
+  if (!chunk.errors.length) return activeRegion(src, base, chunk, range);
 }
 
 function inspect(doc, prev, tr) {
-  if (prev && doc.length <= maxSource) {
-    const region = regionEdit(doc, prev, tr);
-    if (region) return region;
-  }
-  return scan(doc.source, prev?.materialise?.() ?? prev, tr);
-}
-
-function scan(src, prev, tr) {
-  let data = new Uint32Array(0),
-    part,
-    limit = src.length > maxSource;
-  try {
-    if (!limit) {
-      if (prev && !prev.limit) part = patch(prev, tr, src);
-      data = part ? part.data : records(src);
+  const src = doc.source;
+  if (src.length <= maxSource) {
+    try {
+      return (prev && regionEdit(doc, prev, tr)) || assemble(src, editorRecords(src));
+    } catch (e) {
+      console.error(e);
     }
-  } catch (e) {
-    console.error(e);
-    limit = true;
   }
-  return assemble(src, prev, data, part, limit);
+  return assemble(src, {data: new Uint32Array(0), nested: new Map(), limit: true});
 }
 
-function assemble(src, prev, data, part, limit) {
+function assemble(src, {data, cuts, nested, lines, limit = false}) {
   const outline = [], folds = new Map(), errors = [];
-  const embedded = part?.comment ? null : colourBindings(src, data, part);
   const pairs = data.length > 5000 && data.length > src.length/3
     ? new BracketIndex(src.length) : new Map();
-  const { from = 0, end = src.length } = part || {};
   let line = 1,
     next = src.indexOf('\n');
   for (let i = 0; i < data.length; i += 3) {
@@ -366,16 +279,6 @@ function assemble(src, prev, data, part, limit) {
   }
   // Keep the compact triples returned by Blood. Materialise decorations only
   // for visible lines, including any interpolation crossing the window.
-  const nested = new Map();
-  if (part && prev.nested.size) {
-    const delta = src.length - prev.src.length;
-    for (const [at, spans] of prev.nested) {
-      if (at < from) nested.set(at, spans);
-      else if (at >= end - delta)
-        nested.set(at + delta, delta ? spans.map((n,i) => i%3 ? n+delta : n) : spans);
-    }
-  }
-  if (embedded) for (const [index, spans] of embedded) nested.set(data[index+1],spans);
   const marks = {
     between(a,b,add) {
       const emit = (tag,start,stop) => {
@@ -392,8 +295,8 @@ function assemble(src, prev, data, part, limit) {
       }
     },
   };
-  return {src,data,nested,marks,outline,folds,pairs,errors,limit,
-    changed: part ? {from,end} : null, multiline:part ? prev.multiline : multiline.test(src)};
+  return {src, data, nested, marks, outline, folds, pairs, errors, limit, cuts, lines,
+    symbols: outline.filter(item => item.kind !== 'namespace')};
 }
 const styles = Array.from({length:colourCount},(_,i) => ({spec:{class:'tok'+i}}));
 const diagnostics = new WeakMap();

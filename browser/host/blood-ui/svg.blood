@@ -29,7 +29,9 @@ priv fn svg_value(name: str, description: str) -> SvgValue {
     SvgValue { name: name.clone(), description: description.clone() }
 }
 
-priv fn svg_catalogue() -> str {
+priv fn svg_catalogue() -> str { std.json.encode(svg_data()) }
+
+priv fn svg_data() -> SvgCatalogue {
     let paint: Vec<SvgValue> = [
         svg_value("currentColor", "Use the computed CSS `color` of this element. The graphic can follow its surrounding text colour."),
         svg_value("none", "Leave this part of the shape unpainted.")
@@ -119,5 +121,5 @@ priv fn svg_catalogue() -> str {
             svg_attr("mask", "Apply a mask to the element, for example `url(#fade)`.")
         ]
     }
-    std.json.encode(catalogue)
+    move catalogue
 }

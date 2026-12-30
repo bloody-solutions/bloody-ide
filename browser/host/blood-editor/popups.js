@@ -45,7 +45,6 @@ export function hover(view,pos) {
   if (!rect) return;
   const root = editorPanel('hoverPanel',!!issue,issue?.message,issue?.source,
     issue?.actions?.map(action => action.name) || []);
-  view.dom.append(root);
   root.onmouseenter = () => clearTimeout(view.hoverTimer);
   root.onmouseleave = () => view.hidePopups();
   const card = hit?.create();
@@ -61,7 +60,10 @@ export function hover(view,pos) {
       };
     }
   }
-  view.tip = {root,update:card?.update,pos};
+  // A diagnostic can cover only part of a name. Keep its exact hit test.
+  const reuse = hit && !issue && !view.state.issues.some(d => d.from <= hit.to && hit.pos <= d.to);
+  view.tip = {root,update:card?.update,from:reuse ? hit.pos : pos,to:reuse ? hit.to ?? pos : pos};
+  view.dom.append(root);
   position(root,rect,true);
   return true;
 }
@@ -87,7 +89,9 @@ export function complete(view, explicit) {
   root.onmousedown = e => e.preventDefault();
   const [ul,info] = root.children;
   let index = -1, start = -1;
-  function show(next) {
+  const cards = new Map();
+  function show(next, pointer = false) {
+    if (next === index) return;
     index = (next+options.length)%options.length;
     const base = Math.floor(index/45)*45;
     if (base !== start) {
@@ -97,19 +101,27 @@ export function complete(view, explicit) {
         [item.type,item.displayLabel || item.label,item.detail]));
       for (let i=start; i<start+page.length; i++) {
         const row = ul.children[i-start];
-        row.onpointermove = () => { if (index !== i) show(i); };
+        row.onpointermove = () => { if (index !== i) show(i,true); };
         row.onclick = () => accept(i);
       }
     }
     ul.querySelector('[aria-selected]')?.removeAttribute('aria-selected');
     const row = ul.children[index-start];
     row.setAttribute('aria-selected','true');
-    if (row.offsetTop < ul.scrollTop) ul.scrollTop = row.offsetTop;
-    if (row.offsetTop+row.offsetHeight > ul.scrollTop+ul.clientHeight)
-      ul.scrollTop = row.offsetTop+row.offsetHeight-ul.clientHeight;
-    const doc = options[index].info?.();
+    if (!cards.has(index)) {
+      if (cards.size >= 45) cards.clear();
+      cards.set(index, options[index].info?.());
+    }
+    const doc = cards.get(index);
     info.hidden = !doc;
     info.replaceChildren(...(doc ? [doc] : []));
+    if (!pointer && index) {
+      const top = row.offsetTop, end = top+row.offsetHeight;
+      if (top < ul.scrollTop) ul.scrollTop = top;
+      else if (end > ul.scrollTop+ul.clientHeight) ul.scrollTop = end-ul.clientHeight;
+    } else if (!index && !pointer) ul.scrollTop = 0;
+    if (index === 0 && !view.menu) position(root,rect,false);
+    if (!doc) return;
     const box = root.getBoundingClientRect();
     const right = innerWidth-box.right;
     info.style.left = right >= info.offsetWidth || right >= box.left ? '100%' : -info.offsetWidth+'px';
@@ -124,8 +136,6 @@ export function complete(view, explicit) {
     view.focus();
     if (item.trigger) complete(view,true);
   }
+  show(0);
   view.menu = {root,accept,move: delta => show(index+delta)};
-  show(0);
-  position(root,rect,false);
-  show(0);
 }

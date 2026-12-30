@@ -96,6 +96,11 @@ def exercise(page):
         expect(scene).to_have_attribute("data-cue", name)
         expect(film).to_have_count(1)
         expect(film).to_be_visible(timeout=7000)
+        assert film.evaluate("""face => {
+            const depth = node => Number(getComputedStyle(node).zIndex);
+            return [...face.parentElement.querySelectorAll('.bat')].every(bat => depth(bat) < depth(face))
+                && depth(face) < depth(face.parentElement.querySelector('.taunt'));
+        }""")
         expect(scene.locator(".taunt")).to_have_text(text)
         assert source.evaluate("""v => v.videoWidth === 392 && v.videoHeight === 652 &&
             getComputedStyle(v).opacity === '0' &&

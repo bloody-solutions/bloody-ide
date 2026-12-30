@@ -1,0 +1,121 @@
+/// Composite one logical line into text runs. Positions are UTF-16 offsets.
+/// The DOM receives only run ends and class masks. It never interprets the
+/// contents of the user's document as markup.
+namespace editor
+
+// 0..15 are lexer colours. Higher bits are independent overlays.
+priv const PAIR: u32 = 16u32
+priv const GUIDE: u32 = 17u32
+priv const TRAILING: u32 = 18u32
+priv const ERROR: u32 = 19u32
+priv const CARET: u32 = 20u32
+priv const SELECTION: u32 = 21u32
+priv const HIT: u32 = 22u32
+priv const CURRENT: u32 = 23u32
+priv const OCCURRENCE: u32 = 24u32
+
+priv fn span(mut edges: Vec<u64>, a: u32, b: u32, layer: u32) {
+    if b <= a { return }
+    edges.push((a.to_u64() << 32u64) | 256u64 | layer.to_u64())
+    edges.push((b.to_u64() << 32u64) | layer.to_u64())
+}
+
+priv fn matches(t: Text, start: u64, length: u64, a: u64, b: u64, mut edges: Vec<u64>) {
+    let n = b - a
+    if n < 2u64 || n >= 128u64 || n > length { return }
+    let pattern = Vec.filled<u16>(n, 0u16)
+    t.read_into(a, mut pattern.view_of_mut())
+    let line = Vec.filled<u16>(length, 0u16)
+    t.read_into(start, mut line.view_of_mut())
+    let i = 0u64
+    while i <= length - n {
+        if line[i] != pattern[0] { i += 1u64; continue }
+        let j = 1u64
+        while j < n && line[i+j] == pattern[j] { j += 1u64 }
+        if j == n {
+            if start + i != a { span(mut edges, i.to_u32(), (i + n).to_u32(), OCCURRENCE) }
+            i += n
+        } else { i += 1u64 }
+    }
+}
+
+priv fn whitespace(c: u16) -> bool { c == 32u16 || c == 9u16 }
+
+// Each input triple is an absolute range and a layer. Clip to the row here
+// so a diagnostic, selection, string or search hit can span multiple rows.
+priv fn paint_edges(d: Document, first: u32, end: u32, marks: [u32], highlight: bool) -> Vec<u64> {
+    let edges = Vec.with_capacity<u64>(marks.len() + 4u64)
+    let a = std.num.min(d.sel.anchor, d.sel.head)
+    let b = std.num.max(d.sel.anchor, d.sel.head)
+    let i = 0u64
+    while i + 2u64 < marks.len() {
+        let start = marks[i]
+        let stop = marks[i+1u64]
+        let layer = marks[i+2u64]
+        i += 3u64
+        if layer > OCCURRENCE { continue }
+        if layer == ERROR {
+            start = std.num.min(start, d.text.size.units.to_u32() - 1u32)
+            stop = std.num.max(start + 1u32, stop)
+        } else if layer == SELECTION && stop == start {
+            layer = CARET
+            stop += 1u32
+        } else if layer == HIT && start.to_u64() == a && stop.to_u64() == b {
+            layer = CURRENT
+        }
+        if start < end && stop > first {
+            span(mut edges, std.num.max(start, first)-first, std.num.min(stop, end)-first, layer)
+        }
+    }
+    let left = first
+    let right = end
+    while left < end && whitespace(d.text.unit(left.to_u64())) { left += 1u32 }
+    while right > first && whitespace(d.text.unit((right - 1u32).to_u64())) { right -= 1u32 }
+    span(mut edges, 0u32, left - first, GUIDE)
+    span(mut edges, right - first, end - first, TRAILING)
+    if highlight { matches(d.text, first.to_u64(), (end-first).to_u64(), a, b, mut edges) }
+    move edges
+}
+
+priv fn run(mut out: [u32], count: u64, end: u32, mask: u32) {
+    if count+1u64 >= out.len() { return }
+    out[count] = end
+    out[count+1u64] = mask
+}
+
+@export("doc_paint")
+pub fn paint(h: u64, first: u32, end: u32, marks: [u32], highlight: bool, mut out: [u32]) -> u32 {
+    if end <= first { return 0u32 }
+    let edges = std.hot.with_box<Document, Vec<u64>>(h) { d =>
+        paint_edges(d, first, end, marks, highlight)
+    }
+    // Sort closes before opens. Count overlapping diagnostics separately,
+    // keeping their class active until the last diagnostic ends.
+    edges.sort_u64()
+    let active = Vec.filled<u32>(25u64, 0u32)
+    let mask = 0u32
+    let at = 0u32
+    let count = 0u64
+    for edge in edges {
+        let pos = (edge >> 32u64).to_u32()
+        if pos > at {
+            run(mut out, count, pos, mask)
+            count += 2u64
+            at = pos
+        }
+        let k = edge & 255u64
+        let bit = 1u32 << k.to_u32()
+        if edge & 256u64 != 0u64 {
+            active[k] += 1u32
+            mask = mask | bit
+        } else {
+            active[k] -= 1u32
+            if active[k] == 0u32 { mask -= bit }
+        }
+    }
+    if at < end-first {
+        run(mut out, count, end-first, mask)
+        count += 2u64
+    }
+    count.to_u32()
+}

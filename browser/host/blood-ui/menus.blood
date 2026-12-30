@@ -77,19 +77,14 @@ priv fn menu(mut wire: web.WireIn) -> str {
             save_menu(mut v, site)
         } else if name == "more" {
             more_menu(mut v)
-        } else {
-            // Contextual and debugger actions are provided by the active tool.
-            while wire.remaining() >= 4u64 {
-                let action = read(mut wire)
-                if action.is_empty() { v.leaf("hr") }
-                else {
-                    let label = read(mut wire)
-                    let keys = read(mut wire)
-                    let glyph = read(mut wire)
-                    if site || action != "exportSite" {
-                        item(mut v, action, label, keys, glyph)
-                    }
-                }
+        } else if name == "workspace" {
+            workspace_context(mut v, mut wire)
+        } else if name == "editor" {
+            editor_context(mut v, mut wire)
+        } else if name == "spaces" {
+            let current = read(mut wire)
+            for n in ["2", "4", "8"] {
+                item(mut v, "indent${n}", "${n} spaces", "", if n == current { "Check" } else { "" })
             }
         }
     }
@@ -190,22 +185,29 @@ priv fn picker(mut v: web.View<()>) {
 
 priv fn choices(mut wire: web.WireIn) -> str {
     let symbols = flag(mut wire)
+    let query = std.text.lower(read(mut wire))
     web.render_html { v =>
-        let i: u64 = 0u64
+        let count = 0u64
+        let index = 0u64
         while wire.remaining() >= 4u64 {
             let item_key = read(mut wire)
-            let name = read(mut wire)
-            let detail = read(mut wire)
-            let cls = if i == 0u64 { "selected" } else { "" }
+            let name = if symbols { read(mut wire) } else { "${base(item_key)}" }
+            let detail = if symbols { "Line ${read(mut wire)}" }
+                else if item_key.len() == name.len() { "" }
+                else { item_key[0..item_key.len()-name.len()-1u64].clone() }
+            let original = index
+            index += 1u64
+            if !query.is_empty() && !std.text.lower("${detail}/${name}").contains(query) { continue }
+            let cls = if count == 0u64 { "selected" } else { "" }
             v.el("button", class: cls) { v =>
-                v.attr("data-choice", "${i}")
+                v.attr("data-choice", "${original}")
                 if symbols { symbol_icon(mut v, item_key) } else { file_icon(mut v, item_key) }
                 v.span { v => v.text(name) }
                 v.el("small") { v => v.text(detail) }
             }
-            i += 1u64
+            count += 1u64
         }
-        if i == 0u64 { v.p(class: "caption") { v => v.text("No matches") } }
+        if count == 0u64 { v.p(class: "caption") { v => v.text("No matches") } }
     }
 }
 

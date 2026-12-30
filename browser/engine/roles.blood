@@ -162,6 +162,12 @@ priv fn interpolate(s: Scope, src: [u16], origin: u32, at: u64, a: u64, b: u64, 
 @export("bloide_roles")
 pub fn roles(src: [u16], origin: u32, mut data: [u32], first: u32, last: u32,
              mut bounds: [u32], mut parts: [u32]) -> u32 {
+    let spans = bind(src, origin, mut data, first, last, mut bounds)
+    if spans.len() <= parts.len() { let _ = std.slice.copy_from(mut parts, spans.view_of()) }
+    spans.len().to_u32()
+}
+
+priv fn bind(src: [u16], origin: u32, mut data: [u32], first: u32, last: u32, mut bounds: [u32]) -> Vec<u32> {
     let s = Scope { params: [], shadows: [] }
     let spans: Vec<u32> = []
     let i = 0u64
@@ -211,6 +217,5 @@ pub fn roles(src: [u16], origin: u32, mut data: [u32], first: u32, last: u32,
         }
         if tag != 6u32 { s.keyword = 0u32 }
     }
-    if spans.len() <= parts.len() { let _ = std.slice.copy_from(mut parts, spans.view_of()) }
-    spans.len().to_u32()
+    move spans
 }

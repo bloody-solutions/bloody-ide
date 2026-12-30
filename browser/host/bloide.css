@@ -1014,7 +1014,38 @@ dialog,
   border: 1px solid var(--rule);
   color: var(--text);
 }
+#control-hint {
+  pointer-events: none;
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 19;
+  transform: translate(
+    clamp(4px, var(--x), 100vw - 100% - 5px),
+    clamp(4px, var(--y), 100vh - 100% - 5px)
+  );
+  max-width: calc(100vw - 10px);
+  background: var(--pane);
+  color: var(--text);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 6px 9px;
+  font: 12px/1.35 var(--ui);
+  box-shadow: 0 4px 14px #0004;
+}
+body[data-colour='blood dracula'] #control-hint {
+  background: #130c13;
+  border-color: #73453b;
+  color: var(--bone);
+  border-radius: 2px;
+}
 #pop {
+  inset: 0 auto auto 0;
+  width: max-content;
+  contain: layout style;
+  transform: translate(
+    clamp(5px, var(--menu-x), 100vw - 100% - 6px),
+    clamp(6px, var(--menu-y), 100vh - 100% - 6px)
+  );
   max-width: calc(100vw - 12px);
   padding: 5px;
   min-width: 210px;
@@ -1850,9 +1881,6 @@ summary.debug-row code {
 }
 #pop [data-act='ctxFix'] svg {
   color: var(--t3);
-}
-body:has(#pop:not([hidden])) #editor .cm-tooltip-hover {
-  visibility: hidden;
 }
 
 /* Context commands follow the row that was clicked, even on an inactive tab. */

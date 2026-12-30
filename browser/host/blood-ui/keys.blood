@@ -1,0 +1,66 @@
+namespace chrome
+
+/// Resolve key precedence before the host invokes DOM, clipboard or project actions.
+priv fn editor_key(mut wire: web.WireIn) -> str {
+    let name = read(mut wire)
+    let code = read(mut wire)
+    let ctrl = flag(mut wire)
+    let shift = flag(mut wire)
+    let alt = flag(mut wire)
+    let locked = flag(mut wire)
+    let menu = flag(mut wire)
+    let tip = flag(mut wire)
+    let pending = flag(mut wire)
+    let search = flag(mut wire)
+    let docs = flag(mut wire)
+    let stops = flag(mut wire)
+    let selected = flag(mut wire)
+    let multi = flag(mut wire)
+    if menu {
+        if name == "tab" || name == "enter" { return "accept" }
+        if name == "arrowdown" { return "next" }
+        if name == "arrowup" { return "previous" }
+        if name == "pagedown" { return "nextPage" }
+        if name == "pageup" { return "previousPage" }
+    }
+    if name == "escape" {
+        if locked && !search && !tip { return "" }
+        if menu || tip || pending { return "dismiss" }
+        if search { return "closeSearch" }
+        if multi { return "single" }
+        return "clearStops"
+    }
+    if ctrl {
+        if name == "a" { return "selectAll" }
+        if alt && name == "[" { return "foldAll" }
+        if alt && name == "]" { return "unfoldAll" }
+        if shift && code == "BracketLeft" { return "fold" }
+        if shift && code == "BracketRight" { return "unfold" }
+        if name == "f" { return "search" }
+    }
+    if name == "f3" && search { return "find" }
+    if !alt && !ctrl && docs && (name == "f1" || name == "f2" || name == "f12") { return "docs" }
+    if name == "f8" { return "issue" }
+    if name == "arrowleft" || name == "arrowright" || name == "arrowup" || name == "arrowdown"
+        || name == "home" || name == "end" || name == "pageup" || name == "pagedown" { return "move" }
+    if locked { return "" }
+    if ctrl {
+        if name == " " { return "complete" }
+        if name == "z" { return if shift { "redo" } else { "undo" } }
+        if name == "y" { return "redo" }
+        if name == "/" { return "comment" }
+        if name == "d" { return "occurrence" }
+        if name == "]" { return "indent" }
+        if name == "[" { return "outdent" }
+        if name == "k" { return if shift { "deleteLine" } else { "handled" } }
+    }
+    if name == "tab" {
+        if stops { return "stop" }
+        if shift { return "outdent" }
+        return if selected { "indent" } else { "tab" }
+    }
+    if name == "enter" { return "newline" }
+    if name == "backspace" { return "backspace" }
+    if name == "delete" { return "delete" }
+    ""
+}

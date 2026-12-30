@@ -80,7 +80,7 @@ let current,
   collapsed = new Set(['tests']),
   outlineHidden = false,
   dirtyStorage = false,
-  timer,
+  timer, idleSave,
   toastTimer,
   lintTimer;
 let result = { kind: 'Syntax', list: [] },
@@ -112,6 +112,7 @@ function toast(message) {
 }
 function persist(manual = false) {
   clearTimeout(timer);
+  window.cancelIdleCallback?.(idleSave);
   try {
     localStorage.setItem(
       N,
@@ -146,7 +147,14 @@ function persist(manual = false) {
 }
 function later() {
   clearTimeout(timer);
-  timer = setTimeout(persist, 400);
+  window.cancelIdleCallback?.(idleSave);
+  timer = setTimeout(() => {
+    // Don't serialise the workspace in the middle of pointer input. Manual
+    // save and pagehide still flush synchronously, including in background tabs.
+    if (window.requestIdleCallback)
+      idleSave = requestIdleCallback(() => persist(), { timeout: 500 });
+    else persist();
+  }, 400);
   if (!dirtyStorage) {
     dirtyStorage = true;
     storageNote();
@@ -250,34 +258,10 @@ function tree(selectionOnly = false) {
     return;
   }
   treeState = { box, files, count: files.length, project };
-  const root = { items: [], folders: Object.create(null) };
-  function branch(dir) {
-    let node = root;
-    if (dir)
-      for (const folder of dir.split('/'))
-        node = node.folders[folder] ??= { items: [], folders: Object.create(null) };
-    return node;
-  }
-  for (const dir of folders) branch(dir);
-  for (const [index, f] of files.entries()) branch(parentDir(f.path)).items.push(index);
-  const rows = [];
-  function draw(node, dir, depth) {
-    const open = !collapsed.has(dir);
-    rows.push(dir, depth, '', open);
-    if (!open) return;
-    const prefix = dir ? dir + '/' : '';
-    for (const name of Object.keys(node.folders).sort())
-      draw(node.folders[name], prefix + name, depth + 1);
-    for (const i of node.items.sort((a, b) => {
-      const pa = files[a].path,
-        pb = files[b].path;
-      return (base(pb) === 'main.blood') - (base(pa) === 'main.blood') || pa.localeCompare(pb);
-    })) {
-      rows.push(files[i].path, depth + 1, i);
-    }
-  }
-  draw(root, '', 0);
-  box.innerHTML = ui('tree', project, current?.path, rows);
+  box.innerHTML = ui('tree', project, current?.path,
+    [...collapsed].flatMap(dir => ['closed', dir]),
+    [...folders].flatMap(dir => ['dir', dir]),
+    files.flatMap((f,i) => [i, f.path]));
 }
 function findUsages(name, hit) {
   searchDir = '';
@@ -875,14 +859,38 @@ $('#resize').onpointerdown = (e) => {
   window.addEventListener('pointerup', finish);
   window.addEventListener('pointercancel', finish);
 };
-let contextRow;
+// Blood renders each static menu variant once. Keep its native nodes detached
+// between visits. Context actions and project strings never enter this cache.
+const menuNodes = new Map();
+function menuBody(name, context) {
+  const site = (name === 'File' || name === 'saveOptions' || name === 'runMenu') && web.isProject();
+  const fields = context?.fields ?? (name === 'runMenu'
+    ? [web.full(), local, runner.native, runner.hasCompiler] : name === 'spaces' ? [prefs.indent] : []);
+  const key = !context && [name, site, ...fields].join('|');
+  if (key && menuNodes.has(key)) return menuNodes.get(key);
+  const node = document.createElement('div');
+  node.innerHTML = (context?.title ? ui('menuTarget', context.title, context.mark) : '') +
+    ui('menu', name, site, fields);
+  if (isMac) {
+    for (const key of node.querySelectorAll('kbd')) key.textContent = shortcut(key.textContent);
+  }
+  if (key) menuNodes.set(key, node);
+  return node;
+}
+let contextRow, scrolled = false;
+pop.onscroll = () => { scrolled = true; };
 function hide() {
+  if (pop.hidden) return;
   contextRow?.classList.remove('context-target');
   contextRow = null;
   pop.removeAttribute('data-context');
   pop.removeAttribute('aria-label');
   if (menuSource?.parentElement === menubar) menuSource.ariaExpanded = 'false';
   pop.hidden = true;
+  if (pop.onclick) {
+    pop.onclick = null;
+    pop.replaceChildren();
+  }
   menuSource = null;
 }
 function popup(anchor, items, context) {
@@ -890,32 +898,31 @@ function popup(anchor, items, context) {
     hide();
     return;
   }
-  hide();
-  menuSource = anchor;
+  // Read the anchor once before changing the DOM. CSS clamps both axes to
+  // the viewport, including on resize, without synchronous layout queries.
   const r = anchor.getBoundingClientRect?.() || anchor;
   const topLevel = anchor.parentElement === menubar;
+  const body = menuBody(items, context);
+  if (view?.tip) view.hidePopups();
+  if (topLevel && menuSource?.parentElement === menubar) menuSource.ariaExpanded = 'false';
+  else hide();
+  menuSource = anchor;
   if (topLevel) anchor.ariaExpanded = 'true';
-  // Keep the other menu headings reachable even in a short window.
-  pop.style.maxHeight = topLevel ? Math.max(0, innerHeight - r.bottom - 10) + 'px' : '';
-  const fixed = typeof items === 'string';
-  const fields = fixed
-    ? (items === 'runMenu' ? [web.full(), local, runner.native, runner.hasCompiler] : [])
-    : items.flatMap((item) => item ? [item[0], item[1], item[2], item[3]] : ['']);
-  pop.innerHTML = ui('menu', fixed ? items : '', web.isProject(), fields);
-  if (isMac) {
-    for (const key of pop.querySelectorAll('kbd')) key.textContent = shortcut(key.textContent);
-  }
+  pop.style.setProperty('--menu-x', r.left + 'px');
+  pop.style.setProperty('--menu-y', (r.bottom + 4) + 'px');
+  pop.style.maxHeight = topLevel ? 'max(0px, 100vh - var(--menu-y) - 6px)' : '';
   if (context) {
     pop.dataset.context = '';
     pop.setAttribute('aria-label', context.title || 'Editor actions');
     contextRow = context.row;
     contextRow?.classList.add('context-target');
-    if (context.title) pop.insertAdjacentHTML('afterbegin', ui('menuTarget', context.title, context.mark));
+  }
+  if (pop.firstChild !== body) pop.replaceChildren(body);
+  if (scrolled) {
+    pop.scrollTop = 0;
+    scrolled = false;
   }
   pop.hidden = false;
-  pop.scrollTop = 0;
-  pop.style.left = Math.max(5, Math.min(r.left, innerWidth - pop.offsetWidth - 6)) + 'px';
-  pop.style.top = Math.max(6, Math.min(r.bottom + 4, innerHeight - pop.offsetHeight - 6)) + 'px';
 }
 function dialog(title, content, cls = '') {
   hide();
@@ -980,51 +987,29 @@ function renameAtCursor(editor, pos = editor.state.selection.main.head) {
   service.rename(editor, service.symbol(editor.state, pos) || null);
 }
 function picker(mode) {
-  const list =
-    mode === 'symbols'
-      ? (currentAnalysis()?.outline || []).map((o) => ({
-          name: o.name,
-          right: 'Line ' + o.line,
-          glyph: o.kind,
-          select: () => visit(current, o.pos),
-        }))
-      : files.map((f) => ({
-          name: base(f.path),
-          right: f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '',
-          glyph: f.path,
-          select: () => visit(f),
-        }));
-  dialog(
-    mode === 'symbols' ? 'Go to symbol' : 'Go to file',
-    ui('picker'),
-    'picker',
-  );
-  const q = $('#filter'),
-    box = $('#choices');
-  let chosen = 0,
-    shown = list;
+  const bySymbol = mode === 'symbols';
+  const list = bySymbol ? currentAnalysis()?.outline || [] : files;
+  const fields = bySymbol ? list.flatMap(o => [o.kind, o.name, o.line]) : list.map(f => f.path);
+  dialog(bySymbol ? 'Go to symbol' : 'Go to file', ui('picker'), 'picker');
+  const q = $('#filter'), box = $('#choices'), shown = box.getElementsByTagName('button');
+  let chosen = 0;
   function refresh() {
-    box.innerHTML = ui('choices', mode === 'symbols', shown.flatMap((r) => [r.glyph, r.name, r.right]));
-    $('#choices .selected')?.scrollIntoView({ block: 'nearest' });
+    chosen = 0;
+    box.innerHTML = ui('choices', bySymbol, q.value, fields);
+    box.scrollTop = 0;
   }
   const go = (i) => {
-    if (shown[i]) {
-      modal.close();
-      shown[i].select();
-    }
+    const item = list[i];
+    if (!item) return;
+    modal.close();
+    if (bySymbol) visit(current, item.pos);
+    else visit(item);
   };
-  q.oninput = () => {
-    const query = q.value.toLowerCase();
-    shown = list.filter((r) =>
-      (r.search ??= (r.right + '/' + r.name).toLowerCase()).includes(query),
-    );
-    chosen = 0;
-    refresh();
-  };
+  q.oninput = refresh;
   q.onkeydown = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      go(chosen);
+      go(shown[chosen]?.dataset.choice);
     }
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -1413,6 +1398,14 @@ window.addEventListener(
 );
 
 const menus = new Set(['File', 'Edit', 'View', 'Help', 'saveOptions', 'more', 'runMenu']);
+// Warm one detached menu at a time between frames, never during startup.
+if (window.requestIdleCallback) {
+  const pending = ['File', 'Edit', 'View', 'Help', 'saveOptions'];
+  requestIdleCallback(function warm(deadline) {
+    if (deadline.timeRemaining() > 5) menuBody(pending.shift());
+    if (pending.length) requestIdleCallback(warm);
+  });
+}
 for (const button of menubar.children) {
   button.addEventListener('pointerenter', (event) => {
     if (
@@ -1628,11 +1621,7 @@ const actions = {
       if (!Number.isInteger(n) || n < 1 || n > view.state.doc.lines) return 'Line outside the file';
       visit(current, view.state.doc.line(n).from);
     }),
-  spaces: (b) =>
-    popup(
-      b,
-      [2, 4, 8].map((n) => ['indent' + n, n + ' spaces', '', n === prefs.indent ? 'Check' : null]),
-    ),
+  spaces: (b) => popup(b, 'spaces'),
   eol: () => {
     if (current) {
       current.eol = current.eol === 'CRLF' ? 'LF' : 'CRLF';
@@ -1685,92 +1674,49 @@ function workspaceMenu(target) {
     row?.querySelector('button') ||
     tab?.querySelector('button') ||
     target;
-  const items = [];
-  const add = (id, label, icon, fn, key = '') => items.push([id, label, key, icon, fn]);
-  const separator = () => items.push(null);
-  const copyPath = (path) =>
-    add('copyPath', 'Copy relative path', 'Copy', async () => {
-      if (await copyText(path, toast)) toast('Copied ' + path);
-    });
   const fileButton = (tab || row)?.querySelector('[data-file]');
   const f = fileButton && files[fileButton.dataset.file];
-  if (f) {
-    const { path } = f;
-    if (tab) {
-      const index = tabs.indexOf(path);
-      add(
-        'closeOne',
-        'Close tab',
-        'X',
-        () => closeTab(tabs.indexOf(path)),
-        current === f ? 'Alt W' : '',
-      );
-      if (tabs.length > 1)
-        add('closeOthers', 'Close other tabs', 'Files', () => keepTabs([path], path));
-      if (index + 1 < tabs.length)
-        add('closeRight', 'Close tabs to the right', 'ArrowRight', () =>
-          keepTabs(tabs.slice(0, index + 1), path),
-        );
-      if (tabs.length > 1) add('closeAll', 'Close all tabs', 'ChevronsDownUp', () => keepTabs([]));
-      separator();
-      add('reveal', 'Reveal in Explorer', 'FolderOpen', () => revealFile(f));
-    } else {
-      add('openOne', 'Open', 'FileText', () => visit(f));
-      add('duplicate', 'Duplicate', 'Files', () => changeFile(null, parentDir(path), f));
-    }
-    add('renameOne', 'Rename', 'Pencil', () => changeFile(f, parentDir(path)));
-    copyPath(path);
-    add('downloadOne', 'Download', 'Download', () => downloadFile(f));
-    if (!tab) {
-      separator();
-      add('remove', 'Remove from workspace', 'Trash2', () => removeItem(f));
-    }
-    return { opener, items, title: path, mark: 'file', row: tab || row };
-  }
-  if (!explorer) {
-    add('new', 'New file', 'FilePlus', () => changeFile());
-    add('quick', 'Go to file', 'Search', actions.quick, 'Ctrl P');
-    if (tabs.length) add('closeAll', 'Close all tabs', 'X', () => keepTabs([]));
-    return { opener, items, title: project, mark: 'Files' };
-  }
   const dir = row?.dataset.dir || '';
-  add('newIn', 'New file', 'FilePlus', () => changeFile(null, dir));
-  add('newFolder', 'New folder', 'FolderPlus', () => changeFolder(dir));
-  separator();
-  const closed = collapsed.has(dir);
-  add(
-    'toggleFolder',
-    closed ? 'Expand folder' : 'Collapse folder',
-    closed ? 'ChevronRight' : 'ChevronDown',
-    () => {
-      if (closed) collapsed.delete(dir);
-      else collapsed.add(dir);
-      tree();
-    },
-  );
-  add('findIn', dir ? 'Find in folder' : 'Search project', 'FileSearch', () => {
-    searchDir = dir;
-    usage = null;
-    query = '';
-    displaySide('search', true);
-  });
-  if (dir) {
-    add('renameDir', 'Rename', 'Pencil', () => changeFolder(dir, true));
-    copyPath(dir);
-    add('folderZip', 'Download folder as ZIP', 'Archive', () => archive(dir));
-    separator();
-    add('remove', 'Remove from workspace', 'Trash2', () => removeItem(null, dir));
-  } else {
-    add('openFolder', 'Open folder', 'FolderOpen', actions.openFolder);
-    add('formatProject', 'Format project', 'Code', formatProject);
-    add('archive', 'Export project as ZIP', 'Archive', actions.archive);
-  }
+  const path = f?.path || dir;
+  const kind = f ? tab ? 'tab' : 'file' : !explorer ? 'strip' : dir ? 'folder' : 'project';
+  const index = tab ? tabs.indexOf(path) : -1;
   return {
-    opener,
-    items,
-    title: dir || project,
-    mark: dir ? 'FolderOpen' : 'Package',
-    row,
+    opener, title: path || project, row: tab || row,
+    mark: f ? 'file' : !explorer ? 'Files' : dir ? 'FolderOpen' : 'Package',
+    fields: [kind, current === f, tabs.length > 1, index + 1 < tabs.length, collapsed.has(dir)],
+    commands: {
+      closeOne: () => closeTab(tabs.indexOf(path)),
+      closeOthers: () => keepTabs([path], path),
+      closeRight: () => keepTabs(tabs.slice(0, tabs.indexOf(path) + 1), path),
+      closeAll: () => keepTabs([]),
+      reveal: () => revealFile(f),
+      openOne: () => visit(f),
+      duplicate: () => changeFile(null, parentDir(path), f),
+      renameOne: () => changeFile(f, parentDir(path)),
+      copyPath: async () => { if (await copyText(path, toast)) toast('Copied ' + path); },
+      downloadOne: () => downloadFile(f),
+      remove: () => removeItem(f || null, f ? undefined : dir),
+      new: () => changeFile(),
+      quick: actions.quick,
+      newIn: () => changeFile(null, dir),
+      newFolder: () => changeFolder(dir),
+      toggleFolder: () => {
+        if (collapsed.has(dir)) collapsed.delete(dir);
+        else collapsed.add(dir);
+        tree();
+      },
+      findIn: () => {
+        searchDir = dir;
+        usage = null;
+        query = '';
+        displaySide('search', true);
+      },
+      renameDir: () => changeFolder(dir, true),
+      folderZip: () => archive(dir),
+      openFolder: actions.openFolder,
+      formatProject,
+      archive: actions.archive,
+    },
   };
 }
 const openRowMenu = installContextMenu({

@@ -89,18 +89,17 @@ export function installContextMenu({
   const pop = document.getElementById('pop');
   const opened = () => !pop.hidden && pop.hasAttribute('data-context');
   let opener;
-  function display(anchor, items, keyboard, owner, context = {}) {
+  function display(anchor, name, keyboard, owner, context) {
     opener = owner;
-    popup(anchor, items, context);
-    pop.scrollTop = 0;
-    const commands = new Map(items.filter(Boolean).map((item) => [item[0], item[4]]));
-    for (const button of pop.querySelectorAll('button')) {
-      button.onclick = (event) => {
-        event.stopPropagation();
-        hide();
-        commands.get(button.dataset.act)();
-      };
-    }
+    popup(anchor, name, context);
+    pop.onclick = (event) => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      event.stopPropagation();
+      const command = context.commands[button.dataset.act];
+      hide();
+      if (!context.valid || context.valid()) command();
+    };
     if (keyboard) pop.querySelector('button').focus({ preventScroll: true });
   }
   function open(event, keyboard) {
@@ -113,12 +112,12 @@ export function installContextMenu({
       const anchor = keyboard
         ? menu.opener.getBoundingClientRect()
         : { left: event.clientX, bottom: event.clientY };
-      display(anchor, menu.items, keyboard, menu.opener, menu);
+      display(anchor, 'workspace', keyboard, menu.opener, menu);
       return;
     }
     if (!view) return;
     const row = event.target.closest('#outline [data-symbol]');
-    const outline = row && symbols()[Number(row.dataset.symbol)];
+    const outline = row && symbols().at(Number(row.dataset.symbol));
     if (!outline && !view.contentDOM.contains(event.target) && event.target !== view.scrollDOM)
       return;
     event.preventDefault();
@@ -142,77 +141,46 @@ export function installContextMenu({
     const hit = service?.symbol(state, pos);
     const item = hit?.item;
     const name = item?.name || outline?.name;
-    const items = [];
-    function add(id, title, icon, key, fn) {
-      items.push([
-        'ctx' + id,
-        title,
-        key,
-        icon,
-        () => {
-          if (read() !== view || view.state.doc !== state.doc) return;
-          view.focus();
-          fn();
-        },
-      ]);
-    }
     const docs = state.facet(webDocs);
-    if (docs?.describe(state, pos))
-      add('Help', 'Show documentation', 'BookOpen', 'F1', () => docs.show(view, pos));
     const fix = getFix?.(view, pos);
-    if (fix) {
-      add('Fix', fix.name, 'Check', '', () => fix.apply());
-      items.push(null);
-    }
-    if (name) {
-      const onDeclaration = !row && service?.isDeclaration(hit);
-      const usages = () =>
-        add('Usages', 'Find usages', 'FileSearch', '', () => findUsages(name, hit));
-      if (onDeclaration) usages();
-      else if (item?.file || item?.path)
-        add('Definition', 'Go to definition', 'Waypoints', 'F12', () => service.go(item, hit.from));
-      else if (outline)
-        add('Definition', 'Go to definition', 'Waypoints', '', () =>
-          view.dispatch({ selection: { anchor: pos }, scrollIntoView: true }),
-        );
-      if (hit)
-        add('Help', 'Show documentation', 'BookOpen', 'F1', () => {
-          if (row) view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
-          service.show(view, pos);
-        });
-      if (!onDeclaration) usages();
-      if (item?.file && !item.library)
-        add('Rename', 'Rename symbol', 'Pencil', 'F2', () => service.rename(view, hit));
-      add('Name', 'Copy symbol name', 'Copy', '', () => copyText(name, toast));
-      const full = item && qualifiedName(item);
-      if (full && full !== name)
-        add('Qualified', 'Copy qualified name', 'AtSign', '', () => copyText(full, toast));
-    }
+    const full = item && qualifiedName(item);
     const breaks = state.field(points, false);
-    if (breaks) {
-      const set = breaks.includes(state.doc.lineAt(pos).number);
-      add('Breakpoint', set ? 'Remove breakpoint' : 'Add breakpoint', 'CircleDot', 'F9', () =>
-        togglePoint(view, pos),
-      );
-    }
-    if (!row) {
-      if (items.length && items.at(-1)) items.push(null);
-      if (service) {
-        if (state.selection.ranges.some((r) => !r.empty))
-          add('FormatSelection', 'Format selection', 'TextSelect', 'Ctrl Alt F', formatSelection);
-        add('Format', 'Format document', 'Code', 'Shift Alt F', format);
-        add('FormatProject', 'Format project', 'Folder', '', formatProject);
-        items.push(null);
-      }
-      if (state.selection.ranges.some((r) => !r.empty)) {
-        add('Cut', 'Cut', 'Scissors', 'Ctrl X', () => clipboard('cut', view, read, toast));
-        add('Copy', 'Copy', 'Copy', 'Ctrl C', () => clipboard('copy', view, read, toast));
-      }
-      add('Paste', 'Paste', 'Clipboard', 'Ctrl V', () => clipboard('paste', view, read, toast));
-      add('Select', 'Select all', 'TextSelect', 'Ctrl A', () => selectAll(view));
-    }
-
-    display(anchor, items, keyboard, row || view.contentDOM);
+    const linked = !!(item?.file || item?.path);
+    const select = () => view.dispatch({ selection: { anchor: pos }, scrollIntoView: true });
+    display(anchor, 'editor', keyboard, row || view.contentDOM, {
+      fields: [
+        !!row, !!service, !!docs?.describe(state, pos), fix?.name,
+        !!name, !row && !!service?.isDeclaration(hit), linked, !!hit,
+        !!item?.file && !item.library, !!full && full !== name,
+        breaks ? breaks.includes(state.doc.lineAt(pos).number) ? 'set' : 'unset' : '',
+        state.selection.ranges.some(r => !r.empty), !state.readOnly,
+      ],
+      valid() {
+        if (read() !== view || view.state.doc !== state.doc) return false;
+        view.focus();
+        return true;
+      },
+      commands: {
+        ctxHelp() {
+          if (row) select();
+          (docs || service).show(view, pos);
+        },
+        ctxFix: () => fix.apply(),
+        ctxDefinition: () => linked ? service.go(item, hit.from) : select(),
+        ctxUsages: () => findUsages(name, hit),
+        ctxRename: () => service.rename(view, hit),
+        ctxName: () => copyText(name, toast),
+        ctxQualified: () => copyText(full, toast),
+        ctxBreakpoint: () => togglePoint(view, pos),
+        ctxFormatSelection: formatSelection,
+        ctxFormat: format,
+        ctxFormatProject: formatProject,
+        ctxCut: () => clipboard('cut', view, read, toast),
+        ctxCopy: () => clipboard('copy', view, read, toast),
+        ctxPaste: () => clipboard('paste', view, read, toast),
+        ctxSelect: () => selectAll(view),
+      },
+    });
   }
   // Suppress native right-button selection changes before the contextmenu
   // event. The normal browser menu remains available in forms and the terminal.
@@ -282,6 +250,6 @@ export function installContextMenu({
   });
   return (button) => {
     const menu = workspaceMenu(button);
-    if (menu) display(button, menu.items, false, button, menu);
+    if (menu) display(button, 'workspace', false, button, menu);
   };
 }

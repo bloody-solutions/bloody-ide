@@ -1,3 +1,4 @@
+import { draw } from '../blood-ui/bridge.js';
 import { selectAll, Span } from './session.js';
 import { editorPanel, complete } from './popups.js';
 
@@ -152,75 +153,59 @@ export function keydown(view,e) {
   const span = selection.main, {head,from,to} = span;
   const k = key.toLowerCase();
   if (ctrl && (k === 'control' || k === 'meta')) view.contentDOM.classList.add('go-mod');
-  if (view.menu && ['ArrowDown','ArrowUp','PageDown','PageUp','Tab','Enter'].includes(key)) {
-    e.preventDefault();
-    if (key === 'Enter' || key === 'Tab') view.menu.accept();
-    else view.menu.move(({ArrowDown:1,ArrowUp:-1,PageDown:8,PageUp:-8})[key]);
-    return;
-  }
-  if (key === 'Escape') {
-    if (readOnly && !view.search && !view.tip) return;
-    e.preventDefault();
-    if (view.tip || view.menu || view.completionTimer) view.hidePopups();
-    else if (view.search) view.search.close();
-    else if (selection.ranges.length > 1) view.select(from,to);
-    view.stops = [];
-    return;
-  }
-  if (ctrl && k === 'a') { e.preventDefault(); selectAll(view); return; }
-  if (ctrl && e.altKey && (k === '[' || k === ']')) {
-    e.preventDefault();
-    if (k === '[') foldAll(view); else unfoldAll(view);
-    return;
-  }
-  if (ctrl && shift && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
-    const line = doc.lineAt(head).from;
-    e.preventDefault();
-    if (view.state.folds.has(line) === (e.code === 'BracketRight')) view.toggleFold(line);
-    return;
-  }
-  if (ctrl && k === 'f') { e.preventDefault(); openSearchPanel(view); return; }
-  if (key === 'F3' && view.search) { e.preventDefault(); view.search.find(shift); return; }
-  if (!ctrl && !e.altKey && help?.[key] && /^F(1|2|12)$/.test(key)) {
-    e.preventDefault(); help[key](view); return;
-  }
-  if (key === 'F8') {
-    e.preventDefault();
-    const issues = view.state.issues;
-    const issue = shift ? issues.findLast(d=>d.from < head) || issues.at(-1) :
-      issues.find(d=>d.from > head) || issues[0];
-    if (issue) {view.select(issue.from,issue.to); view.showHover(issue.from);}
-    return;
-  }
-  const buffer = doc.buffer;
-  if (buffer.move(key,shift,ctrl||e.altKey,Math.floor(view.scrollDOM.clientHeight/view.lineHeight))) {
-    e.preventDefault();
-    view.dispatch({selection:{anchor:buffer.anchor,head:buffer.head},scrollIntoView:true,motion:true});
-    return;
-  }
-  if (readOnly) return;
-  if (ctrl && ['z','y','/','d',' ','[',']','k'].includes(k)) {
-    e.preventDefault();
-    if (k === ' ') complete(view,true);
-    if (k === 'z' || k === 'y') view.replay(k === 'y' || shift ? 'redo' : 'undo');
-    if (k === '/') toggleLineComment(view);
-    if (k === 'd') nextOccurrence(view);
-    if (k === ']') indentMore(view);
-    if (k === '[') indentLess(view);
-    if (k === 'k' && shift) command(view, 9, 'line');
-    return;
-  }
-  if (key === 'Tab') {
-    e.preventDefault();
-    if (view.stops?.length) {
+  // Text insertion belongs to beforeinput, including AltGraph and dead keys.
+  if (!ctrl && key.length === 1) return;
+  const action = draw('editorKey', k, e.code, ctrl, shift, e.altKey, readOnly,
+    !!view.menu, !!view.tip, !!view.completionTimer, !!view.search, !!help?.[key],
+    !!view.stops?.length, from !== to, selection.ranges.length > 1);
+  if (!action) return;
+  e.preventDefault();
+  if (key === 'Escape') view.stops = [];
+  switch (action) {
+    case 'accept': return view.menu.accept();
+    case 'previous': return view.menu.move(-1);
+    case 'next': return view.menu.move(1);
+    case 'previousPage': return view.menu.move(-8);
+    case 'nextPage': return view.menu.move(8);
+    case 'dismiss': return view.hidePopups();
+    case 'closeSearch': return view.search.close();
+    case 'single': return view.select(from,to);
+    case 'selectAll': return selectAll(view);
+    case 'foldAll': return foldAll(view);
+    case 'unfoldAll': return unfoldAll(view);
+    case 'fold': case 'unfold': {
+      const line = doc.lineAt(head).from;
+      if (view.state.folds.has(line) === (action === 'unfold')) view.toggleFold(line);
+      return;
+    }
+    case 'search': return openSearchPanel(view);
+    case 'find': return view.search.find(shift);
+    case 'docs': return help[key](view);
+    case 'issue': {
+      const issues = view.state.issues;
+      const issue = shift ? issues.findLast(d=>d.from < head) || issues.at(-1) :
+        issues.find(d=>d.from > head) || issues[0];
+      if (issue) {view.select(issue.from,issue.to); view.showHover(issue.from);}
+      return;
+    }
+    case 'move': {
+      const buffer = doc.buffer;
+      buffer.move(key,shift,ctrl||e.altKey,Math.floor(view.scrollDOM.clientHeight/view.lineHeight));
+      return view.dispatch({selection:{anchor:buffer.anchor,head:buffer.head},scrollIntoView:true,motion:true});
+    }
+    case 'complete': return complete(view,true);
+    case 'undo': case 'redo': return view.replay(action);
+    case 'comment': return toggleLineComment(view);
+    case 'occurrence': return nextOccurrence(view);
+    case 'indent': return indentMore(view);
+    case 'outdent': return indentLess(view);
+    case 'deleteLine': return command(view, 9, 'line');
+    case 'stop': {
       const next = view.stops.shift();
-      view.select(next.anchor,next.head);
-    } else if (shift) indentLess(view);
-    else if (from !== to) indentMore(view);
-    else command(view, 10, 'tab');
-  } else if (key === 'Enter') { e.preventDefault(); enter(view); }
-  else if (key === 'Backspace' || key === 'Delete') {
-    e.preventDefault();
-    remove(view,key === 'Delete' ? 1 : -1,ctrl||e.altKey);
+      return view.select(next.anchor,next.head);
+    }
+    case 'tab': return command(view, 10, 'tab');
+    case 'newline': return enter(view);
+    case 'delete': case 'backspace': return remove(view,action === 'delete' ? 1 : -1,ctrl||e.altKey);
   }
 }

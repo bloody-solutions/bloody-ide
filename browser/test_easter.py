@@ -94,6 +94,12 @@ def exercise(page):
     assert page.evaluate("!apparition() && cues.length === 0 && chirps === 1")
     hit(castle)
     page.wait_for_function("apparition()", timeout=2000)
+    assert scene.evaluate("""scene => {
+        const depth = node => Number(getComputedStyle(node).zIndex);
+        const face = depth(scene.querySelector('.vampire'));
+        return [...scene.querySelectorAll('.bat, .gore')].every(node => depth(node) < face)
+            && face < depth(scene.querySelector('.taunt'));
+    }""")
     assert scene.locator(".vampire img").evaluate_all("""async images => {
         await Promise.all(images.map(img => img.decode()));
         return images.length === 2 && images[0].src !== images[1].src &&

@@ -57,7 +57,7 @@ assert.match(ui('inspector', 0, ['start', 'src/main.blood', 6], '', ['x', '<b>']
 assert.match(ui('settings', 'light', 19, 8, true), /value="19" selected/);
 assert.match(ui('menu', 'File', true), /data-act="exportSite"/);
 assert.doesNotMatch(ui('menu', 'File', false), /data-act="exportSite"/);
-assert.match(ui('menu', '', false, ['ctxRename', 'Rename symbol', 'F2', 'Pencil']),
+assert.match(ui('menu', 'editor', false, false, true, false, '', true, true, true, true, true, false, '', false, true),
   /data-act="ctxRename".*Rename symbol.*F2/s);
 
 const browserRun = ui('menu', 'runMenu', false, false, false, false, true);
@@ -137,9 +137,39 @@ assert.equal(tabs.match(/class="tab"/g).length, 300);
 assert.match(tabs, /data-close="299"/);
 assert.match(tabs, /😈 &amp; &quot;coeur&quot; &lt;img&gt;/);
 assert.doesNotMatch(tabs, /<img>/);
-assert.match(ui('tree', 'Project', name, ['', 0, '', true, name, 1, 0]), /class="node file active"/);
+assert.match(ui('tree', 'Project', name, [0, name]), /class="node file active"/);
 assert.match(ui('crumbs', 'Bloide', name, 'function', 'read<T>'), /read&lt;T&gt;/);
 assert.match(ui('matches', true, true, 1, '', 2, [name, 12, 'let ', 'a', ' = 0']), /1 usage.*<mark>a<\/mark>/s);
 assert.match(ui('problems', 'Syntax', 1, [name, 3, 'bad\n<token>']), /bad\n&lt;token&gt;/);
+const keyAction = (key, {code, ctrl, shift, alt, locked, menu, tip, pending, search, docs, stops, selected, multi} = {}) =>
+  ui('editorKey', key, code, ctrl, shift, alt, locked, menu, tip, pending, search, docs, stops, selected, multi);
+assert.equal(keyAction('tab', {menu:true, stops:true}), 'accept');
+assert.equal(keyAction('tab', {stops:true}), 'stop');
+assert.equal(keyAction('tab', {selected:true}), 'indent');
+assert.equal(keyAction('delete', {locked:true}), '');
+assert.equal(keyAction('d', {ctrl:true, locked:true}), '');
+assert.equal(keyAction('escape', {tip:true, search:true}), 'dismiss');
+assert.equal(keyAction('f2', {docs:true}), 'docs');
+assert.equal(keyAction('z', {ctrl:true, shift:true}), 'redo');
+assert.equal(keyAction('arrowdown', {menu:true}), 'next');
+assert.equal(keyAction('arrowdown', {locked:true}), 'move');
+assert.equal(keyAction('[', {code:'BracketLeft', ctrl:true, alt:true}), 'foldAll');
+const tree = ui('tree', 'Demo', 'src/main.blood', ['closed','tests','dir','src/a','dir','src/aa',
+  0,'src/a/z.blood',1,'src/abc.blood',2,'tests/x.blood',3,'src/main.blood',4,'a.txt']);
+assert.match(tree, /data-dir="src".*data-dir="src\/a".*data-file="0".*data-dir="src\/aa".*data-file="3".*data-file="1".*data-dir="tests".*data-file="4"/s);
+assert.doesNotMatch(tree, /data-file="2"/);
+assert.doesNotMatch(ui('tree','Hidden','','closed','',0,'src/main.blood'), /data-file/);
+assert.match(ui('choices',false,'ÉTÉ',['a.txt','été/a.html']), /data-choice="1"/);
+assert.match(ui('choices',true,'line 5',['function','zero',2,'function','add',5]), /data-choice="1".*add/s);
+assert.match(ui('choices',false,'miss',['src/main.blood']), /No matches/);
+assert.match(ui('symbolCard', 'parameter', 'arg', false, false, 'a', 2, 'usages', false,
+  'function', 'Parameter of ', [8,'arg',''], ['owner','a<b>','']),
+  /Parameter of <code><span class="tok3">a&lt;b&gt;<\/span><\/code>.*Find usages/s);
+assert.match(ui('debugValue',true,false,'','',['0','<a>',true,'1','-17',false]),
+  /data-field="0".*\[0\].*&lt;a&gt;.*tok5.*-17/s);
+assert.match(ui('menu','workspace',false,'folder',false,false,false,true), /data-act="newFile"|New file/);
+assert.match(ui('menu','spaces',false,8),/indent8/);
+assert.match(shell,/id="control-hint"/);
+if (!process.argv[2]) await import('./test-web.mjs');
 assert.equal(ui('shell'), shell);
 console.log('Blood UI views, controls, layout transitions, escaping and WASM buffer growth passed.');

@@ -128,6 +128,20 @@ priv fn string_marks(mut result: Vec<u32>, text: str, pos: u32) {
 }
 
 priv fn scan(source: str) -> Vec<u32> {
+    let index = Sections {}
+    indexed_scan(source, mut index)
+}
+
+// Capture independent sections during the lexical pass. A function can be
+// rescanned in isolation only when neither a string nor an outer scope
+// crosses the cut. pub/priv prefix tokens belong to the same section.
+priv struct Sections {
+    starts: Vec<u32> = []
+    closed: bool = true
+    rows: u32 = 1u32
+}
+
+priv fn indexed_scan(source: str, mut sections: Sections) -> Vec<u32> {
     let lexer = syntax.start("blood")
     let spans: Vec<syntax.Span> = []
     let stack: Vec<Opening> = []
@@ -138,6 +152,10 @@ priv fn scan(source: str) -> Vec<u32> {
     while first < source.len() {
         let last = std.text.find_byte_in(source, first, source.len(), '\n')
         let line = source[first..last]
+        let safe = stack.is_empty() && (lexer.state() is .Normal)
+        let line_start = pos
+        let prefix = safe
+        let first_token = result.len()
         syntax.lex_line(mut lexer, line, mut spans)
         let pending: u32 = 0
         for token in spans {
@@ -148,6 +166,13 @@ priv fn scan(source: str) -> Vec<u32> {
             let tone = colour(token.tone)
             if word.starts_with("@") && word.len() > 1 {
                 tone = 12
+            }
+            if pending == 20 && prefix && !(token.tone is .Punctuation) &&
+               !(token.tone is .Operator) && !(token.tone is .Comment) {
+                sections.starts.push(line_start)
+            }
+            if prefix && word != "fn" && !(result.len() == first_token && (word == "priv" || word == "pub")) {
+                prefix = false
             }
             if pending != 0 {
                 if !(token.tone is .Punctuation) && !(token.tone is .Operator) && !(token.tone is .Comment) {
@@ -173,6 +198,8 @@ priv fn scan(source: str) -> Vec<u32> {
         pos += 1
         row += 1
     }
+    sections.closed = stack.is_empty() && (lexer.state() is .Normal)
+    sections.rows = row.to_u32() + (if first == source.len() { 1u32 } else { 0u32 })
     for item in stack { emit(mut result, 42, item.pos, item.pos + 1) }
     move result
 }

@@ -109,18 +109,65 @@ priv fn file_row(mut v: web.View<()>, path: str, level: str, index: str, active:
     }
 }
 
+priv struct TreeRow {
+    order: str
+    path: str
+    index: str
+    depth: u64
+}
+
+/// Paths arrive with their original file index. Emit each ancestor once
+/// and skip closed branches. A folder precedes its children and sibling
+/// files. Keep main.blood first among files within each folder.
 priv fn tree(mut wire: web.WireIn) -> str {
     let project = read(mut wire)
     let selected = read(mut wire)
+    let closed: Map<str, bool> = Map.new()
+    let known: Map<str, bool> = Map.new()
+    let rows: Vec<TreeRow> = []
+    while wire.remaining() >= 4u64 {
+        let index = read(mut wire)
+        let path = read(mut wire)
+        if index == "closed" {
+            closed.insert(move path, true)
+            continue
+        }
+        if closed.contains("") { continue }
+        let parts = path.split("/")
+        let parent = ""
+        let order = ""
+        for i in 0..parts.len() {
+            let part = parts[i]
+            if i + 1u64 == parts.len() && index != "dir" {
+                let rank = if part == "main.blood" { "1" } else { "2" }
+                let key = "${order}${rank}${std.text.lower(part)}"
+                rows.push(TreeRow { order: move key, path: path.clone(), index: index.clone(), depth: i + 1u64 })
+                break
+            }
+            parent = if i == 0u64 { part.clone() } else { "${parent}/${part}" }
+            order = "${order}0${part}\n"
+            if !known.contains(parent) {
+                known.insert(parent.clone(), true)
+                rows.push(TreeRow { order: order.clone(), path: parent.clone(), index: "", depth: i + 1u64 })
+            }
+            if closed.contains(parent) { break }
+        }
+    }
+    rows.sort_by { a, b =>
+        match a.order.cmp(b.order) {
+            .Equal => a.path.cmp(b.path),
+            o => o,
+        }
+    }
     web.render_html { v =>
-        while wire.remaining() >= 4u64 {
-            let path = read(mut wire)
-            let depth = read(mut wire)
-            let index = read(mut wire)
-            if index.is_empty() {
-                folder(mut v, path, depth, flag(mut wire), project)
+        folder(mut v, "", "0", !closed.contains(""), project)
+        for i in 0..rows.len() {
+            let row = rows[i]
+            let level = "${row.depth}"
+            if row.index.is_empty() {
+                folder(mut v, row.path, level, !closed.contains(row.path), project)
             } else {
-                file_row(mut v, path, depth, index, path == selected)
+                file_row(mut v, row.path, level, row.index, row.path == selected)
             }
         }
     }

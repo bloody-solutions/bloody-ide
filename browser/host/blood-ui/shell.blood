@@ -30,8 +30,9 @@ priv fn emblem(mut v: web.View<()>, action: str) {
 }
 
 priv fn activity(mut v: web.View<()>, action: str, key: str, label: str, size: u32) {
-    v.el("button", class: "ico", title: label, label: label) { v =>
+    v.el("button", class: "ico", label: label) { v =>
         v.attr("data-act", action)
+        v.attr("data-hint", label)
         icon(mut v, key, size)
         emblem(mut v, action)
     }
@@ -80,33 +81,39 @@ priv fn heading(mut v: web.View<()>, name: str) {
 priv fn tools(mut v: web.View<()>) {
     v.div(class: "tools") { v =>
         v.el("button", class: "open") { v =>
+            v.attr("data-hint", "Open file (Ctrl+O)")
             v.attr("data-act", "open")
             icon(mut v, "FolderOpen")
             v.span { v => v.text("Open") }
         }
         v.div(class: "savegroup") { v =>
-            v.el("button", title: "Save locally (Ctrl+S)") { v =>
+            v.el("button") { v =>
+                v.attr("data-hint", "Save locally (Ctrl+S)")
                 v.attr("data-act", "save")
                 icon(mut v, "Save")
                 v.text("Save")
             }
-            v.el("button", title: "More save options", label: "More save options") { v =>
+            v.el("button", label: "More save options") { v =>
+                v.attr("data-hint", "More save options")
                 v.attr("data-act", "saveOptions")
                 icon(mut v, "ChevronDown")
             }
         }
         v.div(class: "run-group") { v =>
-            v.el("button", id: "run-now", title: "Run project (Ctrl+F5)") { v =>
+            v.el("button", id: "run-now") { v =>
+                v.attr("data-hint", "Run project (Ctrl+F5)")
                 v.attr("data-act", "run")
                 icon(mut v, "Play")
                 v.span { v => v.text("Run") }
             }
-            v.el("button", title: "Run options", label: "Run options") { v =>
+            v.el("button", label: "Run options") { v =>
+                v.attr("data-hint", "Run options")
                 v.attr("data-act", "runMenu")
                 icon(mut v, "ChevronDown")
             }
         }
-        v.el("button", id: "debug-now", title: "Start debugging (F5)", label: "Debug") { v =>
+        v.el("button", id: "debug-now", label: "Debug") { v =>
+            v.attr("data-hint", "Start debugging (F5)")
             v.attr("data-act", "debug")
             icon(mut v, "Bug")
             v.span { v => v.text("Debug") }
@@ -237,6 +244,7 @@ priv fn shell(mut v: web.View<()>) {
     workspace(mut v)
     v.footer { v => v.leaf("div", id: "status"); v.leaf("div", id: "location") }
     v.leaf("div", id: "pop", hidden: true)
+    v.leaf("div", id: "control-hint", role: "tooltip", hidden: true)
     v.leaf("dialog", id: "modal")
     v.leaf("div", id: "toast", role: "status", hidden: true)
     v.el("input", id: "openfiles", hidden: true) { v =>

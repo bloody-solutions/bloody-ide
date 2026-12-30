@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { renderer } from './bridge.js';
+
+const draw = renderer(readFileSync(process.argv[2] || new URL('ui.wasm', import.meta.url)));
+const choices = (...args) => JSON.parse(draw('webAssist', false, ...args));
+const find = (label, ...args) => choices(...args).find(c => c.label === label);
+const help = (...args) => draw('webAssist', true, ...args);
+
+assert.equal(find('button', 'HTML', 'tag', '', '', 'but').origin, 'HTML');
+assert.equal(find('placeholder', 'HTML', 'attribute', 'input', '', 'place').insert, 'placeholder="#{1}"');
+assert.equal(find('checked', 'HTML', 'attribute', 'input', '', 'chec').insert, 'checked');
+assert.equal(find('class', 'HTML', 'attribute', 'p', '', 'clas', '=', '').insert, 'class');
+assert.equal(find('class', 'HTML', 'attribute', 'p', '', 'clas', '', '\nclass\n'), undefined);
+assert.equal(find('text', 'HTML', 'value', 'input', 'type', 'te').insert, 'text');
+assert.equal(find('data-bw-action', 'HTML', 'attribute', 'button', '', 'bw-a').origin, 'blood-web');
+assert.equal(find('div', 'HTML', 'close', '', '', '', '', 'div\nmain').insert, 'div>');
+assert.equal(find('viewBox', 'SVG', 'attribute', 'svg', '', 'viewb').insert, 'viewBox="#{1}"');
+assert.match(help('SVG', 'attribute', 'svg', '', 'viewBox'), /MDN Reference/);
+assert.match(help('SVG', 'tag', '', '', 'path'), /&lt;path&gt;/);
+assert.match(help('SVG', 'value', 'path', 'd', 'M10'), /Attribute\/d/);
+assert.equal(find('display', 'CSS', 'property', '', '', 'disp').insert, 'display: ');
+assert.equal(find('display', 'CSS', 'property', '', '', 'disp', ':').insert, 'display');
+assert.equal(find('grid', 'CSS', 'value', '', 'display', 'gr').insert, 'grid');
+assert.equal(find(':hover', 'CSS', 'selector', '', '', ':hov').insert, ':hover');
+assert.equal(find('red', 'CSS', 'value', '', 'color', 're').insert, 'red');
+assert.match(help('CSS', 'property', '', '', 'display'), /web-syntax/);
+assert.match(help('CSS', 'value', '', 'width', '30px'), /MDN Reference/);
+assert.equal(help('CSS', 'property', '', '', 'unknown-blöide'), '');
+const card = draw('webCard', '<script>', 'tag', '<img onerror=alert(1)> `inline`', '<file>');
+assert.doesNotMatch(card, /<script>|<img|<file>/);
+assert.match(card, /<code>inline<\/code>/);
+console.log('Blood HTML, SVG and CSS assistance passed');

@@ -1,0 +1,249 @@
+namespace chrome
+
+priv fn web_block(key: str) -> str {
+    if key.contains("\n") || key.contains("\t") { return "" }
+    let marker = "\n${key}\t"
+    let pos = std.text.find(WEB_INDEX, marker) ?? WEB_INDEX.len()
+    if pos == WEB_INDEX.len() { return "" }
+    let first = pos + marker.len()
+    let tab = std.text.find_byte_in(WEB_INDEX, first, WEB_INDEX.len(), 9u8)
+    let end = std.text.find_byte_in(WEB_INDEX, tab, WEB_INDEX.len(), 10u8)
+    let a = std.text.parse_u64(WEB_INDEX[first..tab]) ?? 0u64
+    let b = std.text.parse_u64(WEB_INDEX[tab+1u64..end]) ?? 0u64
+    WEB_DATA[a..b].clone()
+}
+
+// The host supplies the editor parse context in UTF-16 coordinates. The
+// service works on names only. It never has to parse a second copy of a file.
+priv struct WebQuery {
+    info: bool
+    lang: str
+    kind: str
+    tag: str
+    key: str
+    word: str
+    next: str
+    used: str
+}
+
+@derive(std.Json)
+struct WebChoice {
+    label: str
+    kind: str
+    origin: str
+    insert: str
+    boost: i32
+    trigger: bool
+}
+
+priv struct WebList {
+    choices: Vec<WebChoice>
+    seen: Set<str>
+    card: str
+}
+
+priv fn web_help_card(name: str, kind: str, description: str, origin: str, syntax: str, url: str) -> str {
+    let heading = "doc-kind ${kind}"
+    let colour = if kind == "tag" { "tok1" } else if kind == "attribute" { "tok8" }
+        else if kind == "property" { "tok3" } else if kind == "value" { "tok4" } else { "tok2" }
+    web.render_html { v =>
+        v.div(class: "symbol-doc web-help") { v =>
+            v.div(class: "doc-head") { v =>
+                v.span(class: heading) { v => v.text(kind) }
+                v.span(class: "doc-origin") { v => v.text(origin) }
+            }
+            v.div(class: "doc-signature") { v =>
+                v.span(class: colour) { v =>
+                    if kind == "tag" { v.text("<${name}>") } else { v.text(name) }
+                }
+            }
+            v.div(class: "doc-description") { v =>
+                for line in description.split("\n\n") {
+                    let parts = line.split("`")
+                    v.p { v =>
+                        for i in 0..parts.len() {
+                            if i % 2u64 == 1u64 { v.code { v => v.text(parts[i]) } }
+                            else { v.text(parts[i]) }
+                        }
+                    }
+                }
+                if !syntax.is_empty() { v.el("code", class: "web-syntax") { v => v.text(syntax) } }
+                if url.starts_with("https://developer.mozilla.org/") {
+                    v.link(url, class: "web-mdn") { v =>
+                        v.attr("target", "_blank")
+                        v.attr("rel", "noopener noreferrer")
+                        v.text("MDN Reference ↗")
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn web_card(mut wire: web.WireIn) -> str {
+    let name = read(mut wire)
+    let kind = read(mut wire)
+    let description = read(mut wire)
+    let origin = read(mut wire)
+    web_help_card(name, kind, description, origin, "", "")
+}
+
+priv fn web_accept(q: WebQuery, label: str) -> bool {
+    if q.info { return web.eq_ci(label, q.word) || (label.ends_with("()") && web.eq_ci(label[..label.len()-2u64], q.word)) }
+    if q.kind == "attribute" && q.used.contains("\n${label}\n") { return false }
+    q.word.is_empty() || std.text.ascii_lower_str(label).contains(q.word)
+}
+
+priv fn web_add(mut items: WebList, q: WebQuery, label: str, origin: str, flags: str, detail: str, grammar: str, url: str) {
+    if q.info {
+        if !items.card.is_empty() { return }
+        let doc = if !detail.is_empty() { detail.clone() }
+            else if q.kind == "value" { "Value of `${q.key}`." }
+            else if flags == "b" { "Boolean attribute. Set it by including its name." }
+            else { "" }
+        if !doc.is_empty() || !grammar.is_empty() || !url.is_empty() {
+            items.card = web_help_card(label, q.kind, doc, origin, grammar, url)
+        }
+        return
+    }
+    if !items.seen.insert(label.clone()) { return }
+    let trigger = false
+    let insert = label.clone()
+    if q.kind == "attribute" && flags != "b" && q.next != "=" {
+        insert = "${label}=\"#{1}\""
+        trigger = true
+    } else if q.kind == "property" && q.next != ":" {
+        insert = "${label}: "
+        trigger = true
+    } else if q.kind == "close" && q.next != ">" {
+        insert = "${label}>"
+    } else if label.ends_with("()") {
+        let stem = label[..label.len()-2u64]
+        insert = if q.next == "(" { stem.clone() } else { "${stem}(#{1})" }
+    }
+    let boost = if flags == "d" { -20i32 } else if origin == "blood-web" { 4i32 } else { 0i32 }
+    items.choices.push(WebChoice { label: label.clone(), kind: q.kind.clone(), origin: origin.clone(),
+        insert: move insert, boost, trigger })
+}
+
+// Read only the names for completion. Decode prose on demand for the
+// selected item, preserving MDN links, syntax and inline code.
+priv fn web_rows(mut items: WebList, q: WebQuery, group: str, origin: str) {
+    if !items.card.is_empty() { return }
+    let rows = web_block(group)
+    let pos = 0u64
+    while pos < rows.len() {
+        let tab = std.text.find_byte_in(rows, pos, rows.len(), 9u8)
+        let end = std.text.find_byte_in(rows, tab, rows.len(), 10u8)
+        let label = rows[pos..tab].clone()
+        pos = end + 1u64
+        if !web_accept(q, label) { continue }
+        if q.info {
+            let fields = rows[tab+1u64..end].clone().split("\t")
+            web_add(mut items, q, label, origin, fields[0], fields[1], fields[2], fields[3])
+            if !items.card.is_empty() { break }
+        } else {
+            let flag = rows[tab+1u64..tab+2u64].clone()
+            web_add(mut items, q, label, origin, flag, "", "", "")
+        }
+    }
+}
+
+priv fn web_svg_attribute(mut items: WebList, q: WebQuery, attr: SvgAttribute) {
+    if q.kind == "attribute" && web_accept(q, attr.name) {
+        web_add(mut items, q, attr.name, "SVG", "", attr.description, "",
+            "https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Attribute/${attr.name}")
+    } else if q.kind == "value" && web.eq_ci(attr.name, q.key) {
+        for value in attr.values {
+            if web_accept(q, value.name) {
+                web_add(mut items, q, value.name, "SVG", "", value.description, "", "")
+            }
+        }
+    }
+}
+
+priv fn web_svg(mut items: WebList, q: WebQuery) {
+    let svg = svg_data()
+    for tag in svg.tags {
+        if q.kind == "tag" {
+            if q.lang == "HTML" && tag.name != "svg" { continue }
+            if web_accept(q, tag.name) {
+                web_add(mut items, q, tag.name, "SVG", "", tag.description, "",
+                    "https://developer.mozilla.org/en-US/docs/Web/SVG/Reference/Element/${tag.name}")
+            }
+        } else if web.eq_ci(q.tag, tag.name) {
+            for name in tag.attributes {
+                for attr in svg.attributes {
+                    if attr.name == name { web_svg_attribute(mut items, q, attr) }
+                }
+            }
+        }
+    }
+    if q.kind != "tag" {
+        for attr in svg.presentation { web_svg_attribute(mut items, q, attr) }
+    }
+}
+
+priv fn web_css(mut items: WebList, q: WebQuery) {
+    if q.kind == "property" { web_rows(mut items, q, "properties", "CSS") }
+    else if q.kind == "selector" { web_rows(mut items, q, "pseudos", "CSS") }
+    else if q.kind == "rule" { web_rows(mut items, q, "rules", "CSS") }
+    else if q.kind == "tag" { web_rows(mut items, q, "tags", "HTML") }
+    else if q.kind == "value" {
+        web_rows(mut items, q, "css:${q.key}", "CSS")
+        let groups = web_block("groups:${q.key}").trim()
+        for group in groups.split(" ") {
+            web_rows(mut items, q, "extra:${group}", "CSS")
+            if group == "property" { web_rows(mut items, q, "properties", "CSS") }
+            if q.next == "unit" { web_rows(mut items, q, "units:${group}", "CSS") }
+        }
+        web_rows(mut items, q, "extra:global", "CSS")
+    }
+}
+
+priv fn web_html(mut items: WebList, q: WebQuery) {
+    if q.kind == "close" {
+        for name in q.used.split("\n") {
+            if !name.is_empty() && web_accept(q, name) {
+                web_add(mut items, q, name, q.lang, "", "", "", "")
+            }
+        }
+        return
+    }
+    if q.lang == "SVG" || q.kind == "tag" { web_svg(mut items, q) }
+    if q.kind == "tag" && q.lang != "SVG" { web_rows(mut items, q, "tags", "HTML") }
+    else if q.kind == "attribute" {
+        web_rows(mut items, q, "bindings", "blood-web")
+        if q.lang != "SVG" { web_rows(mut items, q, "attr:${q.tag}", q.lang) }
+        web_rows(mut items, q, "attr:*", q.lang)
+        if q.info { web_rows(mut items, q, "fallback", q.lang) }
+    } else if q.kind == "value" {
+        if q.key.starts_with("data-bw-") { web_rows(mut items, q, "bw:${q.key}", "blood-web") }
+        if q.lang != "SVG" { web_rows(mut items, q, "value:${q.tag}:${q.key}", q.lang) }
+        web_rows(mut items, q, "value:*:${q.key}", q.lang)
+    }
+}
+
+priv fn web_assist(mut wire: web.WireIn) -> str {
+    let q = WebQuery {
+        info: flag(mut wire), lang: read(mut wire), kind: read(mut wire),
+        tag: std.text.ascii_lower_str(read(mut wire)), key: std.text.ascii_lower_str(read(mut wire)),
+        word: std.text.ascii_lower_str(read(mut wire)), next: read(mut wire), used: read(mut wire)
+    }
+    let items = WebList { choices: [], seen: Set.new<str>(), card: "" }
+    if q.lang == "CSS" { web_css(mut items, q) } else { web_html(mut items, q) }
+    // A path's d or an arbitrary dimension has no separate vocabulary.
+    // Explain the governing attribute or property in that case.
+    if q.info && items.card.is_empty() && q.kind == "value" && !q.key.is_empty() {
+        q.word = q.key.clone()
+        if q.lang == "CSS" {
+            q.kind = "property"
+            web_css(mut items, q)
+        } else {
+            q.kind = "attribute"
+            web_html(mut items, q)
+        }
+    }
+    if q.info { return items.card.clone() }
+    std.json.encode(items.choices)
+}

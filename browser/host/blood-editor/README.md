@@ -7,7 +7,9 @@ The Blood module owns the mutable UTF-16 document, selection, grouped undo and r
 - `movement.blood` uses Blood's Unicode grapheme support for horizontal navigation. Vertical movement keeps the preferred UTF-16 column. The host uses LF line endings.
 - `search.blood` does streaming forward and backward literal search across pages. Case-insensitive search uses simple folding of individual UTF-16 code units.
 - `commands.blood` plans line comments, indentation, next occurrences and grouped deletions. `completion.blood` filters and ranks suggestions, expands templates and calculates tab stops.
-- `layout.blood` calculates visible lines, indentation and pairing. `../../engine/roles.blood` resolves scope, shadowing, parameter and field colours and interpolated expressions in the lexer module.
+- `layout.blood` computes the visible rows, fold state, gutters and clipping. `paint.blood` combines token styles with diagnostics, whitespace, search and selection spans. The DOM adapter reuses visible nodes and preserves the browser caret.
+- `../../engine/roles.blood` resolves scope, shadowing, parameter and field colours and interpolated expressions in the lexer module. The scanner records safe boundaries for incremental edits. Uncertain boundaries trigger a full scan.
+- `../blood-ui/keys.blood` routes keyboard commands and gives suggestions, search, snippets and read-only views their own precedence. Rebuild that module separately with `bash ../blood-ui/build.sh`.
 
 ## Build and test
 

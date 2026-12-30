@@ -154,6 +154,38 @@ export class BloodDocument {
   undo() { return this.#replay(0); }
   redo() { return this.#replay(1); }
 
+  // Plan the visible rows in one call. Copy the result because painting
+  // a row may grow memory or reuse the shared transfer buffer for search.
+  frame(first, end, meta, points, issues, folds) {
+    const n = meta.length + points.length + issues.length + folds.length;
+    const size = 5 + 4*(end-first+1);
+    reserve((n+size)*2);
+    const input = ptr + HEADER, output = input + 4*n;
+    const data = new Uint32Array(wasm.memory.buffer,input,n);
+    data.set(meta);
+    data.set(points,meta.length);
+    let at = meta.length + points.length;
+    for (const issue of issues) data[at++] = issue.from;
+    data.set(folds,at);
+    wasm.doc_frame(this.#handle,first,end,input,meta.length,
+      input+4*meta.length,points.length,input+4*(meta.length+points.length),issues.length,
+      input+4*at,folds.length,output,size);
+    return new Uint32Array(wasm.memory.buffer,output,size).slice();
+  }
+
+  paint(from, to, marks, highlight) {
+    const n = marks.length;
+    let size = n + 12;
+    for (;;) {
+      reserve((n + size) * 2);
+      const input = ptr + HEADER, output = input + 4*n;
+      new Uint32Array(wasm.memory.buffer,input,n).set(marks);
+      const count = wasm.doc_paint(this.#handle,from,to,input,n,highlight,output,size) >>> 0;
+      if (count <= size) return new Uint32Array(wasm.memory.buffer,output,count).slice();
+      size = count;
+    }
+  }
+
   snippet(template, from, indent) {
     check(from, this.length);
     let units = 256, count = 32;
