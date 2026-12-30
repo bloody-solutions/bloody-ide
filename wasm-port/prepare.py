@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys, shutil
 from debug import instrument, map_sources, once
+from mount import mount_std, vm_link
 from test_entry import adapt_tests, case_plan, PROP_META
 here = Path(__file__).parent.resolve()
 up = Path(sys.argv[1]).resolve()
@@ -41,9 +42,13 @@ h=h.replace(anchor, """if f.why is blood.drive.Why.Rejected { diags } && diags.l
                     """+anchor)
 h=h.replace("blood.drive.CloseFault, NotFound", "blood.drive.WebIssue, blood.drive.CloseFault, NotFound")
 shutil.copyfile(here/'web_issues.blood',tree/'compiler/drive/web_issues.blood')
-(tree/'compiler/check/web_host.blood').write_text(case_plan(map_sources(h)) + (here/'web_cases.blood').read_text())
+shutil.copyfile(here/'web_std.blood',tree/'compiler/drive/web_std.blood')
+(tree/'compiler/check/web_host.blood').write_text(mount_std(case_plan(map_sources(h))) + (here/'web_cases.blood').read_text())
+vm_link(up, tree)
 d=portion('drive/defer_e2e_tests.blood','namespace blood.drive;', 'priv fn dfr_run_entry')
 d+= 'pub '+portion('drive/query_v2_tests.blood','fn evidence_request()', '\ntest "')
+d=once(d, 'blood.link.UnitFaults.Refuse, .Require, prog.nominal_keys',
+       'blood.link.UnitFaults.Refuse, .OmitImplicit, prog.nominal_keys')
 (tree/'compiler/drive/web_host.blood').write_text(adapt_tests(d + PROP_META).replace('link_test_main','web_link_main').replace('evidence_request()', 'web_request()'))
 (tree/'compiler/eval/web_host.blood').write_text('''namespace blood.eval
 pub fn web_entry(m: compiler.BirModule) -> u32 fails { Gap } { eval_module_entry(m)? }

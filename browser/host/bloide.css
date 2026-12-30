@@ -1167,8 +1167,13 @@ input[type='checkbox'] {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
+  container-type: size;
+  overflow: auto;
   gap: 8px;
+}
+#empty > * {
+  flex: none;
 }
 #empty .brand {
   margin-bottom: 16px;
@@ -1176,6 +1181,12 @@ input[type='checkbox'] {
 #empty button {
   padding: 7px 15px;
   color: var(--sub);
+}
+/* Leave room for all three actions when the terminal is expanded. */
+@container (height < 150px) {
+  #empty .brand {
+    display: none;
+  }
 }
 @media (max-width: 1120px) {
   #quick {

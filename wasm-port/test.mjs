@@ -1,19 +1,32 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { invokeBlood, printReply, projectSources, readsInput } from '../browser/host/compiler.js';
+import { invokeBlood, printReply, standardLibrary, projectSources, readsInput } from '../browser/host/compiler.js';
 
 const path = process.argv[2] || '.build/port/blood.wasm';
 const bytes = fs.readFileSync(path);
 const mod = await WebAssembly.compile(path.endsWith('.gz') ? gunzipSync(bytes) : bytes);
 assert.deepEqual(WebAssembly.Module.imports(mod), []);
 const read = (file) => fs.readFileSync(new URL(file, import.meta.url), 'utf8');
-const lib = ['core', 'std', 'host', 'rt', 'tape'].map((name) => read('./guest/' + name + '.blood')).join('\0');
+const lib = standardLibrary(mod);
 const run = (text, check = false, entry = 'app.main') => invokeBlood(mod, text, entry, check, lib);
 const app = 'namespace app\n';
 const simple = app + 'fn main() -> u64 { 40u64 + 2u64 }';
 assert.equal(run(simple), 'value:42');
 assert.equal(run(simple, true), 'checked');
+// Reject damaged sections before resolving any user code. No fallback library.
+assert.match(invokeBlood(mod, simple, 'app.main', false, lib.subarray(0, 3)), /^gap:truncated/);
+assert.match(invokeBlood(mod, simple, 'app.main', false, lib.subarray(0, -1)), /^gap:invalid/);
+const libraryCalls = app + `fn main() -> str {
+    let count = std.num.parse_u64("42") ?? 0u64
+    let m = Map.new<str, u64>()
+    m.insert("books", count)
+    let value = m.get_cloned("books") ?? 0u64
+    let bytes = std.enc.hex_str("Blood")
+    std.text.join(["books", std.json.encode(value), bytes], ":")
+}`;
+assert.equal(run(libraryCalls, true), 'checked');
+assert.equal(run(libraryCalls), 'text:books:42:426c6f6f64');
 function mismatch(source, entry, owner, unit, expected, found, text, check = true) {
   const raw = run(source, check, entry);
   const prefix = 'error:' + owner + ': type_mismatch ';

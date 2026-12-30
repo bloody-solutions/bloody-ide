@@ -6,20 +6,29 @@ import { applicationSource, isSource } from './source-path.js';
 const encode = new TextEncoder();
 const decode = new TextDecoder('utf-8', { fatal: true });
 
+// Read exactly the immutable, build-time library for this compiler. Never
+// accept standard-library definitions or package metadata from the project.
+export function standardLibrary(mod) {
+  const sections = WebAssembly.Module.customSections(mod, 'bloide.std.v1');
+  if (sections.length !== 1 || !sections[0].byteLength)
+    throw Error('Blood WASM is missing its matching standard library.');
+  return new Uint8Array(sections[0]);
+}
+
 export function instantiateCompiler(mod) {
   const instance = new WebAssembly.Instance(mod, {});
   instance.exports.__wasm_call_ctors?.();
   return instance;
 }
 
-export function invokeBlood(mod, text, entry, check = false, library = '') {
+export function invokeBlood(mod, text, entry, check = false, library = standardLibrary(mod)) {
   return compilerSession(mod).start(text, entry, check ? 1 : 0, library);
 }
 
 export function compilerSession(mod) {
   const wasm = instantiateCompiler(mod).exports;
   function put(value) {
-    const bytes = encode.encode(value);
+    const bytes = value instanceof Uint8Array ? value : encode.encode(value);
     const ptr = wasm.blood_alloc(Math.max(bytes.length, 1), 16) >>> 0;
     if (!ptr) throw Error('Blood WASM ran out of memory.');
     new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
@@ -63,7 +72,7 @@ export async function loadCompiler(url) {
 }
 
 // Select local source units. Only the trusted build, never a project file,
-// supplies library text for the compiler's separate .Std package.
+// supplies the sealed image for the compiler's separate .Std package.
 export function projectSources(files, entry, includeTests = false) {
   const accept = includeTests ? isSource : applicationSource;
   const units = files.filter(({ path }) => accept(path));

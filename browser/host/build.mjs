@@ -25,8 +25,7 @@ const readProject = (dir) =>
 const wasm = compressed('../bloide.wasm');
 const parser = fs.existsSync('../../parser/parse.wasm') ? compressed('../../parser/parse.wasm') : '';
 const target = process.env.BLOIDE_TARGET ?? '../../Bloide.html';
-let compiler = '',
-  guest = '';
+let compiler = '';
 if (process.env.BLOIDE_COMPILER) {
   const raw = fs.readFileSync(process.env.BLOIDE_COMPILER);
   const mod = await WebAssembly.compile(raw);
@@ -37,6 +36,8 @@ if (process.env.BLOIDE_COMPILER) {
     )
   )
     throw Error('Expected the self-contained Bloide port of Blood');
+  if (WebAssembly.Module.customSections(mod, 'bloide.std.v1').length !== 1)
+    throw Error('Rebuild Blood WASM with the sealed standard library');
   const packed = gzipSync(raw, { level: 9 });
   if (process.env.BLOIDE_INLINE === '1') {
     compiler = 'data:application/gzip;base64,' + packed.toString('base64');
@@ -45,19 +46,12 @@ if (process.env.BLOIDE_COMPILER) {
       'blood-0.0.26-' + createHash('sha256').update(raw).digest('hex').slice(0, 12) + '.wasm.gz';
     fs.writeFileSync(path.join(path.dirname(target), compiler), packed);
   }
-  guest = ['core', 'std', 'host', 'rt']
-    .map((name) => read('../../wasm-port/guest/' + name + '.blood'))
-    .join('\0');
   console.log('Blood WASM', raw.length, 'bytes,', packed.length, 'gzip');
 }
 const worker = await build({
   entryPoints: ['worker.js'],
   bundle: true,
   format: 'iife',
-  define: {
-    GUEST_STD: JSON.stringify(guest),
-    GUEST_TAPE: JSON.stringify(guest ? '\0' + read('../../wasm-port/guest/tape.blood') : ''),
-  },
   target: 'es2022',
   write: false,
   minify: true,

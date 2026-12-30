@@ -1,0 +1,80 @@
+namespace blood.drive
+
+// Each of the four sealed inputs has a little-endian u32 byte count.
+// Paths are fixed by the compiler, never provided by the project.
+priv fn web_std_span(bytes: [u8], mut at: u64) -> (u64, u64) fails { blood.eval.Gap } {
+    if at > bytes.len || bytes.len - at < 4u64 {
+        fail blood.eval.Gap { what: "truncated Blood standard library header" }
+    }
+    let size = std.bytes.load_u32_le(bytes, at).to_u64()
+    let start = at + 4u64
+    if size == 0 || size > 67108864u64 || size > bytes.len - start {
+        fail blood.eval.Gap { what: "invalid Blood standard library section" }
+    }
+    at = start + size
+    (start, at)
+}
+
+/// Mount the compiler's immutable K2 prefix on a fresh simulated disk. Only
+/// application sources enter the binder. The VM needs no native archives,
+/// proof cache, source maps or checkout catalog for the mounted library.
+pub fn web_std(
+    mut owner: blood.store_v2.Session, library: [u8],
+    delta: blood.ingest.IngestDelta, names: Map<blood.PackageId, str>,
+    mut registry: Vec<V2Decl>, mut sites: ImportSites,
+) -> Vec<blood.PkgMeta> needs { std.sys.Fs, std.sys.Process } fails { blood.eval.Gap, ImportFault } {
+    let at = 0u64
+    let (m0, m1) = web_std_span(library, mut at)?
+    let (g0, g1) = web_std_span(library, mut at)?
+    let (b0, b1) = web_std_span(library, mut at)?
+    let (n0, n1) = web_std_span(library, mut at)?
+    if at != library.len || m1 - m0 > 1048576u64 {
+        fail blood.eval.Gap { what: "invalid Blood standard library bundle" }
+    }
+    let m = blood.store_v2.open_envelope<K2StdManifest>("blood.drive.std-sysroot.v6", library[m0..m1])
+        ?? fail blood.eval.Gap { what: "invalid Blood sysroot manifest" }
+    if !k2_manifest_ok(m, m.image) {
+        fail blood.eval.Gap { what: "incompatible Blood sysroot" }
+    }
+    let genesis = try {
+        std.sys.Fs.make_dir_all("/library")?
+        std.sys.Fs.write("/library/genesis.k2", library[g0..g1].to_vec())?
+        std.sys.Fs.write("/library/backing.pack", library[b0..b1].to_vec())?
+        blood.store_v2.StdGenesis.open_lazy("/library", m.row_key, blood.query.LIBRARY_WRITER)?
+    } catch {
+        _ => fail blood.eval.Gap { what: "cannot mount Blood standard library" }
+    }
+    if genesis.catalog() != m.catalog || blood_core.digest(STD_NAMES_DOMAIN, library[n0..n1]) != m.catalog {
+        fail blood.eval.Gap { what: "Blood standard library names do not match the sysroot" }
+    }
+    let table = blood_core.unpacked_within<StdNames>(library[n0..n1], 67108864u64)
+        ?? fail blood.eval.Gap { what: "invalid Blood standard library names" }
+    let batch = qv2_capture_copy(delta)
+    let packages = names.clone()
+    for pkg in m.packages {
+        batch.pkgs.push(pkg.clone())
+        packages.insert(pkg.id, pkg.root.clone())
+    }
+    let index = blood.query.MethodIndex { library: move table.methods }
+    let edits = import_query_batch(mut owner, QueryStd {}, batch, .WhenClean, [], 1, packages,
+        mut registry, mut sites, mut index, .Some(move table.names))?
+    sites.library.catalog = .Some(move table.summary)
+    let _ = blood.query.ingest_mounted(mut owner, move edits, .Some(move genesis))
+        ?? fail blood.eval.Gap { what: "cannot mount application over Blood standard library" }
+    move m.packages
+}
+
+pub struct WebBinding { pub id: blood_core.DefId, pub name: blood_core.DefName }
+
+/// Resolve just the user declarations. Walking the entire K2 catalog here
+/// would force the lazy mount to read every standard-library binding.
+pub fn web_catalog(mut owner: blood.store_v2.Session, registry: Vec<V2Decl>) -> Vec<WebBinding>
+needs { std.sys.Fs } fails { blood.eval.Gap } {
+    let rows = Vec.with_capacity<WebBinding>(registry.len())
+    for decl in registry {
+        let id = qv2_id(mut owner, decl.name)
+            ?? fail blood.eval.Gap { what: "cannot resolve application declaration" }
+        rows.push(WebBinding { id, name: decl.name.clone() })
+    }
+    move rows
+}

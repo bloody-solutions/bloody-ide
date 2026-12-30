@@ -14,11 +14,11 @@ priv struct WebCases {
     limit: u64
 }
 
-pub fn web_cases(std_files: Vec<(str, str)>, source: str, entry: str, caps: u32) -> str fails { blood.drive.WebIssue, blood.drive.CloseFault, NotFound, blood.Unsupported, blood.Rejected, blood.eval.Gap } {
+pub fn web_cases(library: [u8], source: str, entry: str, caps: u32) -> str fails { blood.drive.WebIssue, blood.drive.CloseFault, NotFound, blood.Unsupported, blood.Rejected, blood.eval.Gap } {
     let debug = blood.eval.web_debug(false)
     let prep = provide { std.sim.SimDisk } {
         provide { std.sys.SimFs, std.sys.Process.Test } {
-            web_k2_prepare_in(std_files, source, entry, mut debug, caps, true)?
+            web_k2_prepare_in(library, source, entry, mut debug, caps, true)?
         }
     }
     let closed = web_k2_close(mut prep.k2.answers, prep.link)?

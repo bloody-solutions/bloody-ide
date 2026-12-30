@@ -4,7 +4,7 @@
 
 ## Build and test
 
-Run these commands from `projects/bloide` on Linux with Node.js 24, npm, Python 3.10+, Bash, gzip and sha256sum. The repository includes the Blood 0.0.26 WebAssembly compiler, parser, lexer and standard library catalogue. You can build the web editor without a native Blood installation.
+Run these commands from `projects/bloide` on Linux with Node.js 24, npm, Python 3.10+, Bash, gzip and sha256sum. The repository includes the Blood 0.0.26 WebAssembly compiler, parser, lexer, standard library and reference catalogue. The build reassembles the compiler and its sealed library components from `wasm-port/prebuilt/` and verifies the module before use. You can build the web editor without a native Blood installation.
 
 ```sh
 npm ci --prefix browser/host --ignore-scripts
@@ -83,7 +83,7 @@ prop "positive" (x: u8) where x > 0u8 {
 - A parameterised `test` starts with a `u64` seed. Blood runs seeds 0 through 7. Other inputs can be integers, booleans, fixed byte arrays and an optional final `mut t: std.Tape`.
 - A `prop` uses Blood's generator and shrinker. The first attempt uses all-zero draws. Further attempts use the declared seed or a deterministic seed derived from the name. The default is 100 accepted trials. A `where` guard filters inputs. Exhausting the rejection budget fails the property.
 - On failure the terminal shows the seed and original replay token when available. If Blood finds a smaller failing input it also shows a reduced token. For command-line replay use `blood test --replay '<token>' --engine vm` in the same project.
-- The browser provides draws for integers, booleans, strings, `Option` and `Vec`. Custom types can implement `std.Draw` and `std.Show`. Generators requiring the full standard library or host services still need native Blood.
+- The browser provides draws for integers, booleans, strings, `Option` and `Vec`. Custom types can implement `std.Draw` and `std.Show`. Generators requiring host services still need native Blood.
 
 **Debug** compiles the program once, then suspends the VM at source locations. Press F5 to start or continue, F10 to step over, F11 to step into and Shift+F11 to step out. Without breakpoints the VM stops at the first executable line. Selecting a stack frame shows its live values. Compiler-generated instructions may share a line or have no source location. The inspector shows bounded previews of available slots and direct fields, including the active enum variant.
 
@@ -105,9 +105,13 @@ While paused, hover a local, parameter or field to inspect its value in the sele
 
 ## Scope of the port
 
-The editor passes local application sources as separate units in a single package. It honours the root manifest's entry name or looks for a zero-argument `main`. Keep test files under `tests/` or use the `_tests.blood` or `_spec.blood` suffix. External dependencies, full workspace configuration, native FFI, OS services and the complete standard library need native Blood. The small guest library in `wasm-port/guest` includes common scalar and text operations and terminal output. The reference browser still describes the full standard library. Unsupported calls can report `unbound_name`.
+The editor passes local application sources as separate units in a single package. It honours the root manifest's entry name or looks for a zero-argument `main`. Keep test files under `tests/` or use the `_tests.blood` or `_spec.blood` suffix. Run, Check, Debug and Run tests share the Blood 0.0.26 standard library. The compiler download includes the sealed library image, so no additional endpoint or package installation is needed. The standalone HTML also contains this image.
 
-The official compiler builds and links Blood intermediate representation in memory and its VM executes the resulting program. Only the compiler and VM themselves are prebuilt as WebAssembly. `wasm-port/prepare.py` adapts Blood's in-memory K2 test entry points to the production compiler. The simulated disk has no host files or descriptors. `debug.py` retains compiler source maps by unit id and exposes a yield point in the VM dispatch loop. The debugger keeps a session handle in the worker, including the live stack, heap and remaining step budget. It needs no shared memory or cross-origin isolation. `output.patch` adds terminal capture and keeps the property generator's tape alive across VM calls. `web_cases.blood` runs the compiler's selected-test dispatcher and reports its verdict. The guest runtime signatures come from Blood's own compiler fixtures. In-memory string and buffer operations use the VM. These declarations are for the guest VM only.
+`browser_std.py` prepares all 388 production Blood units from the upstream `std` package. Two units have browser adaptations. `sys/host.blood` sends standard output and errors to the terminal. `gen.blood` keeps generator state in the isolated VM heap. Blood builds a separate standard library store for this guest. `embed_std.py` packs its manifest, genesis, backing store and name table into the `bloide.std.v1` custom section. `web_std.blood` mounts that image in a fresh simulated filesystem and loads definitions as the compiler needs them. Project files stay in the untrusted application package.
+
+The library includes APIs with platform requirements. The browser VM has no native FFI, host filesystem, sockets or process access. An operation that needs them can fail at compile or execution time. Use native Blood for those operations, external packages or full workspace configuration. Interactive console input still selects the separate subset interpreter.
+
+The official compiler builds and links Blood intermediate representation in memory and its VM executes the resulting program. The compiler and VM are prebuilt as WebAssembly. `wasm-port/prepare.py` adapts Blood's in-memory K2 test entry points to the production compiler. The simulated disk has no host files or descriptors. The query runs in read-only mode. The VM uses Blood's `OmitImplicit` link policy to avoid compiling native runtime roots and the native test wrapper for each edit. Explicit calls and task-box requirements still go through the linker. `debug.py` retains compiler source maps by unit id and exposes a yield point in the VM dispatch loop. The debugger keeps a session handle in the worker, including the live stack, heap and remaining step budget. It needs no shared memory or cross-origin isolation. `output.patch` adds terminal capture and keeps the property generator's tape alive across VM calls. `web_cases.blood` runs the compiler's selected-test dispatcher and reports its verdict.
 
 Each job accepts up to 256 user files and 1.5 million UTF-16 code units in aggregate. The VM has a two-million-step budget per execution or trial, a combined 1 MiB output limit and a 60-second worker timeout for compilation and execution. Debug output is delivered at each pause and on completion. Time spent inspecting a paused program does not count towards the worker timeout. Native features and large builds may exceed these limits.
 
@@ -128,7 +132,7 @@ To produce a single HTML file that even works from disk with no network, use the
 
 ```sh
 mkdir -p .build
-gzip -dc wasm-port/blood-0.0.26-45c89d9b941e.wasm.gz > .build/offline.wasm
+bash pages/compiler.sh .build/offline.wasm
 (cd browser/host && BLOIDE_INLINE=1 BLOIDE_COMPILER=../../.build/offline.wasm node build.mjs)
 ```
 

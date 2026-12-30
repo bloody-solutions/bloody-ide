@@ -31,6 +31,14 @@
     <div id="tabrow"><div id="tabs"></div><div id="tabTools"></div></div>
     <div id="crumbs"></div>
     <section id="surface"><div id="flight" aria-hidden="true"><i></i><i></i></div><div id="editor"></div><div id="minimap"><canvas></canvas><div id="window"></div></div></section>
+    <div id="empty" hidden>
+      <div class="citadel" aria-hidden="true">
+        <i class="bat"></i><i class="bat"></i><i class="bat"></i>
+        <i class="flame"></i><i class="flame"></i><i class="flame"></i><i class="flame"></i>
+      </div>
+      <div class="brand"></div>
+      <button data-act="new">New file</button><button data-act="open">Open file</button><button data-act="quick">Go to file</button>
+    </div>
     <div id="problems" hidden></div>
     <section id="terminal" hidden aria-label="Terminal and debugger">
       <div id="split-output" role="separator" aria-label="Resize terminal" aria-orientation="horizontal"></div>
@@ -49,14 +57,6 @@
         <div id="inspector" hidden></div>
       </div>
     </section>
-    <div id="empty" hidden>
-      <div class="citadel" aria-hidden="true">
-        <i class="bat"></i><i class="bat"></i><i class="bat"></i>
-        <i class="flame"></i><i class="flame"></i><i class="flame"></i><i class="flame"></i>
-      </div>
-      <div class="brand"></div>
-      <button data-act="new">New file</button><button data-act="open">Open file</button><button data-act="quick">Go to file</button>
-    </div>
   </main>
 </div>
 <footer><div id="status"></div><div id="location"></div></footer>

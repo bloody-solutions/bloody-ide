@@ -4,7 +4,7 @@ import { execute, parseProject } from './offline.js';
 import { debugBlood } from './wasm-debug.js';
 import { runBloodTests } from './wasm-tests.js';
 import { compileWasm } from './to-wasm.js';
-import { loadCompiler, invokeBlood, printReply, projectSources, readsInput } from './compiler.js';
+import { standardLibrary, loadCompiler, invokeBlood, printReply, projectSources, readsInput } from './compiler.js';
 let waiting = null,
   started = false,
   written = 0,
@@ -94,10 +94,7 @@ async function run(data) {
       postMessage({ type: 'compiler', module: mod });
     } catch {}
   }
-  // Keep the property library out of the usual edit/check loop. An inline
-  // property still needs its resolver hooks when compiling the main entry.
-  const library = GUEST_STD + (mode === 'test' || /\b(?:prop|Tape|Draw|Gen)\b/.test(input.source)
-    ? GUEST_TAPE : '');
+  const library = standardLibrary(mod);
   if (mode === 'test') {
     engine('Blood WASM', 'Blood 0.0.26 · tests', 'Testing');
     return runBloodTests(data, host, mod, library);

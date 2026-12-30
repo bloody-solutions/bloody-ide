@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { projectSources } from './compiler.js';
+import { standardLibrary, projectSources } from './compiler.js';
 import { debugBlood } from './wasm-debug.js';
 
 const port = new URL('../../wasm-port/', import.meta.url);
@@ -9,9 +9,7 @@ const packaged = readdirSync(port).find((p) => /^blood-.*\.wasm\.gz$/.test(p));
 const file = process.argv[2] || new URL(packaged || '../.build/port/blood.wasm', port);
 const data = readFileSync(file);
 const mod = await WebAssembly.compile(String(file).endsWith('.gz') ? gunzipSync(data) : data);
-const lib = ['core', 'std', 'host', 'rt']
-  .map((name) => readFileSync(new URL('guest/' + name + '.blood', port), 'utf8'))
-  .join('\0');
+const lib = standardLibrary(mod);
 
 const main = 'src/main.blood';
 const helper = 'src/helper.blood';

@@ -3,17 +3,10 @@ namespace bloide_wasm
 @export("bloide_root")
 pub fn root() -> u8 { 1u8 }
 
-priv fn run(source: str, entry: str, mode: u32, library: str) -> str fails { blood.drive.WebIssue, blood.drive.CloseFault, NotFound, blood.Unsupported, blood.Rejected, blood.eval.Gap, blood.eval.Trap } {
-    let std_files: Vec<(str, str)> = []
-    if library.len() != 0 {
-        let units = library.split("\0")
-        for i in 0..units.len() {
-            std_files.push(("guest$i.blood", units[i].clone()))
-        }
-    }
-    if mode == 3 { return blood.check.web_cases(std_files, source, entry, blood.Cap.Stdio.bit())? }
+priv fn run(source: str, entry: str, mode: u32, library: [u8]) -> str fails { blood.drive.WebIssue, blood.drive.CloseFault, NotFound, blood.Unsupported, blood.Rejected, blood.eval.Gap, blood.eval.Trap } {
+    if mode == 3 { return blood.check.web_cases(library, source, entry, blood.Cap.Stdio.bit())? }
     let debug = blood.eval.web_debug(mode == 2)
-    let m = blood.check.web_k2_link(std_files, source, entry, mut debug, blood.Cap.Stdio.bit())?
+    let m = blood.check.web_k2_link(library, source, entry, mut debug, blood.Cap.Stdio.bit())?
     if mode == 1 { return "checked" }
     let heap = blood.eval.heap_new()
     let opts = blood.eval.EvalRun {
@@ -64,7 +57,7 @@ priv fn message(diag: blood.Diag) -> str {
     code
 }
 
-priv fn report(source: str, entry: str, mode: u32, library: str) -> str {
+priv fn report(source: str, entry: str, mode: u32, library: [u8]) -> str {
     try { run(source, entry, mode, library)? } catch {
         blood.drive.WebIssue { item, code, detail } => "error:$item: $code $detail"
         blood.drive.CloseFault.Check { fault } => match fault.why {
@@ -93,8 +86,7 @@ priv fn report(source: str, entry: str, mode: u32, library: str) -> str {
 pub fn web_run(bytes: [u8], name: [u8], mode: u32, mut out: [u8], lib: [u8]) -> u32 {
     let source = std.text.from_utf8_slice(bytes) ?? { return 0 }
     let entry = std.text.from_utf8_slice(name) ?? { return 0 }
-    let library = std.text.from_utf8_slice(lib) ?? { return 0 }
-    let reply = report(source, entry, mode, library)
+    let reply = report(source, entry, mode, lib)
     if reply.len() > out.len() { return 0 }
     for i in 0..reply.len() { out[i] = reply.byte(i) }
     reply.len().to_u32()

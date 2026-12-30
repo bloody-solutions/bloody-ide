@@ -445,12 +445,9 @@ body[data-colour='blood dracula'] {
   /* Welcome scene. Scale from the actual free editor area, including with
      the terminal open. Only panel artwork uses the large embedded texture. */
   & #empty {
-    container-type: size;
-    overflow: auto;
     position: relative;
     background: black;
     gap: 0;
-    justify-content: safe center;
   }
   & #empty .citadel {
     --landscape: url('data:image/webp;base64,%CITADEL%');
@@ -458,7 +455,6 @@ body[data-colour='blood dracula'] {
     position: relative;
     container-type: size;
     overflow: clip;
-    flex: none;
     width: min(1120px, 100cqw, 145cqh);
     aspect-ratio: 1942 / 809;
     margin-bottom: max(-104px, -9cqw, -13cqh);
@@ -467,7 +463,6 @@ body[data-colour='blood dracula'] {
   }
   & #empty .brand {
     position: relative;
-    flex: none;
     font-size: clamp(42px, min(9.5cqw, 11cqh), 82px);
     line-height: 1.15;
     gap: 0.16em;
@@ -492,7 +487,6 @@ body[data-colour='blood dracula'] {
     transform: scaleX(-1);
   }
   & #empty button {
-    flex: none;
     display: grid;
     grid-template-columns: 24px minmax(0, 1fr) auto;
     text-align: left;
@@ -685,14 +679,22 @@ body[data-colour='blood dracula'] {
     width: 25px;
   }
 }
-@container (height < 350px) {
-  body[data-colour='blood dracula'] #empty .citadel,
+@container (height < 375px) {
+  body[data-colour='blood dracula'] #empty .citadel {
+    width: min(100cqw, 110cqh);
+    margin-bottom: max(-9cqw, -10cqh);
+  }
   body[data-colour='blood dracula'] #empty::after {
     display: none;
   }
   body[data-colour='blood dracula'] #empty .brand {
     font-size: 34px;
     margin: 4px 0;
+  }
+}
+@container (height < 250px) {
+  body[data-colour='blood dracula'] #empty .citadel {
+    display: none;
   }
 }
 @container (width < 265px) {
