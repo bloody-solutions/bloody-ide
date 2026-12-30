@@ -283,7 +283,7 @@ function toast(message) {
   $('#toast').hidden = false;
   toastTimer = setTimeout(() => ($('#toast').hidden = true), 2600);
 }
-function persist() {
+function persist(manual = false) {
   clearTimeout(timer);
   try {
     localStorage.setItem(
@@ -307,11 +307,13 @@ function persist() {
     );
     storage = true;
   } catch {
-    if (storage) toast('Local storage full. Export the project to keep your work.');
+    if (storage || manual)
+      toast('Browser storage is full or unavailable. Export the project to keep your work.');
     storage = false;
   }
   dirtyStorage = false;
   storageNote();
+  return storage;
 }
 function later() {
   clearTimeout(timer);
@@ -1471,13 +1473,13 @@ function help() {
     ['Select next match', 'Ctrl D'],
     ['Indent / outdent', 'Tab / Shift Tab'],
     ['Move line', 'Alt ↑ / ↓'],
-    ['Save a copy', 'Ctrl S'],
+    ['Save locally', 'Ctrl S'],
   ];
   dialog(
     'Bloide for Blood',
     '<p>Bloide checks syntax as you type. Blood WASM checks types automatically after a short pause, without running your code. Press F8 to go to the next issue.</p><div class="keys">' +
       rows.map(([t, s]) => '<div>' + t + '<kbd>' + shortcut(s) + '</kbd></div>').join('') +
-      '</div><p>Edits stay in this browser when local storage is available. Save downloads a copy. Export project keeps all files together.</p><button class="link" data-act="licences">Open-source licences</button>',
+      '</div><p>Save keeps your edits in this browser. Use Download file for a copy on disk or Export project as ZIP for all files.</p><button class="link" data-act="licences">Open-source licences</button>',
   );
 }
 const parentDir = (p) => p.substring(0, p.lastIndexOf('/'));
@@ -1643,7 +1645,7 @@ function formatDocument(quiet = false, selection = false) {
   const analysis = currentAnalysis();
   if (!analysis || analysis.limit) {
     if (!quiet) toast(analysis ? 'File too large to format' : 'Open a Blood file to format it');
-    return;
+    return 'skipped';
   }
   const ranges = selection ? view.state.selection.ranges.filter((r) => !r.empty) : null;
   if (selection && !ranges.length) return toast('Select some code to format');
@@ -1653,7 +1655,7 @@ function formatDocument(quiet = false, selection = false) {
       toast(
         changes ? 'No formatting changes' : 'Could not safely format this file. Check its syntax.',
       );
-    return;
+    return changes ? 'unchanged' : 'skipped';
   }
   E.hidePopups(view);
   view.dispatch({
@@ -1662,6 +1664,7 @@ function formatDocument(quiet = false, selection = false) {
     userEvent: 'input.format',
   });
   if (!quiet) toast(selection ? 'Formatted selection' : 'Formatted ' + base(current.path));
+  return 'changed';
 }
 async function formatProject() {
   const snapshot = files
@@ -1706,16 +1709,22 @@ async function formatProject() {
       (skipped ? ' · ' + skipped + ' skipped' : ''),
   );
 }
-function save(f = current) {
-  if (!f) {
-    toast('Open a file to save it');
+function save() {
+  const format = current && prefs.formatOnSave && E.isBlood(current.path) && formatDocument(true);
+  const dirty = current?.dirty;
+  if (current) current.dirty = false;
+  if (!persist(true)) {
+    if (current) current.dirty = dirty;
     return;
   }
-  if (prefs.formatOnSave && f === current && E.isBlood(f.path)) formatDocument(true);
-  download(base(f.path), contents(f), 'text/plain;charset=utf-8');
-  f.dirty = false;
   renderTabs();
-  persist();
+  if (format === 'changed') toast('Formatted and saved locally');
+  else if (format === 'skipped') toast('Saved locally without formatting');
+  else toast('Saved locally');
+}
+function downloadFile(f) {
+  if (!f) return toast('Open a file to download it');
+  download(base(f.path), contents(f), 'text/plain;charset=utf-8');
   toast('Downloading ' + base(f.path));
 }
 function archive(dir = '') {
@@ -1830,7 +1839,8 @@ window.addEventListener(
 );
 
 const saveOptions = [
-  ['save', 'Download file', 'Ctrl S', 'Download'],
+  ['save', 'Save locally', 'Ctrl S', 'Save'],
+  ['downloadFile', 'Download file', '', 'Download'],
   ['archive', 'Export project as ZIP', '', 'Archive'],
 ];
 const fileMenu = [
@@ -2029,6 +2039,7 @@ const actions = {
     save();
     view?.focus();
   },
+  downloadFile: () => downloadFile(current),
   archive: () => archive(),
   new: () => changeFile(),
   newFolder: () => changeFolder(''),
@@ -2178,7 +2189,7 @@ function workspaceMenu(target) {
     }
     add('renameOne', 'Rename', 'Pencil', () => changeFile(f, parentDir(path)));
     copyPath(path);
-    add('downloadOne', 'Download', 'Download', () => save(f));
+    add('downloadOne', 'Download', 'Download', () => downloadFile(f));
     if (!tab) {
       separator();
       add('remove', 'Remove from workspace', 'Trash2', () => removeItem(f));
@@ -2294,8 +2305,11 @@ document.addEventListener('click', (e) => {
 window.addEventListener(
   'keydown',
   (e) => {
-    if (modal.open) return;
     const commandKey = e.ctrlKey || e.metaKey;
+    if (modal.open) {
+      if (commandKey && e.key.toLowerCase() === 's') e.preventDefault();
+      return;
+    }
     if (e.altKey && e.code === 'KeyF' && e.shiftKey !== commandKey && view?.hasFocus) {
       e.preventDefault();
       e.stopPropagation();

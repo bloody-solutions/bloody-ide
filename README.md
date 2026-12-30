@@ -42,7 +42,9 @@ Click inside the code and hold **Ctrl** while scrolling down to enlarge the text
 
 Use **Edit** or right-click the code to format the **selection** (Ctrl+Alt+F), **document** (Shift+Alt+F) or **project**. Project formatting includes unopened Blood files and skips malformed files. One undo reverses the whole operation. Bloide's formatter uses your indent size and keeps comments and string contents intact.
 
-Saving the active Blood file formats it by default. Turn off **Format on save** in Editor settings for manual formatting only. Background autosave never reformats your work.
+**Save** (Ctrl+S or Command+S) immediately saves the workspace in this browser and formats the active Blood file by default. Turn off **Format on save** in Editor settings for manual formatting only. Background autosave never reformats your work.
+
+For a copy on disk, open the arrow beside **Save** and choose **Download file** or **Export project as ZIP**. These commands export the current contents without formatting them. If browser storage is full or unavailable, export before closing the tab.
 
 ### Generic functions and Option
 

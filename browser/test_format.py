@@ -48,10 +48,20 @@ def exercise(page):
     key.press("Control+z")
     assert lines.all_text_contents() == source
 
-    # A normal save formats the buffer and the downloaded copy together.
-    with page.expect_download() as downloaded:
-        key.press("Control+s")
-    assert downloaded.value.path().read_text() == "\n".join(formatted)
+    # Save immediately flushes the formatted document to the browser.
+    downloads = []
+    page.on("download", lambda file: downloads.append(file.suggested_filename))
+
+    def saved_text():
+        project = page.evaluate("JSON.parse(localStorage.getItem('bloide.project.1'))")
+        active = next(f for f in project["files"] if f["path"] == project["active"])
+        assert not active["dirty"]
+        return active["text"]
+
+    key.press("Control+s")
+    assert saved_text() == "\n".join(formatted)
+    expect(page.locator("#toast")).to_have_text("Formatted and saved locally")
+    expect(page.locator("#tabs .active.dirty")).to_have_count(0)
     assert lines.all_text_contents() == formatted
     key.press("Control+z")
     assert lines.all_text_contents() == source
@@ -60,9 +70,15 @@ def exercise(page):
     page.select_option('select[data-pref="indent"]', '2')
     page.click('#modal [data-act="dismiss"]')
     editor.focus()
+    key.press("Meta+s")
+    assert saved_text() == "\n".join(source)
+    expect(page.locator("#toast")).to_have_text("Saved locally")
+    assert not downloads
+    page.click('[data-act="saveOptions"]')
     with page.expect_download() as raw:
-        key.press("Control+s")
+        page.click('#pop [data-act="downloadFile"]')
     assert raw.value.path().read_text() == "\n".join(source)
+    assert downloads == ["main.blood"]
     page.click('#menubar [data-act="Edit"]')
     page.click('#pop [data-act="format"]')
     assert "  " + assignment in lines.all_text_contents()
@@ -76,6 +92,22 @@ def exercise(page):
     assert lines.all_text_contents() == broken
     expect(status).to_have_text("1 issue")
     expect(editor.locator(".cm-lintRange-error").first).to_be_visible()
+    page.click('[data-act="settings"]')
+    page.check('[data-pref="formatOnSave"]')
+    page.click('#modal [data-act="dismiss"]')
+    page.click('.savegroup [data-act="save"]')
+    expect(page.locator("#toast")).to_have_text("Saved locally without formatting")
+    assert saved_text() == "\n".join(broken)
+
+    # Storage errors must not mark the file as saved or force a download.
+    page.evaluate("() => { Storage.prototype.setItem = () => { throw new Error('Storage full') } }")
+    replace(source)
+    key.press("Control+s")
+    expect(page.locator("#local")).to_have_text("Session only")
+    expect(page.locator("#toast")).to_contain_text("Export the project")
+    expect(page.locator("#tabs .active.dirty")).to_have_count(1)
+    assert saved_text() == "\n".join(broken)
+    assert downloads == ["main.blood"]
 
 
 if __name__ == "__main__":

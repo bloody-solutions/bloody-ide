@@ -79,17 +79,24 @@ with sync_playwright() as pw:
     code = "namespace draft\n\n// 🌍\npub fn main() {\n    let n = 15\n}\n"
     key.insert_text(code)
     expect(status).to_have_text("Syntax OK")
-    with page.expect_download() as info:
-        key.press("Control+s")
-    assert info.value.path().read_bytes() == code.encode()
+    downloads = []
+    page.on("download", lambda file: downloads.append(file.suggested_filename))
+    key.press("Control+s")
+    expect(select("#toast")).to_have_text("Saved locally")
     page.reload()
     expect(select(".cm-content")).to_contain_text("let n = 15")
+    expect(select("#tabs .active.dirty")).to_have_count(0)
     sample = b"namespace sample\r\n\r\npub fn main() {}\r\n"
     page.set_input_files("#openfiles", {"name":"sample.blood", "mimeType":"text/plain", "buffer":sample})
     expect(select(".tab.active")).to_have_text("sample.blood")
+    click('.savegroup [data-act="save"]')
+    expect(select("#toast")).to_have_text("Saved locally")
+    assert not downloads
+    click('#menubar [data-act="File"]')
     with page.expect_download() as info:
-        click('.savegroup [data-act="save"]')
+        click('#pop [data-act="downloadFile"]')
     assert info.value.path().read_bytes() == sample
+    assert downloads == ["sample.blood"]
     click(".cm-content")
     key.press("Control+End")
     key.press("Enter")
