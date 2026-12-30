@@ -246,6 +246,20 @@ priv fn shell(mut v: web.View<()>) {
     v.leaf("div", id: "pop", hidden: true)
     v.leaf("div", id: "control-hint", role: "tooltip", hidden: true)
     v.leaf("dialog", id: "modal")
+    v.el("dialog", id: "inferno", label: "The Countess") { v =>
+        v.leaf("canvas", class: "apparitions", decorative: true)
+        v.leaf("div", class: "summoner", decorative: true)
+        v.leaf("canvas", class: "bloodfall", decorative: true)
+        v.div(class: "invocation", role: "status") { v =>
+            v.leaf("span", class: "threat")
+            v.leaf("span", class: "whisper")
+        }
+        v.el("button", class: "relic", label: "Touch the relic") { v =>
+            v.attr("type", "button")
+            v.leaf("i", decorative: true)
+            v.leaf("span")
+        }
+    }
     v.leaf("div", id: "toast", role: "status", hidden: true)
     v.el("input", id: "openfiles", hidden: true) { v =>
         v.attr("type", "file")

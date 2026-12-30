@@ -2,7 +2,7 @@
 
 from playwright.sync_api import expect
 
-from test_easter import RETALIATION, check_reply
+from test_easter import RETALIATION, check_inferno, check_reply
 
 
 def check_hair(source):
@@ -198,7 +198,7 @@ def exercise(page):
     # An interruption stops the old video and leaves no transparent rectangle.
     # Every visit must have a unique curse and matching spoken performance.
     curses = set()
-    for level, (name, text) in enumerate(RETALIATION, 1):
+    for level, (name, text) in enumerate(RETALIATION[:-1], 1):
         old = source.element_handle()
         castle.click()
         expect(scene.locator("canvas.rupture")).to_be_visible(timeout=1000)
@@ -211,9 +211,16 @@ def exercise(page):
         check_reply(scene, level, name, text)
         if level == 10:  # Higher levels grow horns over some sky samples.
             check_alpha()
-    assert len(curses) == 20 and "" not in curses
-    play(*RETALIATION[-2])
-    check_reply(scene, 19, *RETALIATION[-2])
+    assert len(curses) == 19 and "" not in curses
+    castle.click()
+    film20 = page.locator("#inferno video.film-source")
+    expect(film20).to_have_count(1)
+    expect(page.locator("#inferno .encounter")).to_be_visible(timeout=5000)
+    assert film20.evaluate("v => v.src.endsWith('/wrath-silence.rgba.mp4')")
+    film20.evaluate("v => {v.currentTime = v.duration}")
+    expect(film20).to_have_count(0)
+    check_inferno(page)
+    expect(scene.locator(".castle-hit")).to_have_attribute("aria-label", "Haunted castle")
     page.emulate_media(reduced_motion="reduce")
     expect(film).to_have_count(0)
     expect(source).to_have_count(0)

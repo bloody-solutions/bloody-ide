@@ -97,6 +97,8 @@ const artefact = await build({
       code: audio('countess-code.mp3'),
       bats: audio('countess-bats.mp3'),
       rupture: audio('countess-rupture.mp3'),
+      ...Object.fromEntries(['inferno', 'forest', 'twigs', 'door', 'gasp'].map(id =>
+        [id, audio(id + '.mp3')])),
       ...Object.fromEntries(Object.keys(JSON.parse(read('wrath/lips.json'))).map(id =>
         [id, audio('wrath/' + id + '.mp3')])),
     }),

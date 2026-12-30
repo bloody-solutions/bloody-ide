@@ -35,6 +35,47 @@ def check_reply(scene, level, name, text):
     expect(scene.locator(".taunt")).to_have_text(text)
 
 
+def check_inferno(page, *, silent=False):
+    """Only activating the displayed artefact can advance or end the ritual."""
+    dialog = page.locator("#inferno")
+    relic = dialog.locator(".relic")
+    expect(dialog).to_be_visible(timeout=2000)
+    curses, relics = set(), set()
+    for level in range(20, 41):
+        expect(dialog).to_have_attribute("data-level", str(level), timeout=2000)
+        expect(relic).to_be_visible()
+        relics.add(relic.get_attribute("data-relic"))
+        curses.add(dialog.locator(".threat").text_content())
+        if level in (20, 24, 40):
+            for _ in range(3):
+                page.keyboard.press("Escape")
+            page.mouse.click(10, 10)
+            page.keyboard.press("Control+p")
+            expect(dialog).to_be_visible()
+            expect(dialog).to_have_attribute("data-level", str(level))
+            assert dialog.evaluate("""d => {
+                const r = d.getBoundingClientRect();
+                return d.matches(':modal') && r.width >= innerWidth - 1 && r.height >= innerHeight - 1;
+            }""")
+        if level == 40:
+            expect(relic).to_have_attribute("data-relic", "heart")
+            if silent:
+                assert dialog.evaluate("d => !d.getAnimations({subtree:true}).length")
+            else:
+                changed = dialog.locator("canvas.bloodfall").evaluate("""async c => {
+                    const before = c.toDataURL();
+                    await new Promise(resolve => setTimeout(resolve, 210));
+                    return before !== c.toDataURL();
+                }""")
+                assert changed
+        relic.click()
+    assert len(curses) == 21 and "" not in curses
+    assert relics == {"chalice", "key", "skull", "heart"}
+    expect(dialog).not_to_be_visible()
+    expect(dialog.locator(".film-source,.vampire,.encounter,.entrance")).to_have_count(0)
+    expect(page.locator("#empty .castle-hit")).to_be_focused()
+
+
 def exercise(page):
     expect(page.locator("#diagnostics")).to_have_text("Syntax OK")
     page.context.set_offline(True)
@@ -163,7 +204,7 @@ def exercise(page):
     # Each interruption is a written curse and a separate spoken reply.
     # Check every embedded voice really decodes, even without the network.
     curses = set()
-    for level, (name, text) in enumerate(RETALIATION, 1):
+    for level, (name, text) in enumerate(RETALIATION[:-1], 1):
         hit(castle)
         expect(scene.locator(".rupture")).to_have_count(1, timeout=900)
         expect(scene.locator(".vampire")).to_have_count(0)
@@ -180,8 +221,15 @@ def exercise(page):
             expect(scene.locator(".vampire " + selector)).to_have_count(int(level > 10))
         page.wait_for_function(f"cues.length === {count} && cues.at(-1).started")
         assert page.evaluate("cues.at(-2).node.paused && cues.at(-1).src.startsWith('data:audio/mpeg')")
-    assert len(curses) == 20 and "" not in curses
-    assert page.evaluate("new Set(cues.slice(5).filter((_, i) => i % 2 === 0).map(c => c.src)).size === 20")
+    assert len(curses) == 19 and "" not in curses
+    hit(castle)
+    page.wait_for_function("cues.length >= 45 && cues.slice(-3).every(c => c.started)")
+    assert page.evaluate("new Set(cues.filter(c => c.node === cues[0].node).map(c => c.src)).size === 24")
+    expect(page.locator("#inferno .whisper")).to_have_text(RETALIATION[-1][1])
+    check_inferno(page)
+    assert page.evaluate("cues.every(c => c.node.paused)")
+    castle.press("Enter")
+    page.wait_for_function("cues.at(-1).started")
     cue_count = page.evaluate("cues.length")
 
     # With motion and sound disabled the artwork still accepts both hits.
@@ -207,12 +255,14 @@ def exercise(page):
     page.wait_for_function("apparition()", timeout=1500)
     check_portrait()
     # The static, silent version still reacts, including on narrow screens.
-    for level, (name, text) in enumerate(RETALIATION, 1):
+    for level, (name, text) in enumerate(RETALIATION[:-1], 1):
         castle.click()
         expect(scene.locator(".vampire")).to_have_count(0)
         expect(scene.locator(".taunt.curse")).to_be_visible()
         castle.click()
         check_reply(scene, level, name, text)
+    castle.click()
+    check_inferno(page, silent=True)
     assert page.evaluate("cues.length === " + str(cue_count) + " && chirps === 0")
     assert scene.evaluate("e => !e.getAnimations({subtree: true}).length")
     expect(page.locator("#tabs .tab")).to_have_count(0)

@@ -8,7 +8,6 @@ const story = encounters(ui);
 const clips = new Set(readdirSync(new URL('./countess/', import.meta.url)));
 const mouth = JSON.parse(readFileSync(new URL('./wrath/lips.json', import.meta.url)));
 const seen = new Set();
-const replies = [];
 const curses = new Set();
 const take = () => {
   const { film, portrait, rage } = story('summon');
@@ -35,31 +34,40 @@ story('bat');
 assert.equal(story('summon').film.id, 'bats');
 
 // A bat hit during an interruption chain waits for the next calm visit.
-for (let i = 1; i <= 20; i++) {
-  const { rage, curse } = story('interrupt');
+for (let i = 1; i <= 19; i++) {
+  const { rage, curse, relic } = story('interrupt');
+  assert.equal(relic, '');
   assert.equal(rage, i);
   assert(curse.trim());
   curses.add(curse);
   if (i === 3) story('bat');
-  replies.push(take());
+  take();
 }
-assert.equal(curses.size, 20);
-assert.equal(new Set(replies).size, 20);
-assert.equal(replies.at(-1), 'wrath-silence');
-for (const index of [18, 17, 16, 19]) {
-  const { rage, curse } = story('interrupt');
-  assert.equal(rage, 20);
-  assert.equal(curse, [...curses][index]);
-  assert.equal(take(), replies[index]);
+const spells = new Set(), voices = new Set();
+let visit = story('interrupt');
+for (let level = 20; level <= 40; level++) {
+  assert.equal(visit.rage, level);
+  assert.match(visit.relic, /^(key|skull|heart|chalice)$/);
+  assert(visit.curse.trim());
+  assert.equal(story('finish').rage, level);
+  assert.equal(story('interrupt').rage, level);
+  assert.equal(story(visit.relic === 'key' ? 'skull' : 'key').rage, level);
+  spells.add(visit.curse);
+  voices.add(visit.film.id);
+  if (level === 20) assert.equal(take(), 'wrath-silence');
+  visit = story(visit.relic);
 }
-for (let remaining = 19; remaining > 0; remaining--) {
-  assert.equal(story('finish').rage, remaining);
-  assert.equal(take(), replies[remaining - 1]);
-}
-assert.equal(story('finish').rage, 0);
+assert.equal(visit.rage, 0);
+assert.equal(spells.size, 21);
+assert.equal(voices.size, 20);
+assert.equal(curses.size, 19);
 assert.equal(story('summon').film.id, 'little-shit');
 assert.equal(story('summon').film.id, 'code');
 assert.equal(encounters(ui)('summon').film.id, 'laugh');
+story('interrupt');
+story('interrupt');
+assert.equal(story('finish').rage, 1);
+assert.equal(story('finish').rage, 0);
 assert.equal(clips.size, 0);
 assert.equal(Object.keys(mouth).length, 20);
 console.log('64 Countess encounters, escalation, recovery and offline cue coverage passed.');

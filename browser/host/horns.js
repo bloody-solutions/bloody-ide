@@ -1,7 +1,5 @@
 import atlas from './horns.webp';
 
-// Four individually lit, ridged horn meshes. Each 320px tile shares the
-// same root pivot, so the crown can grow without sliding across the hair.
 let bone;
 export function prepareHorns() {
   if (bone) return;
@@ -10,26 +8,45 @@ export function prepareHorns() {
   bone.decode().catch(() => {});
 }
 
-// The host aligns the axes with the pupils and supplies the film opacity.
-export function drawHorns(ctx, progress) {
-  if (!(progress > 0)) return;
+// Each horn has its own curvature and root. Fade the base
+// through the dark hair instead of drawing a hard edge across the temples.
+let pair;
+function horns() {
+  if (pair) return pair;
   prepareHorns();
   if (!bone.naturalWidth) return;
-  const t = Math.min(progress, 1);
-  function sprout(sign, x, y, angle, growth, small) {
-    if (growth <= 0) return;
-    ctx.save();
-    ctx.scale(sign, 1);
-    ctx.translate(x, y);
-    ctx.rotate(angle);
-    ctx.scale(growth, growth);
-    ctx.globalAlpha *= Math.min(growth * 5, 1);
-    ctx.drawImage(bone, sign > 0 ? 320 : 0, small ? 320 : 0, 320, 320, -32, -132, 160, 160);
-    ctx.restore();
-  }
+  const cut = document.createElement('canvas');
+  cut.width = 768;
+  cut.height = 384;
+  const ctx = cut.getContext('2d');
+  if (!ctx) return bone;
+  ctx.drawImage(bone, 0, 0);
+  ctx.globalCompositeOperation = 'destination-in';
+  const shadow = ctx.createLinearGradient(0, 244, 0, 360);
+  shadow.addColorStop(0, '#000');
+  shadow.addColorStop(.38, '#000e');
+  shadow.addColorStop(.75, '#0004');
+  shadow.addColorStop(1, '#0000');
+  ctx.fillStyle = shadow;
+  ctx.fillRect(0, 0, 768, 384);
+  pair = cut;
+  return cut;
+}
+
+export function drawHorns(ctx, progress) {
+  if (progress <= 0) return;
+  const image = horns();
+  if (!image) return;
+  const growth = Math.min(progress, 1);
   for (const sign of [-1, 1]) {
-    sprout(sign, 56, -44, -.53, (t - .36) * 1.53, true);
-    sprout(sign, 64, -16, .11, (t - .66) * 2.92, true);
-    sprout(sign, 47, -26, -.05, .13 + .85 * t, false);
+    const scale = (.15 + .85 * growth) * .282;
+    const root = sign < 0 ? 267 : 120;
+    ctx.save();
+    ctx.translate(64 * sign, -50);
+    ctx.rotate(-sign * .035);
+    ctx.scale(scale, scale);
+    ctx.globalAlpha *= Math.min(1, growth * 6);
+    ctx.drawImage(image, sign < 0 ? 0 : 384, 0, 384, 384, -root, -319, 384, 384);
+    ctx.restore();
   }
 }

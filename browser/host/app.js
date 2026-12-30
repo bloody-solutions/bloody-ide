@@ -1391,7 +1391,7 @@ window.addEventListener(
     if (e.dataTransfer?.files.length) {
       e.preventDefault();
       e.stopPropagation();
-      loadFiles({ files: e.dataTransfer.files }, false);
+      if (!document.getElementById('inferno').open) loadFiles({ files: e.dataTransfer.files }, false);
     }
   },
   true,
@@ -1780,6 +1780,10 @@ window.addEventListener(
   'keydown',
   (e) => {
     const command = e.ctrlKey || e.metaKey;
+    if (document.getElementById('inferno').open) {
+      if (e.key === 'Escape') e.preventDefault();
+      return;
+    }
     // Keep normal typing, composition and unmodified editor keys off the UI path.
     if (e.isComposing || (!command && !e.altKey && e.key !== 'Escape' && !/^F\d+$/.test(e.key)))
       return;
