@@ -1,3 +1,4 @@
+import { projectFilm } from './film.js';
 import { createCountess, perform, duration } from './countess.js';
 import { installPennants } from './pennants.js';
 import { encounters } from './encounters.js';
@@ -80,7 +81,7 @@ export function installSecrets(scene, read) {
   const caption = scene.querySelector('.taunt');
   const pennants = installPennants(scene);
   let next = encounters();
-  let film;
+  let film, stopFilm;
   let portrait, voice, fade, visits = 0, provoked = false;
   let tracks = [];
   function stopExpression() {
@@ -93,6 +94,8 @@ export function installSecrets(scene, read) {
       // start audio over a new visit or after a file has been opened.
       const old = film;
       film = undefined;
+      stopFilm?.();
+      stopFilm = undefined;
       old.onended = old.onerror = null;
       old.pause();
       old.removeAttribute('src');
@@ -143,12 +146,11 @@ export function installSecrets(scene, read) {
     }
     film = video;
     scene.dataset.cue = id;
-    video.className = 'encounter';
+    video.className = 'film-source';
     video.setAttribute('aria-hidden', 'true');
     video.playsInline = true;
     video.disablePictureInPicture = true;
     video.muted = !sound;
-    video.style.visibility = "hidden";
     const recover = () => {
       if (film !== video) return;
       dismiss();
@@ -157,15 +159,16 @@ export function installSecrets(scene, read) {
     };
     video.onerror = recover;
     video.onended = dismiss;
-    video.src = id + '.mp4';
+    video.src = id + '.rgba.mp4';
     scene.append(video);
     fade = setTimeout(recover, 6000);
     video.play().then(() => {
       if (film !== video) return;
       clearTimeout(fade);
-      video.style.visibility = "";
+      stopFilm = projectFilm(video, scene, recover);
+      if (!stopFilm) return recover();
       caption.textContent = text;
-    }, recover);
+    }).catch(recover);
   }
   function clear() {
     dismiss();

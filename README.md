@@ -34,6 +34,8 @@ Close all tabs in **Blood Dracula** to see the animated castle. The animation co
 
 Click the castle for the Countess. Her first visit is a laugh. Click again for a new line or strike a bat to change her next reply. The two torn flags move with the wind. Pages loads one short film per encounter, with 52 clips in all, including eight profane taunts. Offline, in the standalone HTML or when playback fails, four embedded performances keep working. Reduced motion uses a still portrait with captions.
 
+The `*.rgba.mp4` clips pack two matching 392 x 326 planes into each 392 x 652 frame. The upper half contains straight colour and the lower half contains the greyscale opacity mask. Bloide composites the decoded portrait over the live landscape. Keep both planes in the same frame when replacing a performance so dropped frames cannot separate the hair or hand from its mask.
+
 Click inside the code and hold **Ctrl** while scrolling down to enlarge the text or up to shrink it. On macOS, Command works too. Bloide saves the size locally across editor tabs. You can also choose it in **Editor settings**.
 
 Use **Edit** or right-click the code to format the **selection** (Ctrl+Alt+F), **document** (Shift+Alt+F) or **project**. Project formatting includes unopened Blood files and skips malformed files. One undo reverses the whole operation. Bloide's formatter uses your indent size and keeps comments and string contents intact.

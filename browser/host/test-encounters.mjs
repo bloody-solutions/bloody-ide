@@ -6,7 +6,7 @@ const next = encounters();
 const clips = new Set(readdirSync(new URL('./countess/', import.meta.url)));
 function take(angry) {
   const [id, caption] = next(angry);
-  assert(clips.delete(id + '.mp4'), 'Missing or repeated clip ' + id);
+  assert(clips.delete(id + '.rgba.mp4'), 'Missing or repeated clip ' + id);
   if (id !== 'laugh') assert(caption.length > 0);
   return id;
 }
