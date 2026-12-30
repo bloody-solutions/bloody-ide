@@ -30,8 +30,11 @@ import {
   undo,
   redo,
   selectAll,
-  toggleLineComment,
+  toggleComment,
 } from '@codemirror/commands';
+import { css } from '@codemirror/lang-css';
+import { html } from '@codemirror/lang-html';
+import { tagHighlighter, tags as t } from '@lezer/highlight';
 import {
   foldService,
   foldGutter,
@@ -42,6 +45,7 @@ import {
   foldAll,
   unfoldAll,
   indentOnInput,
+  syntaxHighlighting,
 } from '@codemirror/language';
 import {
   searchKeymap,
@@ -56,6 +60,7 @@ import {
   closeBracketsKeymap,
   completionKeymap,
   acceptCompletion,
+  autocompletion,
   snippet,
 } from '@codemirror/autocomplete';
 import {
@@ -105,6 +110,28 @@ const keywords =
 export const validName = (name) =>
   /^[a-z][a-z0-9_]{0,62}$/.test(name) && !keywords.includes(name) && !['std', 'blood'].includes(name);
 export { isBlood, isManifest };
+export function webLanguage(path) {
+  if (/\.html?$/i.test(path)) return 'HTML';
+  if (/\.css$/i.test(path)) return 'CSS';
+  return '';
+}
+
+// Use the editor's existing theme classes, including inside <style> and style attributes.
+const webColours = syntaxHighlighting(
+  tagHighlighter([
+    { tag: [t.tagName, t.keyword, t.modifier], class: 'tok1' },
+    { tag: [t.className, t.labelName, t.typeName], class: 'tok2' },
+    { tag: [t.propertyName, t.function(t.variableName)], class: 'tok3' },
+    { tag: [t.attributeValue, t.string, t.character], class: 'tok4' },
+    { tag: [t.number, t.color, t.bool], class: 'tok5' },
+    { tag: [t.comment, t.meta], class: 'tok6' },
+    { tag: [t.attributeName, t.unit], class: 'tok8' },
+    { tag: [t.operator, t.angleBracket], class: 'tok10' },
+    { tag: t.punctuation, class: 'tok11' },
+    { tag: [t.atom, t.variableName], class: 'tok14' },
+  ]),
+);
+
 const guide = Decoration.mark({ class: 'guide' });
 const marks = Array.from({ length: colourCount }, (_, i) => Decoration.mark({ class: 'tok' + i }));
 const maxSource = 1500000;
@@ -295,7 +322,7 @@ export function getFix(view, pos) {
 }
 export function check(view, path, project = [], entry = null) {
   const a = view.state.field(analysis, false);
-  if (!a) return { list: entry ? [entry] : project, kind: 'Plain text' };
+  if (!a) return { list: entry ? [entry] : project, kind: webLanguage(path) || 'Plain text' };
   const manifest = isManifest(path);
   let cached = diagnostics.get(a);
   if (!cached || cached.manifest !== manifest) {
@@ -378,7 +405,6 @@ function settings(p) {
   return configurations.get(key);
 }
 export function hidePopups(view) {
-  if (!view.state.field(analysis, false)) return;
   closeCompletion(view);
   if (hasHoverTooltips(view.state)) view.dispatch({ effects: closeHoverTooltips });
 }
@@ -389,6 +415,7 @@ export function reconfigure(v, p) {
 }
 export function createState(file, p, update, host) {
   const enabled = isBlood(file.path);
+  const web = webLanguage(file.path);
   const help = enabled ? languageHelp(file, host, analysis, snippets) : null;
   return EditorState.create({
     doc: file.text,
@@ -429,7 +456,16 @@ export function createState(file, p, update, host) {
             closeBrackets(),
             help.extensions,
           ]
-        : [],
+        : web
+          ? [
+              web === 'HTML' ? html() : css(),
+              webColours,
+              foldGutter({ markerDOM: foldWidget }),
+              indentOnInput(),
+              closeBrackets(),
+              autocompletion(),
+            ]
+          : [],
       keymap.of([
         ...(help?.commands || []),
         { key: 'F8', run: nextDiagnostic, shift: previousDiagnostic },
@@ -452,7 +488,7 @@ export {
   undo,
   redo,
   selectAll,
-  toggleLineComment,
+  toggleComment as toggleLineComment,
   foldAll,
   unfoldAll,
   indentMore,

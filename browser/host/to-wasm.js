@@ -1,6 +1,8 @@
 // Standalone subset backend for the offline parser. No host imports, start
-// section or JS in the result. Call main() for the exit status, then read
+// section or JS in the result. For terminal exports, call main(), then read
 // memory[stdout .. stdout + stdout_len] as UTF-8. Each call resets the arena.
+import { webFrame } from './web-frame.js';
+
 const utf8 = new TextEncoder();
 const I32 = 0x7f, I64 = 0x7e, VOID = 0x40;
 const OUT = 2 ** 21, MEM = 2 ** 24, STEPS = 500000;
@@ -93,7 +95,7 @@ function runtime() {
     ] },
   ];
 }
-function moduleBytes(functions, globals, data) {
+function moduleBytes(functions, globals, data, exports, memory = MEM) {
   const signatures = functions.map(({args, result}) =>
     [0x60, vec(args), vec(result === VOID ? [] : [result])]);
   const bodies = functions.map(({locals = [], code}) =>
@@ -105,12 +107,9 @@ function moduleBytes(functions, globals, data) {
     0, 97, 115, 109, 1, 0, 0, 0,
     section(1, vec(signatures)),
     section(3, vec(functions.map((_, n) => u(n)))),
-    section(5, [1, 1, u(MEM >> 16), u(MEM >> 16)]),
+    section(5, [1, 1, u(memory >> 16), u(memory >> 16)]),
     section(6, vec(globals)),
-    section(7, vec([
-      exported('main', 0, functions.length - 1), exported('memory', 2, 0),
-      exported('stdout', 3, 0), exported('stdout_len', 3, 1), exported('trap', 3, 4),
-    ])),
+    section(7, vec(exports)),
     section(10, vec(bodies)),
     11, u(segment.length + data.length), segment,
   ].flat(Infinity);
@@ -543,12 +542,8 @@ class FunctionBody {
   }
 }
 
-export function compileWasm(db, entry = '') {
-  const main = db.fns.get(entry || 'main') ||
-    (!entry && [...db.fns.values()].find((f) => f.name === 'main'));
-  if (!main) error(null, 'Missing entry point ' + (entry || 'main') + '.');
-  if (main.args.length || (main.result && main.result !== 'u8'))
-    error(main, 'Entry must take no arguments and return () or u8.');
+function compileFunctions(db, roots) {
+  const [main] = roots;
   const functions = runtime(), indices = new Map(), strings = new Map(), data = [];
   const program = {
     db, budget: MAX_NODES, layouts: new Map(),
@@ -571,7 +566,7 @@ export function compileWasm(db, entry = '') {
       return i(strings.get(text));
     },
   };
-  const entryIndex = program.link(main), user = [];
+  const entries = roots.map((f) => program.link(f)), user = [];
   // Map iteration appends newly reached functions, allowing mutual recursion.
   for (const f of indices.keys()) {
     try {
@@ -582,14 +577,171 @@ export function compileWasm(db, entry = '') {
     }
   }
   for (const fn of user) functions.push(fn);
-  if (!main.result && user[0].result !== VOID) error(main, 'Entry cannot return an array.');
+  return { entries, functions, data };
+}
+
+function arena(heap) {
+  return [global32(0, 0), global32(0), global32(heap), global32(STEPS), global32(0)];
+}
+
+function replenish(heap) {
+  return [i(0), 0x24, 1, i(heap), 0x24, 2, i(STEPS), 0x24, 3, i(0), 0x24, 4];
+}
+
+export function compileWasm(db, entry = '') {
+  const main = db.fns.get(entry || 'main') ||
+    (!entry && [...db.fns.values()].find((f) => f.name === 'main'));
+  if (!main) error(null, 'Missing entry point ' + (entry || 'main') + '.');
+  if (main.args.length || (main.result && main.result !== 'u8'))
+    error(main, 'Entry must take no arguments and return () or u8.');
+  const {entries: [entryIndex], functions, data} = compileFunctions(db, [main]);
+  if (!main.result && functions[entryIndex].result !== VOID) error(main, 'Entry cannot return an array.');
   const heap = OUT + data.length;
   functions.push({args: [], result: I32, code: [
-    i(0), 0x24, 1, i(heap), 0x24, 2, i(STEPS), 0x24, 3, i(0), 0x24, 4,
+    replenish(heap),
     call(entryIndex), main.result ? 0xa7 : i(0),
   ]});
-  const globals = [global32(0, 0), global32(0), global32(heap), global32(STEPS), global32(0)];
-  const bytes = moduleBytes(functions, globals, data);
+  const bytes = moduleBytes(functions, arena(heap), data, [
+    exported('main', 0, functions.length - 1), exported('memory', 2, 0),
+    exported('stdout', 3, 0), exported('stdout_len', 3, 1), exported('trap', 3, 4),
+  ]);
   if (!WebAssembly.validate(bytes)) error(main, 'Cannot represent this program as valid WebAssembly.');
+  return { bytes };
+}
+
+// Compile one editable HTML island to the blood-web v4 ABI. The template owns
+// the DOM, Blood owns the model and the runtime owns event delegation and HMR.
+export function compileWebWasm(db, bindings) {
+  const starts = [...db.fns.values()].filter((f) => f.name === 'init');
+  if (starts.length !== 1) error(starts[1], 'Web App needs exactly one init() -> i64.');
+  const first = starts[0];
+  function method(name, arity, result) {
+    const fn = db.fns.get(first.ns ? first.ns + '.' + name : name);
+    if (!fn || fn.params.length || fn.args.length !== arity ||
+        fn.args.some((arg) => arg.type !== 'i64') || fn.result !== result)
+      error(fn || first, 'Web App needs ' + name + '(' + Array(arity).fill('i64').join(', ') +
+        ') -> ' + result + ' in the same namespace as init.');
+    return fn;
+  }
+  const roots = [method('init', 0, 'i64'), method('update', 2, 'i64'), method('draw', 1, 'str')];
+  const {entries: [init, update, draw], functions, data: segment} = compileFunctions(db, roots);
+  const patches = [webFrame(bindings, true), webFrame(bindings, false)];
+  for (const patch of patches) {
+    patch.ptr = OUT + segment.length;
+    for (const b of patch.bytes) segment.push(b);
+  }
+  const heap = OUT + segment.length;
+  const globals = arena(heap);
+  // Wasm memory: a 2 MiB reply buffer, constants and transient Blood heap,
+  // then host buffers that live across renders. blood-core grows them at
+  // least geometrically. Combined allocation is bounded for a 2 MiB reply.
+  const MODEL = globals.length, NEXT = MODEL + 1, REPLY = MODEL + 2;
+  const memory = MEM + 8 * 1024 * 1024;
+  globals.push([I64, 1, j(0), 0x0b], global32(MEM), global32(0));
+  const exports = [exported('memory', 2, 0), exported('trap', 3, 4), exported('state', 3, MODEL)];
+  function expose(name, args, result, locals, code) {
+    exports.push(exported(name, 0, functions.length));
+    functions.push({args, result, locals, code});
+  }
+  expose('blood_alloc', [I32, I32], I32, [], [
+    get(0), i(memory - MEM), 0x4b, trapIf(8),
+    0x23, NEXT, 0x23, NEXT, get(0), 0x6a, i(15), 0x6a, i(-16), 0x71, 0x24, NEXT,
+    0x23, NEXT, i(memory), 0x4b, trapIf(8),
+  ]);
+  expose('blood_free', [I32, I32], VOID, [], []);
+
+  // Convert the subset's trap codes to the public blood-core error names.
+  // Reuse reply bytes 16..31 after a trap, when no response is pending.
+  const trapKinds = [0, 1, 2, 3, 9, 5, 4, 7, 11, 8];
+  expose('__blood_last_trap_ptr', [], I32, [], [
+    0x23, 4, 0x45, 0x04, VOID, i(0), 0x0f, 0x0b,
+    i(20), i(-1), store(),
+    trapKinds.map((kind, n) =>
+      [0x23, 4, i(n), 0x46, 0x04, VOID, i(16), i(kind), store(), 0x0b]),
+    i(16),
+  ]);
+
+  // bw_call(op, handle, islandId, input, length, output, capacity) -> u64
+  const OP = 0, INPUT = 3, LENGTH = 4, OUTPUT = 5, CAP = 6;
+  const PTR = 7, LABEL = 8, COUNT = 9, DIGITS = 10, PACKED = 11, STATE = 12;
+  const when = (op, ...code) => [get(OP), i(op), 0x46, 0x04, VOID, code, 0x0b];
+  const done = (n = 0) => [j(n), 0x0f];
+  const read64 = (offset = 0) => [0x29, 0, u(offset)];
+  const send = [
+    0x23, REPLY, get(CAP), 0x4d, 0x04, VOID,
+      get(OUTPUT), i(0), 0x23, REPLY, copy,
+    0x0b,
+    0x23, REPLY, 0xad, 0x0f,
+  ];
+  function frame({ptr, bytes, lengths, stateOffset, stateLength}) {
+    const n = bytes.length;
+    // The string arena stores a single copy, but each output element
+    // receives its own text. Bound the total DOM write per event as well.
+    const maxLabel = Math.min(OUT - n, Math.floor(OUT / Math.max(1, lengths.length)));
+    return [
+      size(LABEL), i(maxLabel), 0x4b, trapIf(7),
+      i(0), i(ptr), i(n), copy,
+      i(20), i(20), load(), size(LABEL), 0x6a, store(), // string arena byte length
+      i(stateLength), size(DIGITS), 0x3a, 0, 0,
+      i(stateOffset), data(DIGITS), size(DIGITS), copy,
+      lengths.map((offset) => [i(offset), get(PACKED), store()]),
+      i(n), data(LABEL), size(LABEL), copy,
+      i(n), size(LABEL), 0x6a, 0x24, REPLY,
+      get(STATE), 0x24, MODEL,
+      send,
+    ];
+  }
+  // OPEN carries a part name, reduced motion byte and optional 8-byte
+  // model. RESTORE appends the previous island's length-prefixed snapshot.
+  const readProps = [
+    get(LENGTH), i(9), 0x49, trapIf(6),
+    get(INPUT), load(), get(LENGTH), i(9), 0x6b, 0x4b, trapIf(6),
+    get(INPUT), get(INPUT), load(), 0x6a, i(5), 0x6a, set(PTR),
+  ];
+  const readState = [
+    get(PTR), i(12), 0x6a, get(INPUT), get(LENGTH), 0x6a, 0x4b, trapIf(6),
+    get(PTR), load(), i(8), 0x47, trapIf(6),
+    get(PTR), read64(4),
+  ];
+  expose('bw_call', [I32, I64, I32, I32, I32, I32, I32], I64,
+    [I32, I32, I32, I32, I32, I64], [
+      when(0, done(1)), // INIT
+      when(10, send), // READ a large reply after host reallocation
+      replenish(heap),
+      when(1, readProps, get(PTR), load(), 0x04, I64,
+        readState, 0x05, call(init), 0x0b, 0x24, MODEL, done()),
+      when(7, // SNAPSHOT
+        i(0), 0x23, MODEL, 0x37, 0, 0, i(8), 0x24, REPLY, send),
+      when(8, // RESTORE
+        readProps, get(PTR), load(), get(LENGTH), 0x4b, trapIf(6),
+        get(PTR), get(PTR), load(), 0x6a, i(4), 0x6a, set(PTR),
+        readState, 0x24, MODEL, i(0), i(0), 0x3a, 0, 0, i(1), 0x24, REPLY, send),
+      0x23, MODEL, set(STATE),
+      when(2, // EVENT: kind, epoch, event code and signed action
+        get(LENGTH), i(14), 0x49, trapIf(6),
+        get(STATE), get(INPUT), read64(6), call(update), set(STATE)),
+      // Other than EVENT, only ADOPT and COMMIT request a draw.
+      get(OP), i(2), 0x47, get(OP), i(3), 0x47, 0x71, get(OP), i(6), 0x47, 0x71,
+      0x04, VOID, done(), 0x0b,
+      get(STATE), call(draw), set(LABEL),
+      get(STATE), i(1), call(DECIMAL), set(DIGITS),
+      // Count UTF-16 code units: skip UTF-8 continuations, count 4-byte
+      // scalar leaders twice. Reserve four LEB bytes for every label length.
+      data(LABEL), set(PTR),
+      0x02, VOID, 0x03, VOID,
+        get(PTR), data(LABEL), size(LABEL), 0x6a, 0x4f, brIf(1),
+        get(COUNT), get(PTR), 0x2d, 0, 0, i(192), 0x71, i(128), 0x47, 0x6a,
+        get(PTR), 0x2d, 0, 0, i(240), 0x4f, 0x6a, set(COUNT),
+        get(PTR), i(1), 0x6a, set(PTR), 0x0c, 0,
+      0x0b, 0x0b,
+      i(0x808080),
+      [0, 1, 2, 3].map((k) =>
+        [get(COUNT), i(7 * k), 0x76, i(127), 0x71, i(8 * k), 0x74, 0x72]),
+      set(PACKED),
+      when(6, frame(patches[0])), // ADOPT
+      frame(patches[1]), // EVENT or COMMIT during a hot swap
+    ]);
+  const bytes = moduleBytes(functions, globals, segment, exports, memory);
+  if (!WebAssembly.validate(bytes)) error(first, 'Cannot represent this app as valid WebAssembly.');
   return { bytes };
 }

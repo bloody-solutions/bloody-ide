@@ -1,0 +1,112 @@
+.templates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 16px;
+  gap: 10px;
+}
+.templates button {
+  flex-direction: column;
+  align-items: flex-start;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  padding: 14px;
+  gap: 5px;
+  white-space: normal;
+  text-align: left;
+}
+.templates button svg { margin-bottom: 5px; color: var(--dim); }
+.templates button[aria-pressed=true] {
+  border-color: var(--accent);
+  background: var(--active);
+}
+.templates button[aria-pressed=true] svg { color: var(--accent); }
+[data-colour='blood dracula'] .templates button { border-radius: 0; }
+.web-html { color: var(--t8); }
+.web-css { color: var(--t2); }
+#surface.web-open #minimap,
+#surface.web-open::before,
+body[data-colour='blood dracula'].haunted #surface.web-open #flight { display: none; }
+main:has(#surface.web-open) { container-type: inline-size; }
+#web-preview {
+  background: var(--bg);
+  display: flex;
+  flex: 0 0 43%;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-left: 1px solid var(--rule);
+}
+.web-bar {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 7px 0 12px;
+  flex: none;
+  gap: 5px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--head);
+}
+.web-bar > svg { color: var(--accent); }
+.web-bar strong { font-weight: 580; }
+.web-bar [data-act='exportSite'] {
+  border: 1px solid var(--rule);
+  color: var(--text);
+  height: 27px;
+  padding: 0 8px;
+  font-size: 12px;
+  gap: 5px;
+}
+#web-status { color: var(--dim); font-size: 11px; }
+#web-status::before {
+  content: '';
+  display: inline-block;
+  background: var(--t3);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin: 0 5px 1px 5px;
+}
+#web-preview:has(#web-error:not([hidden])) #web-status::before { background: var(--accent); }
+#web-error {
+  max-height: 35%;
+  overflow: auto;
+  flex: none;
+  color: var(--accent);
+  font: 13px/1.5 var(--code);
+  padding: 8px 12px;
+  background: var(--active);
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+#web-frame {
+  background: white;
+  border: none;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+body[data-colour='blood dracula'] .web-bar strong {
+  font: 700 18px Unifraktur, serif;
+  color: #f0dfc2;
+}
+body[data-colour='blood dracula'] .web-bar [data-act='exportSite'] {
+  border-radius: 0;
+  border-color: #58363a;
+  color: #eed9ac;
+}
+#surface.web-full #editor { display: none; }
+#surface.web-full #web-preview { flex: 1; border: 0; }
+@container (max-width: 780px) {
+  #surface.web-open { flex-direction: column; }
+  #surface.web-open #editor { height: auto; min-height: 0; }
+  #web-preview { flex-basis: 48%; border-left: none; border-top: 1px solid var(--rule); }
+}
+@container (max-width: 360px) {
+  .web-bar { gap: 2px; padding: 0 3px 0 8px; }
+  .web-bar > svg { display: none; }
+}
+@media (max-width: 460px) {
+  .templates button { padding: 10px; }
+  #modal:has(.templates) { padding: 13px; }
+  #modal:has(.templates) .actions button { padding: 0 8px; }
+}

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ruby Counter</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <h1>Ruby Counter</h1>
+    <div class="controls">
+      <button data-bw-action="2" aria-label="Subtract one">−</button>
+      <output data-bw-value>0</output>
+      <button data-bw-action="1" aria-label="Add one">+</button>
+    </div>
+    <button class="reset" data-bw-action="3">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor"
+        aria-hidden="true">
+        <path d="M3 3v5h5M3 8a7 7 0 1 1 .5 5" stroke-width="1.6"/>
+      </svg>
+      Reset
+    </button>
+
+    <svg class="crest" viewBox="-180 -105 360 210" aria-hidden="true">
+      <g fill="none" stroke="currentColor">
+        <circle r="82" opacity=".3"/>
+        <circle r="77" stroke-dasharray="1 5" opacity=".6"/>
+        <circle r="68" opacity=".45"/>
+        <path d="M0-99 54 0 0 99-54 0Z" opacity=".5"/>
+        <path id="wing"
+          d="M42 54Q59 0 148 0Q59 0 42-54M60 32Q75 8 108 7M60-32Q75-8 108-7"/>
+        <use href="#wing" transform="scale(-1 1)"/>
+      </g>
+      <g fill="currentColor">
+        <path id="star"
+          d="M0-10 2-2 8 0 2 2 0 10-2 2-8 0-2-2Z"/>
+        <use href="#star" x="152"/>
+        <use href="#star" x="-152"/>
+        <use href="#star" x="-85" y="-38"/>
+        <use href="#star" x="85" y="38"/>
+        <path d="M0-104 4-95 0-86-4-95ZM0 104 4 95 0 86-4 95Z"/>
+      </g>
+      <g class="ruby">
+        <path fill="#870023" stroke="#ff9883"
+          d="M0-57 34 3 35 26 19 45 0 50-19 45-35 26-34 3Z"/>
+        <path fill="#ff5761" d="M0-57-14 3H-34Z"/>
+        <path fill="#ff163b" d="M0-57 12 3 0 26-14 3Z"/>
+        <path fill="#c60830" d="M0-57 34 3H12Z"/>
+        <path fill="#ffb6a7" d="M-34 3H-14L-25 28Z"/>
+        <path fill="#de0029" d="M-14 3 0 26-25 28ZM0 26 25 28 0 50Z"/>
+        <path fill="#5a001a" d="M12 3 25 28 0 26ZM35 26 19 45 25 28Z"/>
+        <path fill="#ff3150" d="M12 3H34L25 28ZM-25 28 0 26 0 50Z"/>
+        <path fill="#ff8e72" d="M-35 26-25 28-19 45ZM0 50 19 45 25 28Z"/>
+        <use href="#star" fill="#fffce1" x="-21" y="3"/>
+      </g>
+    </svg>
+  </main>
+</body>
+</html>

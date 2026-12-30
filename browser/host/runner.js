@@ -219,7 +219,7 @@ function transcript(output, read, navigate) {
   return { write, line, clear, reveal };
 }
 
-export function installRunner({ icon, btn, read, navigate, showPanel, popup, dialog, toast, report, checking }) {
+export function installRunner({ icon, btn, read, navigate, showPanel, popup, dialog, toast, report, checking, web }) {
   let compilerModule = null;
   let session = null,
     last = 'run';
@@ -716,7 +716,8 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
   }
   const actions = {
     ...(!token ? { exportWasm: () => start('exportWasm'), interpret: () => start('interpret') } : {}),
-    run: () => start('run'),
+    run: () => web.isProject() && !session ? web.open() : start('run'),
+    runTerminal: () => start('run'),
     script: () => start('script'),
     stop,
     restart: () => {
@@ -736,7 +737,11 @@ export function installRunner({ icon, btn, read, navigate, showPanel, popup, dia
     aboutRun: explain,
     runMenu: (b) =>
       popup(b, [
-        ['run', 'Run project', 'Ctrl F5', 'Play'],
+        ['run', web.isProject() ? 'Run Web App' : 'Run project', 'Ctrl F5', 'Play'],
+        ...(web.isProject() ? [
+          ['runTerminal', 'Run in terminal', '', 'SquareTerminal'],
+          ['exportSite', 'Export site as ZIP', '', 'Download'],
+        ] : []),
         ['script', 'Run active file', '', 'FileText'],
         ['debug', 'Debug project', 'F5', 'Bug'],
         ['breakpoint', 'Toggle breakpoint', 'F9', 'CircleDot'],

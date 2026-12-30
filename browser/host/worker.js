@@ -3,7 +3,7 @@
 import { execute, parseProject } from './offline.js';
 import { debugBlood } from './wasm-debug.js';
 import { runBloodTests } from './wasm-tests.js';
-import { compileWasm } from './to-wasm.js';
+import { compileWasm, compileWebWasm } from './to-wasm.js';
 import { standardLibrary, loadCompiler, invokeBlood, printReply, projectSources, readsInput } from './compiler.js';
 let waiting = null,
   started = false,
@@ -64,6 +64,11 @@ function engine(name, note, state) {
 }
 async function run(data) {
   const { mode, files, entry } = data;
+  if (mode === 'web') {
+    const { bytes } = compileWebWasm(parseProject(files), data.bindings);
+    postMessage({ type: 'artifact', bytes }, [bytes.buffer]);
+    return 0;
+  }
   if (mode === 'exportWasm') {
     engine('WASM subset', 'Standalone export uses the Bloide subset compiler.', 'Exporting');
     const { bytes } = compileWasm(parseProject(files), entry);

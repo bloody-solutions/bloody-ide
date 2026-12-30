@@ -1,0 +1,28 @@
+namespace ruby
+
+/// Start here on launch or reset.
+pub fn init() -> i64 {
+    0
+}
+
+/// Buttons in index.html send their data-bw-action number.
+pub fn update(count: i64, action: i64) -> i64 {
+    if action == 1 {
+        return count + 1
+    }
+    if action == 2 {
+        return count - 1
+    }
+    init()
+}
+
+/// Show the result in every data-bw-value element.
+pub fn draw(count: i64) -> str {
+    "$count"
+}
+
+// A terminal entry point for Check, Run and Debug.
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let count = update(init(), 1)
+    std.sys.Stdio.write_out("First click: ${draw(count)}\n")?
+}

@@ -10,6 +10,8 @@ import { installPulse } from './pulse.js';
 import { playButton } from './arcade.js';
 import { installSecrets } from './secrets.js';
 import { installRunner } from './runner.js';
+import { installWeb } from './web-preview.js';
+import { webFiles } from './web-project.js';
 import { formatEdits } from './format.js';
 import { EditorSelection } from '@codemirror/state';
 import { isolateHistory } from '@codemirror/commands';
@@ -18,6 +20,7 @@ import { installTabs } from './tabs.js';
 import {
   createElement as iconElement,
   Files,
+  PanelsTopLeft,
   Search,
   Braces,
   Settings,
@@ -86,6 +89,7 @@ import { zipSync, strToU8 } from 'fflate';
 import * as E from './editing.js';
 const icons = {
   Files,
+  PanelsTopLeft,
   Search,
   Braces,
   Settings,
@@ -186,14 +190,13 @@ function icon(name, size = 16, cls = '') {
 }
 const drop =
   '<svg viewBox="0 0 16 19" class="drop" width="13" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C6.5 3.2 1.5 8 1.5 11.6a6.5 6.5 0 0013 0C14.5 8 9.5 3.2 8 0Z"/><path d="M4.2 11.4a3.7 3.7 0 002.7 3.7" fill="none" stroke="#ffd0d8" stroke-linecap="round" stroke-width="1.25"/></svg>';
-const fileIcon = (p) =>
-  E.isManifest(p)
-    ? icon('Package', 16, 'pkg')
-    : E.isBlood(p)
-      ? drop
-      : /\.md$/i.test(p)
-        ? icon('BookOpen', 16, 'markdown')
-        : icon('FileText');
+function fileIcon(p) {
+  if (E.isManifest(p)) return icon('Package', 16, 'pkg');
+  if (E.isBlood(p)) return drop;
+  if (E.webLanguage(p) === 'HTML') return icon('Code', 16, 'web-html');
+  if (E.webLanguage(p) === 'CSS') return icon('Hash', 16, 'web-css');
+  return /\.md$/i.test(p) ? icon('BookOpen', 16, 'markdown') : icon('FileText');
+}
 const sIcon = (k) =>
   k === 'function'
     ? '<span class="func">ƒ</span>'
@@ -291,6 +294,7 @@ function persist(manual = false) {
       JSON.stringify({
         project,
         prefs,
+        preview: web.visible(),
         folders: [...folders],
         files: files.map(({ path, text, dirty, caret, eol, bom, breakpoints }) => ({
           breakpoints,
@@ -763,6 +767,7 @@ function renderTabs(reveal = true) {
       btn('forward', 'ArrowRight', 'Go forward (Alt+Right)', 19) +
       '</div>' +
       btn('find', 'Search', 'Find and replace', 17) +
+      (web.isProject() ? btn('preview', 'PanelsTopLeft', 'Toggle live preview', 17) : '') +
       btn('zen', zen ? 'Minimize' : 'Maximize', zen ? 'Leave focus mode' : 'Focus mode', 17) +
       btn('more', 'Ellipsis', 'Editor actions', 18),
   );
@@ -849,7 +854,7 @@ function status() {
           '</button><span>UTF-8</span><button data-act="eol" title="Change line endings">' +
           (current.eol || 'LF') +
           '</button><span class="lang">' +
-          (E.isBlood(current.path) ? drop + 'Blood' : 'Plain text') +
+          (E.isBlood(current.path) ? drop + 'Blood' : E.webLanguage(current.path) || 'Plain text') +
           '</span>'
       : '',
   );
@@ -860,6 +865,7 @@ function status() {
 function invalidateProblems() {
   reported = [];
   runner.edited();
+  web.changed();
 }
 function checkNow(edit = false) {
   clearTimeout(lintTimer);
@@ -1227,6 +1233,7 @@ function popup(anchor, items, context) {
   // Keep the other menu headings reachable even in a short window.
   pop.style.maxHeight = topLevel ? Math.max(0, innerHeight - r.bottom - 10) + 'px' : '';
   pop.innerHTML = items
+    .filter((item) => item?.[0] !== 'exportSite' || web.isProject())
     .map((item) =>
       !item
         ? '<hr>'
@@ -1525,11 +1532,12 @@ function changeFile(f, dir, duplicate) {
         const parent = parentDir(f.path);
         if (parent) folders.add(parent);
         tabs = tabs.map((t) => (t === f.path ? p : t));
-        const wasBlood = E.isBlood(f.path),
+        const previousWeb = E.webLanguage(f.path),
+          wasBlood = E.isBlood(f.path),
           wasManifest = E.isManifest(f.path);
         f.path = p;
         f.dirty = true;
-        if (wasBlood !== E.isBlood(p) || wasManifest !== E.isManifest(p)) {
+        if (previousWeb !== E.webLanguage(p) || wasBlood !== E.isBlood(p) || wasManifest !== E.isManifest(p)) {
           release(f);
           delete f.state;
           if (current === f) current = null;
@@ -1757,7 +1765,7 @@ async function loadFiles(input, folder) {
       total + blob.size > 16000000 ||
       added.length >= 500 ||
       (folder &&
-        (!/\.(blood|txt|md|json|toml|lock)$/i.test(path) ||
+        (!/\.(blood|html?|css|txt|md|json|toml|lock)$/i.test(path) ||
           /(^|\/)(node_modules|\.git|\.blood)\//.test(path)))
     ) {
       skipped++;
@@ -1793,6 +1801,7 @@ async function loadFiles(input, folder) {
   function apply() {
     invalidateProblems();
     if (folder) {
+      web.close();
       runner.reset();
       recent.length = ahead.length = 0;
       folders.clear();
@@ -1806,6 +1815,7 @@ async function loadFiles(input, folder) {
     const first = added.find((f) => base(f.path) === 'main.blood') || added[0];
     if (folder) activate(first);
     else visit(first);
+    if (folder && web.isProject()) web.open();
     showMatches();
     persist();
     if (skipped) toast('Skipped ' + skipped + ' unsupported or oversized files');
@@ -1842,6 +1852,7 @@ const saveOptions = [
   ['save', 'Save locally', 'Ctrl S', 'Save'],
   ['downloadFile', 'Download file', '', 'Download'],
   ['archive', 'Export project as ZIP', '', 'Archive'],
+  ['exportSite', 'Export site as ZIP', '', 'Download'],
 ];
 const fileMenu = [
   ['project', 'New project', '', 'Package'],
@@ -1886,6 +1897,7 @@ const viewMenu = [
   ['zen', 'Focus mode', 'Ctrl Shift Enter', 'Maximize'],
   ['issues', 'Problems', 'Ctrl Shift M', 'CircleAlert'],
   ['terminal', 'Terminal', 'Ctrl `', 'SquareTerminal'],
+  ['preview', 'Live preview', '', 'PanelsTopLeft'],
   null,
   ...moreMenu,
   null,
@@ -1942,12 +1954,29 @@ const editActions = {
 function newProject() {
   dialog(
     'New Blood project',
-    `<form><label>Project name<input id="projectName" value="hello" autocomplete="off" required></label>
+    `<form>
+  <div class="templates" role="group" aria-label="Project template">
+    <button type="button" data-template="console" aria-pressed="true">${icon('SquareTerminal', 22)}
+      <strong>Console</strong><small>Blood terminal app</small></button>
+    <button type="button" data-template="web" aria-pressed="false">${icon('PanelsTopLeft', 22)}
+      <strong>Web App</strong><small>blood-web · HTML · CSS</small></button>
+  </div>
+  <label>Project name<input id="projectName" value="hello" autocomplete="off" required></label>
   <p>Creating a project replaces this browser workspace. Export the current files first if you want to keep them.</p>
   <p class="warning" id="err"></p>
   <div class="actions"><button type="button" data-act="archive">Export files</button><button type="button" data-act="dismiss">Cancel</button><button type="submit" class="primary">Create</button></div></form>`,
   );
   $('#projectName').select();
+  let webApp = false;
+  for (const button of all('[data-template]')) {
+    button.onclick = () => {
+      webApp = button.dataset.template === 'web';
+      for (const option of all('[data-template]')) option.ariaPressed = String(option === button);
+      const field = $('#projectName');
+      if (field.value === 'hello' || field.value === 'ruby') field.value = webApp ? 'ruby' : 'hello';
+      field.select();
+    };
+  }
   $('dialog form').onsubmit = (e) => {
     e.preventDefault();
     const name = $('#projectName').value.trim();
@@ -1968,6 +1997,7 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
 }
 `;
     modal.close();
+    web.close();
     runner.reset();
     recent.length = ahead.length = 0;
     reported = [];
@@ -1975,15 +2005,16 @@ pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     project = name;
     searchDir = '';
     folders.clear();
-    tabs = [];
-    files = [
+    files = webApp ? webFiles(name) : [
       { path: 'src/main.blood', text: source, caret: source.indexOf('Hello') },
-      { path: 'package.blood', text: manifest },
     ];
+    tabs = files.map((f) => f.path);
+    files.push({ path: 'package.blood', text: manifest });
     side = 'files';
     collapsed.clear();
     activate(files[0]);
     drawSide();
+    if (webApp) web.open();
     persist();
   };
 }
@@ -1998,7 +2029,23 @@ function revealSource(path, line, from, { record = true } = {}) {
   if (record) visit(file, pos, pos, origin);
   else jump(pos);
 }
+const web = installWeb({
+  btn, icon, download, toast,
+  read: () => ({ files, project }),
+  ensureActive() {
+    if (!current) activate(fileBy('index.html'));
+    if (small() && showSide) displaySide(side);
+  },
+  resize() {
+    later();
+    requestAnimationFrame(() => {
+      view?.requestMeasure();
+      paintMap();
+    });
+  },
+});
 const runner = installRunner({
+  web,
   icon,
   btn,
   popup,
@@ -2031,6 +2078,7 @@ const runner = installRunner({
 });
 const actions = {
   ...runner.actions,
+  ...web.actions,
   formatProject,
   project: newProject,
   open: () => $('#openfiles').click(),
@@ -2426,6 +2474,7 @@ new MutationObserver(syncAltar).observe(pulseButton, {
 cssSettings();
 drawSide();
 activate(fileBy(cached?.active) || fileBy(tabs[0]), false);
+if (cached?.preview && current && web.isProject()) web.open();
 // The untouched example is known good. Keep the compiler lazy for visitors
 // who only want to explore it, but recheck a restored project on load.
 if (

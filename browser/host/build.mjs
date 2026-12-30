@@ -58,6 +58,21 @@ const worker = await build({
   minify: true,
   legalComments: 'none',
 });
+// Both targets bundle the same upstream blood-web runtime. Only the editor
+// frame includes the hot reload channel, never the published site.
+async function webClient(preview) {
+  const result = await build({
+    entryPoints: ['web-client.js'],
+    bundle: true,
+    format: 'iife',
+    target: 'es2022',
+    define: { WEB_PREVIEW: String(preview) },
+    write: false,
+    minify: true,
+    legalComments: 'none',
+  });
+  return result.outputFiles[0].text;
+}
 const artefact = await build({
   entryPoints: ['app.js'],
   loader: { '.webp': 'dataurl' },
@@ -77,6 +92,14 @@ const artefact = await build({
       bats: audio('countess-bats.mp3'),
     }),
     OFFLINE_WORKER: JSON.stringify(worker.outputFiles[0].text),
+    WEB_FRAME_CLIENT: JSON.stringify(await webClient(true)),
+    WEB_SITE_CLIENT: JSON.stringify(await webClient(false)),
+    WEB_LICENSE: JSON.stringify(read('blood-web/LICENSE')),
+    WEB_TEMPLATE: JSON.stringify({
+      'src/main.blood': read('web-template/main.blood'),
+      'index.html': read('web-template/index.html'),
+      'style.css': read('web-template/style.css'),
+    }),
     BLOOD_WASM: JSON.stringify(wasm),
     STD_INDEX: JSON.stringify(compressed('../catalogue/std.json')),
     PARSE_WASM: JSON.stringify(parser),
@@ -90,7 +113,7 @@ let css = read('bloide.css')
   .replace('%BLOOD_ITALIC%', officialFont('openmono-kinky-400i'))
   .replace('%INTER%', font('@fontsource-variable/inter/files/inter-latin-wght-normal'))
   .replace('%MONO%', font('@fontsource/jetbrains-mono/files/jetbrains-mono-latin-400-normal'));
-css += '\n' + read('tabs.css') + '\n' + read('runner.css');
+css += '\n' + read('tabs.css') + '\n' + read('runner.css') + '\n' + read('web.css');
 css +=
   '\n' +
   (read('dracula.css') + '\n' + read('keep.css') + '\n' + read('gothic.css') + '\n' + read('secrets.css'))
@@ -101,6 +124,7 @@ css +=
       (_, name) => art[name.toLowerCase()],
     );
 const licences = [
+  'blood-web/LICENSE',
   'fonts/anton-OFL.txt',
   'fonts/OpenMono-OFL.txt',
   '../../terminal/BLOOD-LICENSE.txt',

@@ -68,6 +68,20 @@ test "fallback" {
 }
 ```
 
+## Web apps
+
+Choose **File → New project → Web App** to start with a working Ruby Counter. Export the current project first if you need to keep its sources. Opening a project folder with an `index.html` at its root also opens the preview.
+
+1. Edit `index.html` and `style.css` with syntax highlighting, completion and folding. Link local stylesheets with `<link rel="stylesheet" href="./style.css">`. Plain HTML and CSS work without Blood.
+2. Put controls inside one element with `id="app"`. A button with `data-bw-action="1"` sends the number 1 when clicked. Each `<output data-bw-value></output>` displays the text returned by `draw`.
+3. Edit `src/main.blood`. The island uses `init() -> i64`, `update(state: i64, action: i64) -> i64` and `draw(state: i64) -> str` in one namespace. Both state and actions are signed 64-bit integers. Try changing the increment to 5 while the counter is running.
+
+Styles change in place. HTML edits rebuild the page with the current model. Blood edits swap the WebAssembly module using a snapshot. A build error leaves the last working preview visible. **Run** restarts the app with `init()`. Use **View → Live preview** to toggle the pane and **Run → Run in terminal** to run `main()` separately.
+
+**Export** in the preview rebuilds the current files and downloads a static site ZIP. Extract it and open `index.html` offline or publish its contents under a static host. The site includes the sanitised page, linked CSS, a bundled loader, the runtime licence and, for interactive projects, `app.wasm`. The loader uses an embedded copy on `file:` URLs. **Ctrl+S** saves locally. **Export project as ZIP** keeps the editable sources.
+
+The browser target uses Bloide's WebAssembly subset compiler and the [blood-web runtime](https://github.com/anomalyco/blood-web/tree/7455e0ebf55a8fe4691380ed100dc1eef2054687) ([MIT licence](browser/host/blood-web/LICENSE)). It supports a single interactive island with click actions and text output. The preview runs in a sandbox without external network access. Use embedded images or inline SVG. Custom scripts, additional asset files, server rendering and external Blood packages are outside this target.
+
 ## Running Blood
 
 **Run** or Ctrl+F5 invokes the port of the Blood 0.0.26 compiler. The first compiler command fetches its compressed module beside the editor on Pages. The self-contained HTML embeds the module. Subsequent checks and runs reuse the compiled module with fresh linear memory and a fresh simulated disk. Files and terminal output stay in the tab. Stop discards the worker.
