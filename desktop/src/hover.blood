@@ -8,6 +8,7 @@ struct HoverInfo {
 
 struct SymbolHover {
     due: u64 = 0
+    retiring: bool = false
     file: u64 = 0
     start: u32 = 0
     end: u32 = 0
@@ -22,9 +23,30 @@ struct SymbolHover {
 }
 
 fn State.hide_hover(mut s: State) {
+    s.input_state.gutter_line = 0
     s.hover.due = 0
+    s.hover.retiring = false
     s.hover.end = 0
     s.hover.info = HoverInfo {}
+}
+
+// Reuse the hover deadline while crossing a gap between characters.
+// Explicit actions, edits and leaving the code pane still dismiss immediately.
+priv fn State.hover_gap(mut s: State, delay: bool) {
+    if !delay || s.hover.info.signature.is_empty() { s.hide_hover(); return }
+    if s.hover.retiring { return }
+    s.hover.retiring = true
+    s.hover.due = std.perf.now_ns() + 110_000_000
+}
+
+// Report the visible row, counting from one. The 18px leading padding
+// belongs to the code cell and still allows positioning the caret at column 1.
+fn State.gutter_at(s: State, x: f32, y: f32, height: f32) -> u32 {
+    if x < 0.0 || x >= s.input_state.gutter - 18.0 || y < 8.0 ||
+        y >= height || s.picker.open || !s.menu.is_empty() || s.active >= s.files.len() { return 0 }
+    let b = s.files[s.active]
+    let row = ((y - 8.0) / s.row_height).to_u32()
+    if b.top + row < b.meta[1] { row + 1 } else { 0u32 }
 }
 
 priv fn hover_identifier(b: Buffer, pos: u32) -> bool {
@@ -36,16 +58,19 @@ priv fn hover_identifier(b: Buffer, pos: u32) -> bool {
 // The view can consume duplicate motion before queuing a model update. Never
 // suppress selection drags or the first event leaving the previous token.
 fn State.needs_move(s: State, ev: ui.InputEvent, cell: f32) -> bool {
-    if s.dragging || !(ev.kind is .Move) { return true }
+    if s.input_state.thumb || s.dragging || !(ev.kind is .Move) { return true }
+    let number = s.gutter_at(ev.x, ev.y, ev.rect.h)
+    if number != 0 || s.input_state.gutter_line != 0 { return number != s.input_state.gutter_line }
     let previous = s.hover.end != 0
     if s.picker.open || !s.menu.is_empty() || s.active >= s.files.len() || cell <= 0.0 ||
-        ev.x < GUTTER || ev.y < 8.0 || ev.x >= ev.rect.w || ev.y >= ev.rect.h { return previous }
+        ev.x < s.input_state.gutter || ev.y < 8.0 || ev.x >= ev.rect.w || ev.y >= ev.rect.h { return previous }
     let b = s.files[s.active]
     let row = b.top + ((ev.y - 8.0) / s.row_height).to_u32()
-    if row >= b.meta[1] || !symbol_source(b) { return previous }
+    if row >= b.meta[1] || !symbol_source(b) { return previous && !s.hover.retiring }
     let bounds = b.line(row, true)
-    let pos = bounds[1] + b.left + ((ev.x - GUTTER) / cell).to_u32()
-    if pos >= bounds[2] { return previous }
+    let pos = bounds[1] + b.left + ((ev.x - s.input_state.gutter) / cell).to_u32()
+    if pos >= bounds[2] { return previous && !s.hover.retiring }
+    if s.hover.retiring { return hover_identifier(b, pos) }
     if previous {
         return s.hover.file != s.active || pos < s.hover.start || pos >= s.hover.end ||
             s.hover.width != ev.rect.w || s.hover.height != ev.rect.h
@@ -55,24 +80,28 @@ fn State.needs_move(s: State, ev: ui.InputEvent, cell: f32) -> bool {
 
 // Pointer motion touches only the visible line and a small range around the
 // pointer. No file reads, project indexing, selection or caret changes here.
-fn State.hover_at(mut s: State, row: u32, col: u32, x: f32, y: f32) {
+fn State.hover_at(mut s: State, row: u32, col: u32, x: f32, y: f32, delay: bool = false) {
     if s.active >= s.files.len() || s.picker.open || !s.menu.is_empty() || s.dragging {
         s.hide_hover()
         return
     }
     let b = s.files[s.active]
-    if b.top + row >= b.meta[1] || !symbol_source(b) { s.hide_hover(); return }
+    if b.top + row >= b.meta[1] || !symbol_source(b) { s.hover_gap(delay); return }
     let line = b.line(b.top + row, true)
     let pos = line[1] + b.left + col
-    if pos >= line[2] { s.hide_hover(); return }
-    if s.hover.file == s.active && s.hover.start <= pos && pos < s.hover.end { return }
-    if !hover_identifier(b, pos) { s.hide_hover(); return }
+    if pos >= line[2] { s.hover_gap(delay); return }
+    if s.hover.file == s.active && s.hover.start <= pos && pos < s.hover.end {
+        if s.hover.retiring { s.hover.due = 0; s.hover.retiring = false }
+        return
+    }
+    if !hover_identifier(b, pos) { s.hover_gap(delay); return }
     let range = [0u32; 5]
     if editor.command(b.handle, 8, 4, [pos, pos], mut range) != 5 || range[0] > pos || range[1] <= pos {
         s.hide_hover()
         return
     }
     s.hover.info = HoverInfo {}
+    s.hover.retiring = false
     s.hover.start = range[0]
     s.hover.end = range[1]
     s.hover.file = s.active
@@ -245,7 +274,7 @@ priv fn hover_info(files: [Buffer], index: [UnitIndex], file: u64, pos: u32) -> 
 fn State.resolve_hover(mut s: State) needs { std.sys.Fs } {
     if s.hover.due == 0 { return }
     s.hover.due = 0
-    if s.hover.file != s.active || s.active >= s.files.len() || s.picker.open || !s.menu.is_empty() {
+    if s.hover.retiring || s.hover.file != s.active || s.active >= s.files.len() || s.picker.open || !s.menu.is_empty() {
         s.hide_hover()
         return
     }

@@ -79,3 +79,33 @@ test "compiler snapshots keep unsaved text and breakpoints follow their source f
         assert s.jobs.request.contains("// draft") && s.files[0].dirty
     }
 }
+
+test "tab strip uses measured slots, follows the pointer and restores order on cancellation" {
+    let s = tab_example()
+    defer s.close()
+    let a = tab_span(s.files[0])
+    let b = tab_span(s.files[1])
+    assert b > a
+    assert tab_window(s, 760.0 - sidebar_width(s, 760.0) - 44.0, true)[1] == 3
+    let range = tab_window(s, a + b + 1.0)
+    assert range[0] == 0 && range[1] == 2
+    s.manual_tabs = true
+    s.tab_offset = 1
+    assert tab_window(s, 200.0)[0] == 1
+    s.manual_tabs = false
+    let ev = ui.DragEvent {
+        kind: .Start, x: 345.0, y: 70.0, start_x: 345.0, start_y: 70.0, dx: 0.0, dy: 0.0,
+        rect: ui.Rect { x: 298.0, y: 57.0, w: a - 30.0, h: 41.0 },
+    }
+    s.tab_drag(0, ev)
+    ev.kind = .Move
+    ev.dx = 42.0
+    s.tab_drag(0, ev)
+    assert s.drag_tab.moved && s.drag_tab.x == 340.0 && s.tabs[0] == 0
+    ev.dx = 400.0
+    s.tab_drag(0, ev)
+    assert s.tabs[2] == 0 && tab_window(s, 200.0)[0] == 2
+    ev.kind = .Cancel
+    s.tab_drag(0, ev)
+    assert !s.drag_tab.active && s.tabs[0] == 0 && s.tabs[1] == 1 && s.tabs[2] == 2
+}

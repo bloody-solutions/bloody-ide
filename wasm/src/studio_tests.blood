@@ -78,3 +78,14 @@ test "a pending auto check cannot supersede explicit Run" {
     s.handle("later", "check", 0, 0, 0)
     assert !s.jobs.running && s.jobs.action == "run"
 }
+
+test "editor resolves the file extension before starting a lexer" {
+    let b = Buffer { path: "src/thing.Js" }
+    assert b.lexer() == syntax.start("js")
+    b.path = "/app.v6/example/data.json"
+    assert b.lexer() == syntax.start("json")
+    b.path = "view.tsx"
+    assert b.lexer() == syntax.start("tsx")
+    b.path = "LICENSE"
+    assert b.lexer() == syntax.start("")
+}

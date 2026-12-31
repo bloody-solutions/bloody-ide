@@ -45,7 +45,8 @@ for (const [file, url, w, h] of [
   if (file === 'castle') {
     const enlarged = await sharp(rgba, { raw: { width: w, height: h, channels: 4 } })
       .resize(452, 452, { kernel: 'nearest' }).raw().toBuffer();
-    save(file, enlarged, 0.37);
+    // Match the web's moon and stonework on the linear-light native canvas.
+    save(file, enlarged, 0.57);
   } else save(file, rgba);
 }
 
@@ -65,16 +66,53 @@ const names = {
   package: 'Package', text: 'FileText', down: 'ChevronDown', right: 'ChevronRight', panel: 'PanelLeft',
   back: 'ArrowLeft', forward: 'ArrowRight', more: 'Ellipsis', plus: 'Plus', close: 'X',
   file: 'File', newfolder: 'FolderInput', archive: 'Archive', drive: 'HardDrive', code: 'Code',
+  'files-purple': 'Files',
+  'files-muted': 'Files',
+  'folder-open': 'FolderOpen',
+  'readme': 'BookOpen',
+  'outline': 'ChevronsDown',
+  'outline-closed': 'ChevronsRight',
+  'box': 'Box',
+  'quick': 'Search',
+  'find': 'Search',
+  'stop': 'Square',
+  'shield-ok': 'ShieldCheck',
+  'tab-package': 'Package',
+  'tab-package-active': 'Package',
+  'tab-book': 'BookOpen',
+  'tab-book-active': 'BookOpen',
+  'close-active': 'X',
+  'close-gold': 'X',
+};
+const ink = {
+  'files-purple': '#ae88ff',
+  'files-muted': '#c6aca4',
+  'folder-open': '#a397a9',
+  'readme': '#e5b16b',
+  'outline': '#e5b16b',
+  'outline-closed': '#e5b16b',
+  'box': '#e5b16b',
+  'quick': '#e5b16b',
+  'find': '#bcafc4',
+  'stop': '#fff4ea',
+  'shield-ok': '#00ed8a',
+  'tab-package': '#bcafc4',
+  'tab-package-active': '#ffffff',
+  'tab-book': '#bcafc4',
+  'tab-book-active': '#ffffff',
+  'close-active': '#ffffff',
+  'close-gold': '#e5b16b',
+  folder: '#a397a9', down: '#a397a9', right: '#a397a9',
 };
 for (const [name, id] of Object.entries(names)) {
   const shapes = icons[id].map(([tag, props]) => {
     const attrs = Object.entries(props).map(([k, v]) => `${k}="${v}"`).join(' ');
     return `<${tag} ${attrs}/>`;
   }).join('');
-  const colour = name === 'play' ? '#fff4ea' : name === 'files' ? '#fa123f'
+  const colour = ink[name] ?? (name === 'play' ? '#fff4ea' : name === 'files' ? '#fa123f'
     : ['search', 'braces', 'shield', 'terminal', 'book', 'settings'].includes(name) ? '#c6aca4'
-    : ['folder', 'down', 'right', 'back', 'forward', 'close', 'plus', 'more'].includes(name) ? '#bcb1c8'
-    : '#e5b16b';
+    : ['back', 'forward', 'close', 'plus', 'more'].includes(name) ? '#bcafc4'
+    : '#e5b16b');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
     fill="none" stroke="${colour}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${shapes}</svg>`;
   await vector('icon-' + name, Buffer.from(svg), 48, 48);

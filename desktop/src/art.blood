@@ -1,9 +1,12 @@
 namespace studio
 
-priv const ICON_NAMES: [str; 30] = [
+priv const ICON_NAMES: [str; 47] = [
     "files", "search", "braces", "shield", "terminal", "book", "settings", "open", "save", "play",
     "check", "test", "debug", "new", "folder", "package", "text", "down", "right", "panel",
     "back", "forward", "more", "plus", "close", "file", "newfolder", "archive", "drive", "code",
+    "files-purple", "files-muted", "folder-open", "readme", "outline", "outline-closed", "box",
+    "quick", "find", "stop", "shield-ok", "tab-package",
+    "tab-package-active", "tab-book", "tab-book-active", "close-active", "close-gold",
 ]
 
 struct Artwork {
@@ -54,11 +57,11 @@ fn icon(mut v: ui.View<Msg>, art: Artwork, key: str, name: str, size: f32) {
     }
     // Keep controls usable in an unpackaged development build.
     let glyph = match name {
-        "files" | "file" => "F"
-        "search" => "?"
+        "files" | "files-purple" | "files-muted" | "file" => "F"
+        "search" | "find" | "quick" => "?"
         "braces" | "code" => "{"
         "settings" => "*"
-        "open" | "folder" => "O"
+        "open" | "folder" | "folder-open" => "O"
         "save" => "S"
         "play" | "right" | "forward" => ">"
         "back" => "<"
@@ -66,7 +69,7 @@ fn icon(mut v: ui.View<Msg>, art: Artwork, key: str, name: str, size: f32) {
         "test" | "terminal" => "T"
         "debug" => "D"
         "new" | "newfolder" | "plus" => "+"
-        "close" => "×"
+        "close" | "close-active" | "close-gold" => "×"
         "down" => "v"
         "more" => "…"
         _ => "◇"

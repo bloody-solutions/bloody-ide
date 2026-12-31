@@ -19,6 +19,15 @@ struct State {
     job_rev: u64 = 0
     health: str = "Ready"
     panel: bool = false
+    output_title: str = "Output"
+    job_deadline: u64 = 0
+    dim_caret: bool = false
+    blink_due: u64 = 0
+    prefs_due: u64 = 0
+    session_file: str = ""
+    session_seen: Option<std.sys.Stat> = .None
+    single_file: bool = false
+    discarded: bool = false
     arranged: bool = false
     menu_pick: u64 = 0
     bundled: bool = false
@@ -107,7 +116,7 @@ fn project(input: str) -> Option<State> needs { std.sys.Fs } {
     let stat = std.sys.Fs.stat(path) ?? return .None
     let dir = stat.kind is .Dir
     let root = if dir { path.clone() } else { std.path.parent(path) ?? return .None }
-    let s = State { root: root.clone() }
+    let s = State { root: root.clone(), single_file: !dir }
     let paths: Vec<str> = []
     if dir { sources(root, 0, mut paths, mut s.folders, if root.ends_with("/") { root.len() } else { root.len()+1 }) } else { paths.push(path.clone()) }
     std.slice.sort(mut paths.view_of_mut())
@@ -130,7 +139,11 @@ fn project(input: str) -> Option<State> needs { std.sys.Fs } {
             if s.files[i].path.ends_with("/src/catalog.blood") {
                 s.demo = true
                 s.tabs.push(i)
-                break
+            }
+        }
+        if s.demo {
+            for i in 0..s.files.len() {
+                if s.files[i].path.ends_with("/src/math.blood") { s.tabs.push(i); break }
             }
         }
     }

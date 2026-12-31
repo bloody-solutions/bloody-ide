@@ -116,3 +116,55 @@ test "the native editor routes web shortcuts through the command and project tru
     s.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, mut cmds)
     assert s.request == "format-selection"
 }
+
+test "the compact gutter only toggles breakpoints on the line number button" {
+    let s = input_example("alpha\nbeta\ngamma\n")
+    defer s.close()
+    s.input_state.gutter = 61.0
+    s.files[0].top = 1
+    let ev = ui.InputEvent {
+        kind: .Move, x: 25.0, y: 12.0, mods: ui.Mods {}, time_ns: 7,
+        rect: ui.Rect { x: 0.0, y: 0.0, w: 600.0, h: 480.0 }
+    }
+    assert s.needs_move(ev, 10.0)
+    let _ = s.simulate(.Move, ev.x, ev.y)
+    assert s.input_state.gutter_line == 1 && !s.needs_move(ev, 10.0)
+    ev.y += s.row_height
+    assert s.needs_move(ev, 10.0)
+    let _ = s.simulate(.Move, ev.x, ev.y)
+    assert s.input_state.gutter_line == 2
+    let _ = s.simulate(.Leave, ev.x, ev.y)
+    assert s.input_state.gutter_line == 0
+    let q = s.simulate(.Down { button: .Left, clicks: 1 }, 43.0, 12.0)
+    assert q.is_empty() && s.files[0].meta[3] == 6
+}
+
+test "Ctrl click remembers the caret before the pointer moved it" {
+    provide { std.sys.Host } {
+        let s = input_example("fn run() {}\nfn main() { run() }\n")
+        defer s.close()
+        s.files[0].select(8, 8)
+        let _ = s.simulate(.Down { button: .Left, clicks: 1 }, GUTTER + 130.0, 12.0 + s.row_height, ui.Mods { ctrl: true })
+        s.edit_action("definition")
+        assert s.files[0].meta[2] == 3 && s.files[0].meta[3] == 6
+        s.navigate_to(false)
+        assert s.files[0].meta[3] == 8 && !s.changed()
+    }
+}
+
+test "scroll thumb drag and track paging leave the caret and document untouched" {
+    let s = input_example("line\n".repeat(999))
+    defer s.close()
+    let x = GUTTER + 196.0
+    let _ = s.simulate(.Down { button: .Left, clicks: 1 }, x, 12.0)
+    assert s.input_state.thumb && !s.dragging
+    let _ = s.simulate(.Move, x - 40.0, 100.0)
+    assert s.files[0].top == 997 && s.files[0].meta[3] == 0
+    let _ = s.simulate(.Up { button: .Left }, x - 40.0, 100.0)
+    assert !s.input_state.thumb
+    let _ = s.simulate(.Down { button: .Left, clicks: 1 }, x, 2.0)
+    assert s.files[0].top == 994 && !s.changed()
+    let _ = s.simulate(.Key { key: .Home, repeat: false }, 0.0, 0.0, ui.Mods { ctrl: true })
+    assert s.files[0].top == 0 && s.files[0].meta[3] == 0 && !s.changed()
+    assert scroll_thumb(3, 3, 0, 80.0).limit == 0
+}

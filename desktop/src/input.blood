@@ -1,8 +1,13 @@
 namespace studio
 
 struct InputState {
+    gutter: f32 = GUTTER
+    gutter_line: u32 = 0
+    clicked_from: Option<Location> = .None
     wheel_x: f32 = 0.0
     wheel_y: f32 = 0.0
+    thumb: bool = false
+    grab: f32 = 0.0
     wheel_file: u64 = 0
     drag_file: u64 = 0
     drag_start: u32 = 0
@@ -57,7 +62,11 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
             cmds.send(.Action(if direction == 0 { "back" } else { "forward" }))
             return
         }
+        let head = s.files[i].meta[3]
         editor.navigate(h, direction, mods.shift, ctrl || mods.opt, s.rows, mut s.files[i].meta)
+        // The scroll thumb and wheel can move the viewport without moving
+        // the caret. Home at byte zero must still take us back to the top.
+        if head == s.files[i].meta[3] { s.files[i].reveal(s.rows, s.cols) }
         return
     }
     match key {
@@ -155,6 +164,51 @@ priv fn Buffer.horizontal_limit(b: Buffer, rows: u32, cols: u32) -> u32 {
     longest + 1 - std.num.min(cols, longest + 1)
 }
 
+// Draw and hit-test the same thin overlay as the web viewport. A fixed
+// minimum thumb size keeps large documents usable without laying them out.
+struct ScrollThumb { limit: u32, length: f32, top: f32 }
+
+fn scroll_thumb(total: u32, visible: u32, top: u32, height: f32) -> ScrollThumb {
+    let last = total - std.num.min(total, visible)
+    if last == 0 || height < 36.0 { return ScrollThumb { limit: 0, length: 0.0, top: 0.0 } }
+    let size = std.num.max(24.0f32, height * visible.to_f32() / total.to_f32())
+    ScrollThumb { limit: last, length: size, top: (height - size) * std.num.min(top, last).to_f32() / last.to_f32() }
+}
+
+priv fn State.thumb_event(mut s: State, e: ui.InputEvent) -> bool {
+    let i = s.active
+    if !s.input_state.thumb {
+        if !(e.kind is .Down { button: .Left, .. }) || e.x < e.rect.w - 8.0 { return false }
+    } else {
+        if e.kind is .Up || e.kind is .Cancel || e.kind is .Blur || s.input_state.drag_file != i {
+            s.input_state.thumb = false
+            return true
+        }
+        if !(e.kind is .Move) { return false }
+    }
+    let thumb = scroll_thumb(s.files[i].meta[1], s.rows, s.files[i].top, e.rect.h)
+    if thumb.limit == 0 { s.input_state.thumb = false; return false }
+    if !s.input_state.thumb {
+        s.hide_hover()
+        s.dragging = false
+        s.input_state.wheel_y = 0.0
+        if e.y < thumb.top {
+            s.files[i].top -= std.num.min(s.files[i].top, s.rows)
+        } else if e.y > thumb.top + thumb.length {
+            s.files[i].top = std.num.min(thumb.limit, s.files[i].top + s.rows)
+        } else {
+            s.input_state.drag_file = i
+            s.input_state.thumb = true
+            s.input_state.grab = e.y - thumb.top
+        }
+    } else {
+        let span = e.rect.h - thumb.length
+        let ratio = std.num.max(0.0f32, std.num.min(1.0f32, (e.y - s.input_state.grab) / span))
+        s.files[i].top = std.num.min(thumb.limit, (ratio * thumb.limit.to_f32() + 0.5).to_u32())
+    }
+    true
+}
+
 priv fn State.wheel(mut s: State, x: f32, y: f32, precise: bool, cell: f32, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
     let i = s.active
     if s.input_state.wheel_file != i {
@@ -200,7 +254,7 @@ priv fn Buffer.unit_range(b: Buffer, clicks: u32) -> (u32, u32) {
 priv fn State.pointer_event(mut s: State, x: f32, y: f32, cell: f32, mods: ui.Mods, clicks: u32, mut cmds: ui.Cmds<Msg>) {
     let i = s.active
     let row = (std.num.max(0.0f32, y - 8.0) / s.row_height).to_u32()
-    let col = (std.num.max(0.0f32, x - GUTTER) / cell + 0.5).to_u32()
+    let col = (std.num.max(0.0f32, x - s.input_state.gutter) / cell + 0.5).to_u32()
     if clicks == 0 {
         if !s.dragging || s.input_state.drag_file != i { return }
         if y < 8.0 && s.files[i].top > 0 { s.files[i].top -= 1 }
@@ -214,12 +268,14 @@ priv fn State.pointer_event(mut s: State, x: f32, y: f32, cell: f32, mods: ui.Mo
     }
     s.close_picker()
     s.dragging = false
-    if x < GUTTER && row + s.files[i].top < s.files[i].meta[1] {
+    // The final 18px are padding inside the code cell in the web editor.
+    if x < s.input_state.gutter - 18.0 && row + s.files[i].top < s.files[i].meta[1] {
         let start = s.files[i].line(row + s.files[i].top, true)[1]
         s.files[i].select(start, start)
         cmds.send(.Action("breakpoint"))
         return
     }
+    if mods.ctrl || mods.cmd { s.input_state.clicked_from = .Some(s.location()) }
     s.files[i].pointer(row, col, mods.shift)
     if mods.ctrl || mods.cmd { s.request = "definition"; return }
     s.input_state.drag_file = i
@@ -236,22 +292,34 @@ priv fn State.pointer_event(mut s: State, x: f32, y: f32, cell: f32, mods: ui.Mo
 fn State.input(mut s: State, move ev: ui.InputEvent, cell: f32, mut cmds: ui.Cmds<Msg>) {
     let i = s.active
     s.rows = std.num.max(1u32, (std.num.max(0.0f32, ev.rect.h - 8.0) / s.row_height).to_u32())
-    s.cols = std.num.max(1u32, ((std.num.max(GUTTER, ev.rect.w) - GUTTER) / cell).to_u32())
+    s.cols = std.num.max(1u32, ((std.num.max(s.input_state.gutter, ev.rect.w) - s.input_state.gutter) / cell).to_u32())
+    if s.thumb_event(ev) { return }
     let was_dirty = s.files[i].dirty
     let before = s.files[i].meta
     if !(ev.kind is .Move) { s.hide_hover() }
     match move ev.kind {
-        .Text { text } => s.typed(text)
+        .Text { text } => {
+            // Printable input and IME commits can arrive without a key event.
+            if s.mode == "references" { s.close_picker() }
+            s.typed(text)
+        }
         .Key { key, .. } => s.key(key, ev.mods, mut cmds)
         .Wheel { dx, dy, precise } => { s.wheel(dx, dy, precise, cell, ev.mods, mut cmds); return }
         .Down { button: .Left, clicks } => s.pointer_event(ev.x, ev.y, cell, ev.mods, std.num.max(1u32, clicks), mut cmds)
         .Down { button: .Right, .. } => { s.close_picker(); cmds.send(.Panel("edit")); return }
         .Move => {
             if !s.dragging {
-                if ev.x >= GUTTER && ev.y >= 8.0 && ev.x < ev.rect.w && ev.y < ev.rect.h {
+                let number = s.gutter_at(ev.x, ev.y, ev.rect.h)
+                if number != 0 {
+                    s.hide_hover()
+                    s.input_state.gutter_line = number
+                    return
+                }
+                s.input_state.gutter_line = 0
+                if ev.x >= s.input_state.gutter && ev.y >= 8.0 && ev.x < ev.rect.w && ev.y < ev.rect.h {
                     s.hover.width = ev.rect.w
                     s.hover.height = ev.rect.h
-                    s.hover_at(((ev.y - 8.0) / s.row_height).to_u32(), ((ev.x - GUTTER) / cell).to_u32(), ev.x, ev.y)
+                    s.hover_at(((ev.y - 8.0) / s.row_height).to_u32(), ((ev.x - s.input_state.gutter) / cell).to_u32(), ev.x, ev.y, true)
                 } else { s.hide_hover() }
                 return
             }
@@ -262,7 +330,7 @@ fn State.input(mut s: State, move ev: ui.InputEvent, cell: f32, mut cmds: ui.Cmd
     }
     let after = s.files[i].meta
     if before[0] != after[0] || before[4] != after[4] || before[5] != after[5] || was_dirty != s.files[i].dirty {
-        s.outline_due = std.perf.now_ns() + 300_000_000
+        s.outline_due = std.perf.now_ns() + 260_000_000
         if s.picker.open && s.mode == "complete" { s.update_completion() }
     }
     if was_dirty != s.files[i].dirty { s.explorer_rev += 1 }

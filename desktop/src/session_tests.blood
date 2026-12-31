@@ -1,0 +1,105 @@
+namespace studio
+
+test "session restores a draft, selection, tab order and preferences without touching the project" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-session") { dir =>
+            let root = std.path.join(dir, "project")
+            std.sys.Fs.create_dir(root)?
+            let main = std.path.join(root, "main.blood")
+            std.sys.Fs.write_atomic(main, "namespace demo\n")?
+            std.sys.Fs.write_atomic(std.path.join(root, "lib.blood"), "namespace other\n")?
+            let .Some(s) = project(root) else { assert false; return }
+            defer s.close()
+            s.restore_session(dir)
+            s.midnight = true
+            s.sidebar_hidden = true
+            s.live = false
+            s.code_size = 21.8
+            s.files[s.active].insert("// draft\n")
+            s.files[s.active].select(8, 3)
+            s.query = "lib.blood"
+            s.workspace_action("open")
+            assert s.files.len() == 2 && s.active == 0 && s.changed()
+            s.store_session()
+            assert std.sys.Fs.lstat(s.session_file)?.mode & 63u16 == 0
+            let .Some(p) = project(root) else { assert false; return }
+            defer p.close()
+            p.restore_session(dir)
+            assert p.tabs.len() == 2 && p.tabs[0] == 1 && p.tabs[1] == 0 && p.active == 0
+            assert p.midnight && p.sidebar_hidden && !p.live && p.row_height == ROW + 5.0
+            assert p.files[1].dirty && p.files[1].slice(0, 9) == "// draft\n"
+            assert p.files[1].meta[2] == 8 && p.files[1].meta[3] == 3
+            assert std.sys.Fs.read_text(main)? == "namespace demo\n"
+            p.discarded = true
+            p.store_session()
+            // The older instance cannot overwrite a more recent discard.
+            s.store_session()
+            let .Some(q) = project(root) else { assert false; return }
+            defer q.close()
+            q.restore_session(dir)
+            assert !q.changed() && q.midnight && q.tabs.len() == 2
+        }?
+    }
+}
+
+test "restore skips externally modified files, keeps their draft and can recover a new file" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-external") { dir =>
+            let root = std.path.join(dir, "project")
+            std.sys.Fs.create_dir(root)?
+            let main = std.path.join(root, "main.blood")
+            std.sys.Fs.write_atomic(main, "before")?
+            let .Some(s) = project(root) else { assert false; return }
+            defer s.close()
+            s.restore_session(dir)
+            s.files[0].insert("//")
+            s.query = "added.blood"
+            s.create_entry(false)
+            s.files[1].insert("fn test() {}")
+            s.store_session()
+            let copy = std.sys.Fs.read_text(s.session_file)?
+            std.sys.Fs.write_atomic(main, "after")?
+            let .Some(p) = project(root) else { assert false; return }
+            defer p.close()
+            p.restore_session(dir)
+            assert p.files[0].slice(0, 5) == "after" && !p.files[0].dirty
+            assert p.files.len() == 2 && p.files[1].fresh && p.files[1].dirty
+            assert p.files[1].slice(0, 12) == "fn test() {}"
+            assert p.status.starts_with("Disk changed.")
+            p.store_session()
+            assert std.sys.Fs.read_text(s.session_file)? == copy
+            assert !std.sys.Fs.exists(p.files[1].path)?
+        }?
+    }
+}
+
+test "direct input stays in the focused editor and yields to menus, popups and composition" {
+    let b = Buffer { path: "main.blood" }
+    b.open("fn check() {}")
+    let s = State { root: "." }
+    defer s.close()
+    s.files.push(move b)
+    s.remember_tab()
+    let w = ui.Scene.new<Msg>(1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Focus { id: code_id() }, draw, on)
+    let e = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, a: 0, b: 955, mods: 0, t_ns: 0 }
+    s.menu = "edit-menu"
+    assert !s.fast_event(e, mut w)
+    s.menu = ""
+    s.picker.open = true
+    assert !s.fast_event(e, mut w)
+    s.picker.open = false
+    s.closing = true
+    assert !s.fast_event(e, mut w)
+    s.closing = false
+    assert s.fast_event(e, mut w)
+    assert s.files[0].slice(0, 3) == "λfn"
+    e.kind = ui.engine.EV_COMMIT
+    assert !s.fast_event(e, mut w)
+    let _ = on(mut s, .Action("zoom-in"), ui.Cmds.new<Msg>())
+    assert s.row_height == ROW + 1.0
+    let _ = on(mut s, .Action("zoom-reset"), ui.Cmds.new<Msg>())
+    assert s.row_height == ROW && s.code_size == CODE_SIZE
+}

@@ -45,3 +45,14 @@ test "visible line reads stay bounded on horizontally scrolled long lines" {
         assert cache.rows[1].text == ""
     }
 }
+
+test "editor resolves the file extension before starting a lexer" {
+    let b = Buffer { path: "src/thing.Js" }
+    assert b.lexer() == syntax.start("js")
+    b.path = "/app.v6/example/data.json"
+    assert b.lexer() == syntax.start("json")
+    b.path = "view.tsx"
+    assert b.lexer() == syntax.start("tsx")
+    b.path = "LICENSE"
+    assert b.lexer() == syntax.start("")
+}

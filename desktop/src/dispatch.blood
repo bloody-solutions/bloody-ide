@@ -1,0 +1,89 @@
+namespace studio
+
+// Plain editor text and navigation already have a single known destination.
+// Skip the UI's full declaration replay to discover that same target on each
+// keystroke. Composition, focus, shortcuts, pickers and drags use normal routing.
+fn State.fast_event(mut s: State, e: ui.engine.HostEvent, mut scene: ui.Scene<Msg>) -> bool {
+    if e.kind != ui.engine.EV_KEY && e.kind != ui.engine.EV_TEXT { return false }
+    if s.picker.open || s.closing || s.resetting || !s.pending.is_empty() || !s.menu.is_empty() ||
+       s.input_state.thumb || s.dragging || s.drag_tab.active || s.tabs.is_empty() || scene.focused() != code_id() { return false }
+    let mods = ui.engine.mac_mods(e.mods)
+    if mods.ctrl || mods.cmd || mods.opt { return false }
+    let .Some(area) = scene.rect_of(code_id()) else { return false }
+    let kind: ui.InputKind = .Move
+    if e.kind == ui.engine.EV_TEXT {
+        if e.b < 32 || e.b > 1114111 || e.b == 127 || (e.b >= 55296 && e.b <= 57343) { return false }
+        let text = ""
+        text.push_char(std.text.Char(e.b.to_u32()))
+        kind = .Text { text: move text }
+    } else {
+        let key = ui.engine.mac_key(e.a)
+        match key {
+            .Left | .Right | .Home | .End | .Up | .Down | .PageUp | .PageDown | .Backspace | .Enter => {}
+            .Delete => { if mods.shift { return false } }
+            _ => return false
+        }
+        kind = .Key { key, repeat: (e.mods & ui.engine.MOD_REPEAT) != 0 }
+    }
+    let sink = ui.Cmds.new<Msg>()
+    let cell = if s.row_cache == 0 { s.code_size * 0.6 } else {
+        std.hot.with_box<RowCache, f32>(s.row_cache) { cache =>
+            if cache.rows.is_empty() { s.code_size * 0.6 } else { cache.rows[0].marks.cell }
+        }
+    }
+    s.input(ui.InputEvent { kind: move kind, x: 0.0, y: 0.0, rect: area, time_ns: e.t_ns, mods }, std.num.max(1.0f32, cell), mut sink)
+    scene.invalidate()
+    true
+}
+
+fn State.restart_blink(mut s: State) {
+    s.blink_due = std.perf.now_ns() + 720_000_000
+    s.dim_caret = false
+}
+
+fn State.update_blink(mut s: State, now: u64, focused: bool) -> bool {
+    if !focused || s.picker.open || !s.menu.is_empty() || s.tabs.is_empty() || s.dragging {
+        let changed = s.dim_caret
+        s.dim_caret = false
+        s.blink_due = 0
+        return changed
+    }
+    if s.blink_due == 0 { s.blink_due = now + 720_000_000; return false }
+    if now < s.blink_due { return false }
+    s.dim_caret = !s.dim_caret
+    s.blink_due = now + (if s.dim_caret { 400_000_000u64 } else { 720_000_000u64 })
+    true
+}
+
+// Like wasm/test-ui.py --bench, measure a focused text event through layout.
+// No filesystem writes, compiler, automation, GPU submission or compositor.
+fn editor_bench(mut window: ui.Window, mut s: State) -> u8 needs { ui.WindowHost, std.sys.Stdio } {
+    let i = s.active
+    for lines in [50u64, 5000u64, 50000u64] {
+        let source = "namespace bloide\n"
+        source.push("    let item = 50\n".repeat(lines - 2))
+        source.push("// last")
+        if s.files[i].handle != 0 { editor.destroy(s.files[i].handle) }
+        s.files[i] = Buffer { path: std.path.join(s.root, "src/main.blood") }
+        s.files[i].open(move source)
+        s.change_rev += 1
+        let scene = ui.Scene.new<Msg>(1280.0, 800.0)
+        let _ = scene.step_host_with_deferred(s, mut window, draw)
+        scene.input_with(mut s, .Focus { id: code_id() }, draw, on)
+        let _ = scene.step_host_with_deferred(s, mut window, draw)
+        let samples: Vec<u64> = []
+        let e = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, a: 0, b: 120, mods: 0, t_ns: 0 }
+        for n in 0..120u64 {
+            let start = std.perf.now_ns()
+            if !s.fast_event(e, mut scene) { return 1 }
+            s.edited()
+            let _ = scene.step_host_with_deferred(s, mut window, draw)
+            let elapsed = std.perf.now_ns() - start
+            if n >= 20 { samples.push(elapsed / 1000) }
+        }
+        if s.files[i].slice(0, 120) != "x".repeat(120) || s.files[i].slice(120, 136) != "namespace bloide" { return 1 }
+        std.slice.sort(mut samples.view_of_mut())
+        std.sys.Stdio.eprintln("$lines lines, median ${samples[49]} us, p95 ${samples[94]} us")
+    }
+    0
+}

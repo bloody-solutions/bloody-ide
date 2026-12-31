@@ -33,8 +33,8 @@ enum Msg {
 fn State.start(mut s: State, action: str) {
     if action == "stop" { s.request = "stop"; return }
     if s.jobs.paused && action == "debug" { s.request = "continue"; return }
-    if s.running { return }
     if s.bundled { s.request = action.clone(); return }
+    if s.running { return }
     if !s.trusted { s.pending = action.clone(); return }
     s.request = action.clone()
 }
@@ -86,19 +86,24 @@ fn State.show_panel(mut s: State, name: str) {
     s.menu = ""
     if name == "output" {
         s.panel = !s.panel
-        if s.output.is_empty() { s.output = "No command running. Use Check, Test or Run." }
+        s.output_title = "Output"
+        if s.bundled && s.panel { s.output = s.jobs.output.clone() }
+        if !s.bundled && s.output.is_empty() { s.output = "No command running. Use Check, Test or Run." }
         return
     }
     s.panel = true
     if name == "help" {
-        s.output = "Keyboard shortcuts\n"
+        s.output_title = "Shortcuts"
+        s.output = ""
         for item in palette_items() {
             if !item.shortcut.is_empty() { s.output.push("${item.shortcut}    ${item.name}\n") }
         }
         s.output.push("F9    Toggle breakpoint\nF10   Step over\nF11   Step into\nShift F11   Step out")
     } else if name == "about" {
+        s.output_title = "Bloide"
         s.output = "Bloide   ·   A Blood IDE\nNative desktop   ·   Blood document engine\nRenderer   ${s.renderer}"
     } else {
+        s.output_title = "Workspace"
         let engine = if s.bundled { "Bundled Blood WASM" } else { "System Blood CLI" }
         s.output = "Local workspace   ${s.root}\n${s.files.len()} files\nRenderer   ${s.renderer}\nCompiler   $engine"
     }
@@ -149,13 +154,14 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ToggleFolder(folder) => s.toggle_folder(folder)
         .CloseTab(i) => { s.close_tab(i); s.close_picker(); cmds.focus(code) }
         .Open(i) => { s.menu = ""; s.close_picker(); s.open_index = .Some(i); cmds.focus(code) }
-        .Save => { s.menu = ""; s.request = "save"; cmds.focus(code) }
+        .Save => { s.close_picker(); s.menu = ""; s.request = "save"; cmds.focus(code) }
         .Query(q) => s.pick(.Query(move q), mut cmds)
         .Prompt(mode) => { s.menu = ""; s.pick(.Show(move mode), mut cmds) }
         .Submit => s.pick(.Submit, mut cmds)
         .Pick(event) => s.pick(move event, mut cmds)
         .Find => s.pick(.Next, mut cmds)
         .Action(action) => {
+            s.close_picker()
             s.menu = ""
             let i = s.active
             match action {
@@ -168,10 +174,11 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                     s.check_due = if s.live && s.bundled { std.perf.now_ns() + 1 } else { 0 }
                 }
                 "zoom-in" | "zoom-out" | "zoom-reset" => {
-                    s.code_size = if action == "zoom-in" { std.num.min(32.0f32, s.code_size + 1.0) }
-                        else if action == "zoom-out" { std.num.max(10.0f32, s.code_size - 1.0) }
+                    s.code_size = if action == "zoom-in" { std.num.min(30.8f32, s.code_size + 1.0) }
+                        else if action == "zoom-out" { std.num.max(11.8f32, s.code_size - 1.0) }
                         else { CODE_SIZE }
-                    s.row_height = ROW * s.code_size / CODE_SIZE
+                    s.row_height = ROW + (s.code_size - CODE_SIZE)
+                    s.prefs_due = std.perf.now_ns() + 420_000_000
                 }
                 "select-all" => s.files[i].select(0, s.files[i].meta[0])
                 "close-current" => s.close_tab(i)
@@ -203,7 +210,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 cmds.focus(code)
             }
         }
-        .Start(action) => { s.menu = ""; s.start(action) }
+        .Start(action) => { s.close_picker(); s.menu = ""; s.start(action) }
         .Trust => {
             let action = std.mem.replace(mut s.pending, "")
             s.trusted = true
@@ -222,7 +229,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Close => { if s.ask_close() { cmds.quit() } }
         .SaveAndClose => s.request = "save-close"
-        .Discard => cmds.quit()
+        .Discard => { s.discarded = true; cmds.quit() }
     }
     move cmds
 }
@@ -233,8 +240,8 @@ priv fn bundled_worker(dir: str) -> bool needs { std.sys.Fs } {
     info.kind is .File
 }
 
-fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let window = ui.Window.open(1120.0, 760.0, "Bloide", .Dark, .Standard { min_w_pt: 760.0, min_h_pt: 460.0 })
+fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let window = ui.Window.open(if bench { 1280.0 } else { 1120.0 }, if bench { 800.0 } else { 760.0 }, "Bloide", .Dark, .Standard { min_w_pt: 760.0, min_h_pt: 460.0 })
     if !window.is_open() {
         if std.sys.Env.var_non_empty("BLOIDE_TRY_GPU") is .None {
             std.sys.Stdio.eprintln("Bloide could not open a window. Check the display connection and renderer.")
@@ -249,6 +256,8 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
     s.refresh_outline()
     s.row_cache = new_row_cache()
     defer drop_row_cache(s.row_cache)
+    if bench { return editor_bench(mut window, mut s) }
+    defer s.store_session()
     let scene = ui.Scene.new<Msg>(1120.0, 760.0)
     let dir = std.sys.Env.var_non_empty("BLOIDE_ASSETS") ?? ""
     s.bundled = bundled_worker(dir)
@@ -264,6 +273,7 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
             scene.invalidate()
         }
         let now = std.perf.now_ns()
+        if s.prefs_due != 0 && now >= s.prefs_due { s.store_session() }
         if s.hover.due != 0 && now >= s.hover.due {
             s.resolve_hover()
             scene.invalidate()
@@ -281,7 +291,9 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
             s.running = runner.running
             scene.invalidate()
         }
+        if s.update_blink(now, scene.focused() == code_id()) { scene.invalidate() }
         let frame = scene.step_host_with(s, mut window, draw)
+        s.input_state.gutter = gutter(scene.vp().w)
         let active = scene.wants_frame()
         if !(frame is .Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
             let _ = window.present(mut scene, frame, active)
@@ -293,9 +305,11 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
         // Keep polling responsive while a frame is waiting on the compositor.
         // Idle windows sleep until the next input or outline deadline.
         let delay = if window.has_pending_submit() { 4u64 }
-            else if active || (s.jobs.running && !s.jobs.paused) || runner.running { 16u64 }
+            else if active { 8u64 }
+            else if (s.jobs.running && !s.jobs.paused) || runner.running { 16u64 }
             else if s.outline_due != 0 || s.hover.due != 0 || (s.check_due != 0 && !s.running) { 32u64 }
             else { 250u64 }
+        if s.blink_due > now { delay = std.num.min(delay, 1 + (s.blink_due - now) / 1_000_000) }
         let n = window.poll_window(delay, mut events, mut scene, ui.OutlineText {})
         for j in 0..n {
             if events[j].kind == ui.engine.EV_QUIT {
@@ -304,7 +318,12 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
                 continue
             }
             let previous_due = s.outline_due
-            if !window.route_event_with(events[j], mut scene, mut s, draw, on) { return 0 }
+            if events[j].kind == ui.engine.EV_KEY || events[j].kind == ui.engine.EV_TEXT ||
+                events[j].kind == ui.engine.EV_COMMIT || events[j].kind == ui.engine.EV_DOWN {
+                s.restart_blink()
+            }
+            if !s.fast_event(events[j], mut scene) &&
+                !window.route_event_with(events[j], mut scene, mut s, draw, on) { return 0 }
             if s.open_index is .Some(i) {
                 s.visit(i)
                 s.open_index = .None
@@ -324,20 +343,29 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
                 if action.starts_with("save") {
                     if s.save(action != "save") && action == "save-close" { return 0 }
                     s.closing = false
+                    s.store_session()
                 } else if action == "new" || action == "newfolder" {
+                    let before = s.files.len()
                     s.create_entry(action == "newfolder")
                     s.mode = "file"
                     s.query = ""
-                    s.edited()
+                    if s.files.len() != before { s.edited() }
                 } else if action == "example" {
-                    if s.background { tx.stop(); s.jobs.stop(); s.background = false }
+                    if s.background { tx.stop(); s.jobs.stop(); s.running = false; s.background = false }
                     s.reset_example(dir)
                 } else if action == "open" || action == "import" || action == "rename-file" || action == "delete" || action == "download" || action == "export" {
-                    if s.background { tx.stop(); s.jobs.stop(); s.background = false }
+                    let modifying = action == "rename-file" || action == "delete"
+                    if s.background && (modifying || action == "open" || action == "import") {
+                        tx.stop()
+                        s.jobs.stop()
+                        s.running = false
+                        s.background = false
+                    }
+                    let before = s.files[s.active].path.clone()
                     s.workspace_action(action)
                     s.mode = "file"
                     s.query = ""
-                    s.edited()
+                    if modifying && s.files[s.active].path != before { s.edited() }
                 } else if action == "diagnostics" {
                     if !s.background {
                         s.output = s.jobs.output.clone()
@@ -368,6 +396,10 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
                 scene.invalidate()
             }
             if s.outline_due != 0 && s.outline_due != previous_due { s.edited() }
+            else if events[j].kind == ui.engine.EV_UP || events[j].kind == ui.engine.EV_KEY ||
+                events[j].kind == ui.engine.EV_SCROLL {
+                s.prefs_due = std.perf.now_ns() + 420_000_000
+            }
         }
     }
     0
@@ -382,6 +414,8 @@ pub fn main() -> u8 {
             return 1
         }
         defer s.close()
-        run(mut s)
+        let bench = args.contains("--bench-editor")
+        if !bench { s.restore_session(session_directory()) }
+        run(mut s, bench)
     }
 }

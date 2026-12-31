@@ -190,3 +190,31 @@ test "a palette command transfers keyboard focus to the next prompt" {
     assert s.request == "go-line" && s.query == "1" && !s.picker.open
     assert !s.changed()
 }
+
+test "opening find or rename selects its initial text and a fresh commit replaces it" {
+    let b = Buffer { path: "/app/src/main.blood" }
+    b.open("fn apple() {}")
+    b.select(4, 4)
+    let s = State { root: "/app" }
+    s.files.push(move b)
+    s.tabs.push(0)
+    defer s.close()
+    let cmds = ui.Cmds.new<Msg>()
+    s.pick(.Show("new"), mut cmds)
+    assert s.picker.field.selected() == "src/untitled.blood"
+    s.pick(.Show("rename-file"), mut cmds)
+    assert s.picker.field.selected() == "src/main.blood"
+    s.pick(.Show("rename"), mut cmds)
+    assert s.picker.field.selected() == "apple"
+    s.close_picker()
+    s.files[0].select(3, 8)
+    let w = ui.Scene.new<Msg>(1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Focus { id: code_id() }, draw, on)
+    w.input_with(mut s, .Key { key: .Char { ch: 'f' }, mods: ui.Mods { ctrl: true } }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.query == "apple" && s.picker.field.selected() == "apple"
+    w.input_with(mut s, .Commit { text: "pear" }, draw, on)
+    assert s.query == "pear" && s.last_query == "pear" && !s.changed()
+}

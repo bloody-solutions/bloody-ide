@@ -118,7 +118,7 @@ fn Studio.paint(mut s: Studio) {
         }
         s.fx.html("paper", slots)
     }
-    let lexer = syntax.start(if b.path.ends_with(".blood") { "blood" } else { b.path })
+    let lexer = b.lexer()
     if first > 1 && !s.recheck {
         for old in s.cache {
             if old.index == first { lexer = old.before; break }

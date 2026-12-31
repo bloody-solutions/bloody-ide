@@ -43,6 +43,8 @@ fn State.edit_action(mut s: State, action: str) needs { std.sys.Fs } {
     let i = s.active
     if i >= s.files.len() || s.files[i].handle == 0 { return }
     let pos = s.files[i].meta[3]
+    let origin = s.input_state.clicked_from ?? s.location()
+    s.input_state.clicked_from = .None
     if (action == "format" || action == "format-selection") && !s.files[i].path.ends_with(".blood") {
         s.status = "Format is available for Blood source files"
         return
@@ -97,7 +99,7 @@ fn State.edit_action(mut s: State, action: str) needs { std.sys.Fs } {
                         return
                     }
                     let file = hit.file + a
-                    if file != i || pos != hit.end { s.record_location(s.location()) }
+                    if file != origin.file || origin.pos != hit.end { s.record_location(origin) }
                     s.active = file
                     s.remember_tab()
                     s.files[s.active].select(hit.start, hit.end)

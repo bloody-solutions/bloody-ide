@@ -18,12 +18,55 @@
 +
 --- a/linux/wgpu_linux.c
 +++ b/linux/wgpu_linux.c
-@@ -798 +798 @@
+@@ -89,0 +90,4 @@
++enum { STRIP_H = 24u, MAX_STRIPS = 256u };
++typedef struct { uint8_t *data; size_t cap, used, prev; bool dirty; } FrameStrip;
++typedef struct { uint32_t y, end; } DirtyRange;
++
+@@ -90,0 +95,4 @@
++    Image history;
++    WGPURenderPipeline restore_pso;
++    bool copyable, history_valid;
++    FrameStrip strips[MAX_STRIPS];
+@@ -281 +289 @@
+-    target.blend = &blend;
++    target.blend = strcmp(fs, "restore_fs") == 0 ? NULL : &blend;
+@@ -326,0 +335 @@
++    g->copyable = (caps.usages & WGPUTextureUsage_CopySrc) != 0;
+@@ -443,0 +453,2 @@
++static void drop_image(Image *im);
++
+@@ -475,0 +487,22 @@
++    g->history_valid = false;
++    drop_image(&g->history);
++    if (g->copyable && g->restore_pso && ph <= MAX_STRIPS * STRIP_H) {
++        WGPUTextureDescriptor td = WGPU_TEXTURE_DESCRIPTOR_INIT;
++        td.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
++        td.size = (WGPUExtent3D){ pw, ph, 1 };
++        td.format = g->view_fmt;
++        bool failed = false;
++        push_scopes(g);
++        Image *im = &g->history;
++        im->tex = wgpuDeviceCreateTexture(g->device, &td);
++        im->view = im->tex ? wgpuTextureCreateView(im->tex, NULL) : NULL;
++        WGPUBindGroupEntry be[2] = {0};
++        be[0].binding = 0; be[0].textureView = im->view;
++        be[1].binding = 1; be[1].sampler = g->linear;
++        WGPUBindGroupDescriptor bgd = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
++        bgd.layout = g->image_bgl; bgd.entryCount = 2; bgd.entries = be;
++        im->group = im->view ? wgpuDeviceCreateBindGroup(g->device, &bgd) : NULL;
++        pop_scopes(g, &failed);
++        if (failed || !im->group) drop_image(im);
++        else cfg.usage |= WGPUTextureUsage_CopySrc;
++    }
+@@ -541,0 +575 @@
++    if (g->copyable) g->restore_pso = make_pso(g, g->image_pl, "restore_vs", "restore_fs");
+@@ -798 +832 @@
 -            fprintf(stderr, "ui wgpu: no Vulkan graphics adapter; install a Vulkan driver and "
 +            if (!getenv("BLOIDE_TRY_GPU")) fprintf(stderr, "ui wgpu: no Vulkan graphics adapter; install a Vulkan driver and "
-@@ -812,0 +813 @@
+@@ -812,0 +847 @@
 +    aopts.powerPreference = WGPUPowerPreference_HighPerformance;
-@@ -835,0 +837,13 @@
+@@ -835,0 +871,13 @@
 +    // A system ICD can silently return a CPU. Let the launcher try private
 +    // hardware drivers before accepting a software renderer.
 +    if (getenv("BLOIDE_REQUIRE_GPU")) {
@@ -37,9 +80,9 @@
 +            }
 +        }
 +    }
-@@ -904,0 +919,16 @@
-+}
-+
+@@ -903,0 +952 @@
++    if (g->theme_light != light) g->history_valid = false;
+@@ -906,0 +956,16 @@
 +// Read the adapter used to create this window's device. No second request.
 +uint64_t ui_gpu_renderer_info(const UiGpu *g, uint8_t *out, uint64_t cap) {
 +    if (!g || !g->adapter || !out || !cap) return 0;
@@ -54,9 +97,200 @@
 +    if (n) memcpy(out + 1, name.data, n);
 +    wgpuAdapterInfoFreeMembers(info);
 +    return 1 + n;
-@@ -1523 +1553 @@
++}
++
+@@ -917,0 +983 @@
++    g->history_valid = false;
+@@ -935,0 +1002 @@
++    g->history_valid = false;
+@@ -1028,0 +1096 @@
++    g->history_valid = false;
+@@ -1034,0 +1103 @@
++    if (g) g->history_valid = false;
+@@ -1266,0 +1336,109 @@
++// Compare the actual packed GPU commands, not the editor text. Each horizontal
++// strip stores the previous frame's commands touching it, in painter order
++// within each primitive stream. A shifted glyph index alone isn't a change.
++static bool strip_record(FrameStrip *s, const void *p, size_t n) {
++    size_t end = s->used + n;
++    if (end > s->cap) {
++        size_t cap = s->cap ? s->cap * 2u : 1024u;
++        if (cap > 262144u) return false;
++        uint8_t *data = realloc(s->data, cap);
++        if (!data) return false;
++        s->data = data;
++        s->cap = cap;
++    }
++    if (end > s->prev || memcmp(s->data + s->used, p, n) != 0) {
++        s->dirty = true;
++        memcpy(s->data + s->used, p, n);
++    }
++    s->used = end;
++    return true;
++}
++
++static bool strip_primitive(UiGpu *g, uint32_t tag, float y, float h,
++                            const void *p, size_t n, uint32_t clip) {
++    float scale = (float)g->px_h / (float)g->height_pt;
++    float first = fminf(y, y+h) * scale - 2.0f;
++    float end = fmaxf(y, y+h) * scale + 2.0f;
++    if (!isfinite(first) || !isfinite(end)) return false;
++    uint32_t start = (uint32_t)fminf(g->px_h, fmaxf(first, 0.f)) / STRIP_H;
++    uint32_t limit = ((uint32_t)fminf(g->px_h, fmaxf(ceilf(end), 0.f)) + STRIP_H - 1u) / STRIP_H;
++    for (uint32_t i = start; i < limit; i++) {
++        FrameStrip *s = &g->strips[i];
++        if (!strip_record(s, &tag, sizeof(tag)) || !strip_record(s, p, n)) return false;
++        if (clip < MAX_CLIPS && !strip_record(s, &g->clips[clip], sizeof(ClipRect))) return false;
++    }
++    return true;
++}
++
++static bool strip_glyphs(UiGpu *g, uint32_t layer, uint32_t first, uint32_t count,
++                         const uint32_t *by_band) {
++    uint32_t band = 0u, remain = by_band ? by_band[0] : count;
++    for (uint32_t i = first; i < first + count; i++) {
++        while (!remain) {
++            if (++band > UI_MAX_DRAW_BAND) return false;
++            remain = by_band[band];
++        }
++        remain--;
++        GlyphInst glyph = g->glyphs[i];
++        uint32_t clip = glyph.clip_ix & 65535u;
++        if (clip < MAX_CLIPS) glyph.clip_ix &= ~65535u;
++        float y = floorf(glyph.pos[1]) / g->scale;
++        float h = ((float)glyph.size[1] + 1.f) / g->scale;
++        if (!strip_primitive(g, layer + band, y, h, &glyph, sizeof(glyph), clip)) return false;
++    }
++    return true;
++}
++
++static bool strip_shapes(UiGpu *g, uint32_t qn, uint32_t base_q, uint32_t in_n, uint32_t base_i) {
++    for (uint32_t i = 0; i < qn; i++) {
++        QuadInst q = g->quads[i];
++        float pad = q.kind == 0u && q.shadow[0] > 0.01f && q.shadow[3] > 0.001f
++            ? 2.4f * q.shadow[0] + fabsf(q.shadow[1]) + 2.f : 1.5f;
++        uint32_t clip = (q.flags & 32u) ? q.flags >> 16u : MAX_CLIPS;
++        if (clip < MAX_CLIPS) q.flags &= 65535u;
++        if (!strip_primitive(g, i < base_q ? 1u : 2u, q.rect[1] - pad, q.rect[3] + 2.f*pad,
++                             &q, sizeof(q), clip)) return false;
++    }
++    for (uint32_t i = 0; i < in_n; i++) {
++        ImageInst im = g->imgs[i];
++        uint32_t clip = (im.flags & 32u) ? im.flags >> 16u : MAX_CLIPS;
++        if (clip < MAX_CLIPS) im.flags &= 65535u;
++        if (!strip_primitive(g, i < base_i ? 3u : 4u, im.rect[1], im.rect[3],
++                             &im, sizeof(im), clip)) return false;
++    }
++    return true;
++}
++
++static uint32_t strip_ranges(UiGpu *g, uint32_t strips, bool valid, DirtyRange *ranges) {
++    uint32_t nr = 0, changed = 0;
++    for (uint32_t i = 0; i < strips; i++) {
++        FrameStrip *s = &g->strips[i];
++        bool dirty = s->dirty || s->prev != s->used;
++        s->prev = s->used;
++        s->used = 0;
++        s->dirty = false;
++        if (!dirty) continue;
++        uint32_t y = i * STRIP_H;
++        if (!nr || ranges[nr-1].end < y) ranges[nr++] = (DirtyRange){ y, y };
++        ranges[nr-1].end = y + STRIP_H < g->px_h ? y + STRIP_H : g->px_h;
++        changed++;
++    }
++    if (!valid || nr > 3u || changed * 2u >= strips) {
++        ranges[0] = (DirtyRange){ 0, g->px_h };
++        return 1;
++    }
++    return nr;
++}
++
++static void copy_strip(WGPUCommandEncoder enc, WGPUTexture src, WGPUTexture dst,
++                       uint32_t width, uint32_t y, uint32_t end) {
++    if (end <= y) return;
++    WGPUTexelCopyTextureInfo a = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
++    WGPUTexelCopyTextureInfo b = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
++    a.texture = src;
++    b.texture = dst;
++    a.origin.y = b.origin.y = y;
++    WGPUExtent3D size = { width, end - y, 1 };
++    wgpuCommandEncoderCopyTextureToTexture(enc, &a, &b, &size);
++}
++
+@@ -1442,0 +1621 @@
++    if (fresh) g->history_valid = false;
+@@ -1513,0 +1693,15 @@
++    DirtyRange ranges[MAX_STRIPS] = { {0, g->px_h} };
++    uint32_t range_count = 1u;
++    bool reusable = g->history.group && !tn && !sn && g->height_pt &&
++        base_q + ov_q == qn && base_i + ov_i == in_n &&
++        target_px[0] == g->px_w && target_px[1] == g->px_h;
++    if (reusable) {
++        uint32_t strips = (g->px_h + STRIP_H - 1u) / STRIP_H;
++        reusable = strip_shapes(g, qn, base_q, in_n, base_i)
++            && strip_glyphs(g, 256, 0, base_g, base_max_band ? base_g_count : NULL)
++            && strip_glyphs(g, 512, base_g, ov_g, ov_max_band ? ov_g_count : NULL)
++            && strip_glyphs(g, 768, base_g + ov_g, base_ig, base_max_band ? base_ig_count : NULL)
++            && strip_glyphs(g, 1024, base_g + ov_g + base_ig, ov_ig, ov_max_band ? ov_ig_count : NULL);
++        range_count = strip_ranges(g, strips, reusable && g->history_valid, ranges);
++    }
++    g->history_valid = false;
+@@ -1523 +1717 @@
 -            : (WGPUColor){ srgb_to_lin(22), srgb_to_lin(22), srgb_to_lin(24), 1.0 };
 +            : (WGPUColor){ srgb_to_lin(6), srgb_to_lin(4), srgb_to_lin(9), 1.0 };
+@@ -1535,12 +1729,28 @@
+-    draw_layer(g, rp, 0u, base_q, 0u, base_t, 0u, base_i, s_src, 0u, base_s,
+-        base_g + ov_g, base_ig, 0u, base_g,
+-        base_max_band, base_mask, base_ig_mask,
+-        (ic_prefix && base_max_band) ? base_ig_first : NULL, (ic_prefix && base_max_band) ? base_ig_count : NULL,
+-        base_g_mask,
+-        base_max_band ? base_g_first : NULL, base_max_band ? base_g_count : NULL);
+-    draw_layer(g, rp, base_q, ov_q, base_t, ov_t, base_i, ov_i, s_src, base_s, ov_s,
+-        base_g + ov_g + base_ig, ov_ig, base_g, ov_g,
+-        ov_max_band, ov_mask, ov_ig_mask,
+-        (ic_prefix && ov_max_band) ? ov_ig_first : NULL, (ic_prefix && ov_max_band) ? ov_ig_count : NULL,
+-        ov_g_mask,
+-        ov_max_band ? ov_g_first : NULL, ov_max_band ? ov_g_count : NULL);
++    if (reusable && (range_count != 1 || ranges[0].y || ranges[0].end < g->px_h)) {
++        uint32_t y = 0u;
++        wgpuRenderPassEncoderSetPipeline(rp, g->restore_pso);
++        wgpuRenderPassEncoderSetBindGroup(rp, 1, g->history.group, 0, NULL);
++        for (uint32_t r = 0; r <= range_count; r++) {
++            uint32_t end = r == range_count ? g->px_h : ranges[r].y;
++            if (end > y) {
++                wgpuRenderPassEncoderSetScissorRect(rp, 0, y, g->px_w, end - y);
++                wgpuRenderPassEncoderDraw(rp, 3, 1, 0, 0);
++            }
++            if (r < range_count) y = ranges[r].end;
++        }
++    }
++    for (uint32_t r = 0u; r < range_count; r++) {
++        if (reusable) wgpuRenderPassEncoderSetScissorRect(rp, 0, ranges[r].y, g->px_w, ranges[r].end - ranges[r].y);
++        draw_layer(g, rp, 0u, base_q, 0u, base_t, 0u, base_i, s_src, 0u, base_s,
++            base_g + ov_g, base_ig, 0u, base_g,
++            base_max_band, base_mask, base_ig_mask,
++            (ic_prefix && base_max_band) ? base_ig_first : NULL, (ic_prefix && base_max_band) ? base_ig_count : NULL,
++            base_g_mask,
++            base_max_band ? base_g_first : NULL, base_max_band ? base_g_count : NULL);
++        draw_layer(g, rp, base_q, ov_q, base_t, ov_t, base_i, ov_i, s_src, base_s, ov_s,
++            base_g + ov_g + base_ig, ov_ig, base_g, ov_g,
++            ov_max_band, ov_mask, ov_ig_mask,
++            (ic_prefix && ov_max_band) ? ov_ig_first : NULL, (ic_prefix && ov_max_band) ? ov_ig_count : NULL,
++            ov_g_mask,
++            ov_max_band ? ov_g_first : NULL, ov_max_band ? ov_g_count : NULL);
++    }
+@@ -1548,0 +1759,5 @@
++    if (reusable) {
++        for (uint32_t r = 0; r < range_count; r++) {
++            copy_strip(enc, frame_tex, g->history.tex, g->px_w, ranges[r].y, ranges[r].end);
++        }
++    }
+@@ -1585,0 +1801 @@
++    g->history_valid = reusable && presented;
+@@ -1989,0 +2206,3 @@
++    drop_image(&g->history);
++    if (g->restore_pso) wgpuRenderPipelineRelease(g->restore_pso);
++    for (uint32_t i = 0; i < MAX_STRIPS; i++) free(g->strips[i].data);
 --- a/linux/wayland_stubs.c
 +++ b/linux/wayland_stubs.c
 @@ -5,0 +6,7 @@
@@ -77,3 +311,14 @@
 +        if (flat_fill.a <= 0.0005) { discard; }
 +        return flat_fill;
 +    }
+@@ -840,0 +848,10 @@
++}
++
++@vertex
++fn restore_vs(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec4<f32> {
++    return vec4<f32>(f32((vertex << 1u) & 2u) * 2.0 - 1.0, f32(vertex & 2u) * 2.0 - 1.0, 0.0, 1.0);
++}
++
++@fragment
++fn restore_fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
++    return textureLoad(image_tex, vec2<i32>(pos.xy), 0);

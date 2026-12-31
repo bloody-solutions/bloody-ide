@@ -1,6 +1,6 @@
 # Bloide desktop
 
-On Linux x86-64, extract the complete archive. Open a terminal in the extracted `Bloide-v5` directory and run the launcher.
+On Linux x86-64, extract the complete archive. Open a terminal in the extracted `Bloide-v6` directory and run the launcher.
 
 ```sh
 ./bloide
@@ -47,17 +47,23 @@ Choose a file in Explorer. Each file keeps its own history, selection and scroll
 | Toggle a breakpoint | Click the line number or press F9 |
 | Step over, into or out | F10, F11 or Shift+F11 |
 
-Click a tab to switch files. Drag a tab past its neighbour to reorder it. Scroll over the strip to see hidden tabs. Closing a tab keeps unsaved changes in Explorer. Closing the final tab leaves the window open.
+Click a tab to switch files. Drag it to move it. Neighbouring tabs slide into place. Middle-click a tab to close it. Scroll over the strip to see hidden tabs. Drag the thin scrollbar to move through a file, or click the track to move one page. Closing a tab keeps unsaved changes in Explorer. Closing the final tab leaves the window open.
 
 Hover over a Blood symbol for its declaration, nearby comments and source location. Press F12 at the caret or Ctrl+click a reference to visit its definition. Hover covers project symbols and selected standard library names. Click an outline entry to jump there. The outline refreshes after a short pause in typing and is limited to 262,144 UTF-16 units. Project symbol actions scan up to 256 files and 2 MiB. Review in-memory renames before saving all files. Escape returns focus to the code.
 
-Command works on macOS. Find wraps around. The editor uses Bloide's Blood engine for UTF-16 offsets, grapheme movement, indexed line lookup, indentation, pairing, search and undo. The shared syntax lexer highlights the visible slice, so a multiline token starting above the viewport can have the wrong colour. Editing uses a fixed character grid. Wide glyphs and combining characters can affect pointer and caret alignment.
+Command works on macOS. Find starts with the selected text and wraps around. The editor uses Bloide's Blood engine for UTF-16 offsets, grapheme movement, indexed line lookup, indentation, pairing, search and undo. Both builds select the same lexer by extension. The desktop reuses lexer state across overlapping viewports. Jumping beyond cached lines or scrolling horizontally can still lose the start of a multiline token. Editing uses a fixed character grid. Wide glyphs and combining characters can affect pointer and caret alignment.
 
 Save checks the previous contents before replacing a file. If another program changed it, copy your edits before reloading. Explorer lists up to 2,048 source and text files through 12 directory levels. Individual files are limited to 32 MiB.
 
+## Sessions and recovery
+
+Bloide remembers the open tabs, their order, selections, scroll offsets, font size, theme, sidebar and automatic check setting for each project. A private JSON file under `$XDG_STATE_HOME/bloide` (normally `~/.local/state/bloide`) holds the last session. This includes plaintext copies of unsaved drafts and their original contents. The directory is mode 0700 and the files are mode 0600. Drafts are captured after a short pause. Save writes to your project, and Discard removes drafts from the next snapshot. Reopen the same directory or single file to resume.
+
+Recovery is best effort. A session exceeding 6 MB of combined drafts and original text or 12 MB of serialised data is skipped. When the disk version of a draft has changed, Bloide opens the disk file and leaves the previous session file intact for manual recovery. A newer session from another window takes precedence. Keep separate backups of important work.
+
 ## Projects and commands
 
-**File > Open file** accepts a file or directory path. Opening a ZIP unpacks it into a new sibling folder. The download commands save copies at paths you specify. Delete moves a confirmed file to `.bloide-trash`. Reset example opens a new copy under `~/Bloide-<number>/example`. Save your edits first.
+**File > Open file** accepts a file or directory path. Opening an existing project file switches tabs and keeps your edits. Opening a ZIP unpacks it into a new sibling folder. The download commands save copies at paths you specify. Delete moves a confirmed file to `.bloide-trash`. Reset example opens a new copy under `~/Bloide-<number>/example`. Save your edits first.
 
 The packaged desktop app runs the same Blood compiler module as the web app. It sends a snapshot of unsaved files to a separate Wasmtime worker. Runs do not save files or launch a project command on your system. The worker accepts up to 2 MiB per request or response. The compiler supports 256 source files and 1.5 million UTF-16 units. Press Stop to end the job. Interactive stdin and web previews are unavailable in this build.
 
@@ -82,10 +88,12 @@ bash desktop/build.sh release
 .build/bloide example --headless-render .build/bloide.png --frames 2
 ```
 
-The build stages the same Blood sources as the web build in an isolated workspace. It drops the WebAssembly export annotations in the temporary copy so Blood can call the functions directly. Both targets use the same Blood sources for document editing, syntax, formatting, symbol lookup, menus and compiler commands. A small patch exposes the active Linux adapter through the staged UI host.
+The build stages the same Blood sources as the web build in an isolated workspace. It drops the WebAssembly export annotations in the temporary copy so Blood can call the functions directly. Both targets use the same Blood sources for document editing, syntax, formatting, symbol lookup, menus and compiler commands. The staged Linux UI host reports its active adapter and reuses unchanged screen regions on compatible surfaces. Resize, resource changes and unsupported configurations fall back to a full redraw.
+
+For a reproducible editing benchmark, run `./bloide example --bench-editor` in the extracted directory with a display available. The benchmark uses an in-memory copy, tests 50, 5,000 and 50,000 lines, discards 20 warm-up edits and reports the median and 95th percentile of the next 100 edits in microseconds. The matching web test is `python3 wasm/test-ui.py --bench PATH_TO_HTML` from the source project. Both measure input handling through layout. They exclude keyboard delivery and presentation. No benchmark edits are saved.
 
 ### Package Linux x86-64
 
-After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-x86_64-v5.tar.gz`. Packaging requires a C11 compiler, xz, GNU tar, gzip, sha256sum, readelf, dpkg-deb, Node.js 24 and Python 3 with fontTools and Brotli. Set `BLOIDE_PYTHON` to select the interpreter. Run `npm install --prefix browser/host --no-save --no-package-lock sharp@0.35.6` before packaging. This installs the browser project's dependencies and the SVG rasteriser for the packaging step. The native app uses the generated pixel art and fonts without JavaScript, Python or a browser. The script verifies the Debian packages against `linux-runtime.lock` and checks library resolution with the system loader cache disabled. The lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
+After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-x86_64-v6.tar.gz`. Packaging requires a C11 compiler, xz, GNU tar, gzip, sha256sum, readelf, dpkg-deb, Node.js 24 and Python 3 with fontTools and Brotli. Set `BLOIDE_PYTHON` to select the interpreter. Run `npm install --prefix browser/host --no-save --no-package-lock sharp@0.35.6` before packaging. This installs the browser project's dependencies and the SVG rasteriser for the packaging step. The native app uses the generated pixel art and fonts without JavaScript, Python or a browser. The script verifies the Debian packages against `linux-runtime.lock` and checks library resolution with the system loader cache disabled. The lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
 
 The packager verifies the Wasmtime 36.0.2 C API archive, compiles the sealed Pages module for baseline x86-64 and checks the resulting code digest. Set `BLOIDE_COMPILER_WASM` and `BLOIDE_WASMTIME_ARCHIVE` to reuse verified local inputs. Run `bash desktop/test-linux.sh` with Xvfb, xauth and xdotool installed to test the packaged loader, worker, software fallback and editor.

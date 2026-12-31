@@ -109,8 +109,18 @@ priv fn State.can_switch_project(mut s: State) -> bool {
 }
 
 priv fn State.open_path(mut s: State, path: str, imported: bool) needs { std.sys.Fs } {
-    if !s.can_switch_project() { return }
+    if !imported {
+        for i in 0..s.files.len() {
+            if s.files[i].path == path { s.visit(i); return }
+        }
+    }
     let target = std.sys.Fs.resolve(path) ?? { s.status = "Invalid path"; return }
+    if !imported && target != path {
+        for i in 0..s.files.len() {
+            if s.files[i].path == target { s.visit(i); return }
+        }
+    }
+    if !s.can_switch_project() { return }
     let info = std.sys.Fs.lstat(target) ?? { s.status = "Cannot open $path"; return }
     let zipped = target.ends_with(".zip") && info.kind is .File
     if imported && !zipped { s.status = "Choose a .zip project"; return }
@@ -142,6 +152,7 @@ priv fn State.enter_project(mut s: State, target: str, show_path: bool) needs { 
     }
     // A project switch revokes previous trust and all file-index history.
     // Keep only native window resources and appearance preferences.
+    next.change_rev = s.change_rev + 1
     next.host = s.host
     next.row_cache = s.row_cache
     next.renderer = std.mem.replace(mut s.renderer, "")
@@ -155,6 +166,11 @@ priv fn State.enter_project(mut s: State, target: str, show_path: bool) needs { 
     next.rows = s.rows
     next.cols = s.cols
     next.explorer_rev = s.explorer_rev + 1
+    if !s.session_file.is_empty() {
+        let session_dir = std.path.parent(s.session_file) ?? ""
+        s.store_session()
+        next.restore_session(session_dir)
+    }
     next.refresh_outline()
     let old = std.mem.replace(mut s, move next)
     old.close()

@@ -154,3 +154,21 @@ test "native hover stays inside the code area and leaves the caret alone" {
         assert s.files[0].meta[3] == 0 && !s.changed()
     }
 }
+
+test "small pointer gaps can be crossed without flickering or keeping a stale hover" {
+    provide { std.sys.Host } {
+        let s = hover_example("fn example() {}")
+        defer s.close()
+        s.hover_at(0, 5, 120.0, 14.0, true)
+        s.settle_hover()
+        let sig = s.hover.info.signature.clone()
+        assert sig == "fn example()"
+        s.hover_at(0, 2, 90.0, 14.0, true)
+        assert s.hover.retiring && s.hover.due != 0 && s.hover.info.signature == sig
+        s.hover_at(0, 4, 110.0, 14.0, true)
+        assert !s.hover.retiring && s.hover.due == 0 && s.hover.info.signature == sig
+        s.hover_at(0, 14, 210.0, 14.0, true)
+        s.settle_hover()
+        assert s.hover.info.signature.is_empty() && s.hover.end == 0
+    }
+}

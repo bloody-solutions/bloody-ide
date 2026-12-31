@@ -1,0 +1,166 @@
+namespace studio
+
+// The web snapshot lives in localStorage. Keep a separate private, atomic
+// session for each local workspace. Never write drafts into the source tree.
+@derive(std.Json)
+struct DeskFile {
+    name: str
+    caret: u32
+    anchor: u32
+    top: u32
+    left: u32
+    draft: bool = false
+    fresh: bool = false
+    base: str = ""
+    text: str = ""
+}
+
+@derive(std.Json)
+struct DeskSession {
+    project: str
+    active: str
+    tabs: Vec<str> = []
+    files: Vec<DeskFile> = []
+    size: u32 = 16
+    midnight: bool = false
+    sidebar_hidden: bool = false
+    live: bool = true
+}
+
+fn session_directory() -> str needs { std.sys.Fs, std.sys.Env } {
+    let dir = std.sys.Env.var_non_empty("XDG_STATE_HOME") ?? ""
+    if !dir.starts_with("/") {
+        let home = std.sys.home_dir() ?? return ""
+        if !home.starts_with("/") { return "" }
+        dir = std.path.join(home, ".local/state")
+    }
+    std.sys.Fs.make_dir_all(dir) catch { _ => return "" }
+    let base = std.sys.Fs.resolve(dir) ?? return ""
+    let state = std.path.join(base, "bloide")
+    std.sys.Fs.create_dir_mode(state, 448) catch { _ => () }
+    let st = std.sys.Fs.lstat(state) ?? return ""
+    if !(st.kind is .Dir) || st.mode & 63u16 != 0 { return "" }
+    state
+}
+
+fn State.workspace_key(s: State) -> str {
+    if s.single_file { s.files[0].path.clone() } else { s.root.clone() }
+}
+
+priv fn State.session_index(s: State, name: str) -> Option<u64> {
+    let path = std.path.join(s.root, name)
+    for i in 0..s.files.len() {
+        if s.files[i].path == path { return .Some(i) }
+    }
+    .None
+}
+
+fn State.restore_session(mut s: State, dir: str) needs { std.sys.Fs } {
+    if dir.is_empty() || s.files.is_empty() { return }
+    let key = s.workspace_key()
+    let name = "session-${std.Hash.hash(key)}.json"
+    s.session_file = std.path.join(dir, name)
+    let st = std.sys.Fs.lstat(s.session_file) ?? return
+    if !(st.kind is .File) || st.mode & 63u16 != 0 { return }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(s.session_file, 12_000_000) ?? return
+    let json = std.text.from_utf8_slice(bytes.view_of()) ?? return
+    let p = std.json.decode<DeskSession>(json) ?? return
+    if p.project != key || p.files.len() > 2048 || p.tabs.len() > 2048 { return }
+    s.session_seen = .Some(st)
+    s.code_size = std.num.max(11u32, std.num.min(30u32, p.size)).to_f32() + 0.8
+    s.row_height = ROW + (s.code_size - CODE_SIZE)
+    s.midnight = p.midnight
+    s.sidebar_hidden = p.sidebar_hidden
+    s.live = p.live
+    let conflict = false
+    let recovered = false
+    for f in p.files {
+        let found = s.session_index(f.name)
+        if found is .None && f.draft && f.fresh && !s.single_file &&
+            s.files.len() < 2048 && valid_project_name(f.name, false) {
+            let path = std.path.join(s.root, f.name)
+            if safe_creation_parent(path) && !(std.sys.Fs.exists(path) ?? true) {
+                let b = Buffer { path: move path, fresh: true }
+                b.open("")
+                found = .Some(s.files.len())
+                s.files.push(move b)
+            }
+        }
+        let .Some(i) = found else { if f.draft { conflict = true }; continue }
+        // Only load the current file, visible tabs with a saved position,
+        // and actual drafts. Never open an arbitrary path from a snapshot.
+        if !f.draft && f.name != p.active && !p.tabs.contains(f.name) { continue }
+        if !f.draft && f.caret == 0 && f.top == 0 && f.name != p.active { continue }
+        if !s.files[i].load() { if f.draft { conflict = true }; continue }
+        if f.draft {
+            if s.files[i].fresh != f.fresh || (!f.fresh && s.files[i].saved != f.base) {
+                conflict = true
+                continue
+            }
+            let len = s.files[i].meta[0]
+            s.files[i].change(0, len, std.utf16.utf8_to_utf16(f.text), 0)
+            s.files[i].dirty = true
+            recovered = true
+        }
+        let count = s.files[i].meta[0]
+        s.files[i].select(std.num.min(f.anchor, count), std.num.min(f.caret, count))
+        s.files[i].top = std.num.min(f.top, s.files[i].meta[1] - 1)
+        s.files[i].left = std.num.min(f.left, count)
+    }
+    let open: Vec<u64> = []
+    for path in p.tabs {
+        if s.session_index(path) is .Some(i) && !open.contains(i) { open.push(i) }
+    }
+    if s.session_index(p.active) is .Some(i) && s.files[i].load() { s.active = i }
+    if !open.is_empty() && !open.contains(s.active) { open.push(s.active) }
+    if !open.is_empty() || p.tabs.is_empty() {
+        s.tabs = move open
+        s.arranged = true
+    }
+    if recovered { s.status = "Recovered local draft. Save to write changes." }
+    if conflict {
+        // Preserve the previous draft as-is if an external edit was made.
+        s.status = "Disk changed. Draft kept in ${s.session_file}"
+        s.session_file = ""
+    }
+}
+
+fn State.store_session(mut s: State) needs { std.sys.Fs } {
+    s.prefs_due = 0
+    if s.session_file.is_empty() || s.files.is_empty() { return }
+    if !safe_creation_parent(s.session_file) { return }
+    // A second window may already have saved a newer session.
+    match try std.sys.Fs.lstat(s.session_file) {
+        .Ok(st) => { if s.session_seen != .Some(st) { return } }
+        .Err(err) => { if !(err.kind is .NotFound) || s.session_seen is .Some { return } }
+    }
+    let data = DeskSession {
+        project: s.workspace_key(), active: source_path(s.root, s.files[s.active].path),
+        size: s.code_size.to_u32(), midnight: s.midnight, sidebar_hidden: s.sidebar_hidden, live: s.live
+    }
+    for i in s.tabs { data.tabs.push(source_path(s.root, s.files[i].path)) }
+    let remaining = 6_000_000u64
+    for b in s.files {
+        if b.handle == 0 { continue }
+        let f = DeskFile {
+            name: source_path(s.root, b.path), caret: b.meta[3], anchor: b.meta[2], top: b.top, left: b.left
+        }
+        if b.dirty && !s.discarded {
+            if b.saved.len() + b.meta[0].to_u64() > remaining { return }
+            f.text = b.slice(0, b.meta[0])
+            if f.text.len() + b.saved.len() > remaining { return }
+            remaining -= f.text.len() + b.saved.len()
+            f.draft = true
+            f.fresh = b.fresh
+            if !b.fresh { f.base = b.saved.clone() }
+        }
+        data.files.push(move f)
+    }
+    let json = std.json.encode(data)
+    if json.len() > 12_000_000 { return }
+    let file = std.sys.AtomicFile.create(s.session_file, 384) ?? return
+    file.write_all(json) catch { _ => { file.abort(); return } }
+    file.commit() catch { _ => return }
+    let st = std.sys.Fs.lstat(s.session_file) ?? return
+    s.session_seen = .Some(st)
+}

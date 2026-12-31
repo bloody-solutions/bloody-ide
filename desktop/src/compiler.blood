@@ -10,6 +10,11 @@ fn source_path(root: str, path: str) -> str {
 
 fn State.edited(mut s: State) {
     s.change_rev += 1
+    s.prefs_due = std.perf.now_ns() + 420_000_000
+    s.jobs.line = 0
+    s.jobs.path = ""
+    s.health = "Ready"
+    if s.status == "Ready" || s.status == "Saved" { s.status = "Editing" }
     if s.live && s.bundled && s.files.len() <= 256 {
         s.check_due = std.perf.now_ns() + 900_000_000
     }
@@ -49,9 +54,13 @@ fn State.begin_job(mut s: State, mut tx: Transport, dir: str, action: str, backg
     let error = s.snapshot(action)
     if !error.is_empty() { s.jobs.output = move error; s.jobs.failed = 1 }
     s.running = !background && s.jobs.running
-    if !background { s.panel = true; s.output = if s.running { "Starting $action..." } else { s.jobs.output.clone() } }
-    s.health = if s.jobs.running { "Checking" } else { "Check failed" }
-    if s.jobs.running { tx.launch(dir, s.jobs.request) }
+    if !background { s.output_title = if s.running { "Running" } else { "Failed" }; s.panel = true; s.output = if s.running { "Starting $action..." } else { s.jobs.output.clone() } }
+    s.health = if !s.jobs.running { "Failed" } else if background { "Checking…" } else { "Running…" }
+    if s.jobs.running {
+        tx.launch(dir, s.jobs.request)
+        s.jobs.request = ""
+        s.job_deadline = std.perf.now_ns() + 60_000_000_000
+    }
     else { s.background = false }
 }
 
@@ -61,31 +70,58 @@ fn State.job_line(mut s: State) needs { std.sys.Fs } {
         if source_path(s.root, s.files[i].path) != s.jobs.path { continue }
         s.visit(i)
         if s.active != i { return }
-        let line = s.files[i].line((s.jobs.line - 1).to_u32(), true)
-        s.files[i].select(line[1], line[1])
+        let row = std.num.min(s.files[i].meta[1], s.jobs.line.to_u32())
+        let line = s.files[i].line(row - 1, true)
+        s.files[i].select(line[1], line[2])
         s.files[i].reveal(s.rows, s.cols)
         return
     }
 }
 
 fn State.poll_job(mut s: State, mut tx: Transport) -> bool needs { std.sys.Process, std.sys.Fs } {
-    if !s.jobs.running || s.jobs.paused { return false }
+    if !s.jobs.running { return false }
+    if s.job_rev != s.change_rev {
+        tx.stop()
+        s.jobs.stop()
+        s.running = false
+        s.background = false
+        s.health = "Ready"
+        return true
+    }
+    if s.jobs.paused { return false }
+    if s.job_deadline != 0 && std.perf.now_ns() >= s.job_deadline {
+        tx.stop()
+        s.jobs.stop()
+        s.running = false
+        if !s.background { s.output = "Compiler timed out"; s.output_title = "Error" }
+        s.background = false
+        s.health = "Timed out"
+        s.status = "Compiler timed out"
+        return true
+    }
     let .Some(reply) = tx.poll() else { return false }
     s.jobs.reply(reply)
     if s.jobs.running && !s.jobs.paused {
         tx.submit(s.jobs.request)
+        s.jobs.request = ""
+        s.job_deadline = std.perf.now_ns() + 60_000_000_000
         return false
     }
     if !s.jobs.running { tx.stop() }
+    s.health = if s.jobs.paused { "Paused" } else if s.jobs.failed > 0 { "Failed" }
+        else if s.jobs.line > 0 { "Diagnostic" } else { "Ready" }
     if !s.background {
+        s.output_title = s.health.clone()
         s.running = s.jobs.running
         s.output = s.jobs.output.clone()
         s.panel = true
         s.job_line()
     }
-    if s.job_rev == s.change_rev {
-        s.health = if s.jobs.failed > 0 { "Check failed" } else if s.jobs.paused { "Paused" } else { "Ready" }
-    } else { s.health = "Ready" }
+    if s.background {
+        if s.jobs.line > 0 { s.status = "Check ${s.jobs.path}, line ${s.jobs.line}" }
+        else if s.jobs.failed > 0 { s.status = "Check failed. See output." }
+        else if s.status.starts_with("Check ") { s.status = "Ready" }
+    }
     s.background = false
     true
 }
@@ -97,11 +133,14 @@ fn State.job_command(mut s: State, mut tx: Transport, dir: str, action: str) nee
         s.running = false
         s.background = false
         s.output = s.jobs.output.clone()
-        s.health = "Ready"
+        s.output_title = "Output"
+        s.health = "Stopped"
     } else if action == "continue" || action == "over" || action == "step" || action == "out" {
         if !s.jobs.paused { return }
         s.jobs.resume(action)
         tx.submit(s.jobs.request)
+        s.jobs.request = ""
+        s.job_deadline = std.perf.now_ns() + 60_000_000_000
         s.health = "Running"
     } else { s.begin_job(mut tx, dir, action, false) }
 }

@@ -4,12 +4,12 @@
 # All keyboard input goes to an isolated Xvfb server.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-archive=${1:-.build/Bloide-Linux-x86_64-v5.tar.gz}
+archive=${1:-.build/Bloide-Linux-x86_64-v6.tar.gz}
 mkdir -p .build
 work=$(mktemp -d "$PWD/.build/desktop test.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 tar -xzf "$archive" -C "$work"
-cd "$work/Bloide-v5"
+cd "$work/Bloide-v6"
 mkdir -m 700 "$work/home"
 # Use the packaged loader and libraries only, from a path containing spaces.
 # No host Blood toolchain is installed or available on PATH.
@@ -80,5 +80,35 @@ for i in {1..50}; do
 done
 if kill -0 "$pid" 2>/dev/null; then exit 1; fi
 wait "$pid"
-echo 'Bloide opened the native window, saved the exact edit and closed.'
+# A fresh process must restore the caret after the newline, not silently
+# replace the project on boot or put the next insert back at byte zero.
+env -i PATH=/usr/bin:/bin HOME="$PWD/../home" DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+    ./bloide --software > ../app.log 2>&1 &
+pid=$!
+window=
+for i in {1..200}; do
+    kill -0 "$pid"
+    if grep -q 'Bloide renderer: CPU' ../app.log &&
+        window=$(xdotool search --onlyvisible --name '^Bloide$'); then break; fi
+    sleep .1
+done
+test -n "${window:-}"
+xdotool windowfocus --sync "$window"
+cmp ../expected example/src/main.blood
+xdotool type --delay 35 '// resumed '
+xdotool key ctrl+s
+sed '2s|^|// resumed |' ../expected > ../resumed
+for i in {1..100}; do
+    if cmp -s ../resumed example/src/main.blood; then break; fi
+    sleep .1
+done
+cmp ../resumed example/src/main.blood
+xdotool key ctrl+q
+for i in {1..50}; do
+    if ! kill -0 "$pid" 2>/dev/null; then break; fi
+    sleep .1
+done
+if kill -0 "$pid" 2>/dev/null; then exit 1; fi
+wait "$pid"
+echo 'Bloide saved the exact edit, reopened at the saved caret and resumed typing.'
 TEST

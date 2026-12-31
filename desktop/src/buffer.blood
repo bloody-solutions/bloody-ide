@@ -14,6 +14,14 @@ struct Buffer {
     left: u32 = 0
 }
 
+// The lexer accepts short language names such as "js" and "py". Both
+// hosts keep full paths, and an extension can be in either case.
+fn Buffer.lexer(b: Buffer) -> syntax.Lexer {
+    if b.path.ends_with(".blood") { return syntax.start("blood") }
+    let dot = b.path.rfind(".") ?? return syntax.start("")
+    syntax.start(b.path[dot + 1..].clone())
+}
+
 fn Buffer.open(mut b: Buffer, move text: str) {
     b.crlf = text.contains("\r\n") && !text.replace("\r\n", "").contains("\n")
     b.saved = move text

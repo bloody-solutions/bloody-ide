@@ -5,6 +5,7 @@ namespace studio
 enum PickMsg {
     Show(str)
     Query(str)
+    EditQuery(ui.FieldChange)
     Replacement(str)
     FocusReplacement
     FocusQuery
@@ -17,6 +18,7 @@ enum PickMsg {
     ReplaceAll
     Case
     Whole
+    Options
     Dismiss
 }
 
@@ -31,9 +33,12 @@ struct PickRow {
 
 struct Picker {
     open: bool = false
+    field: ui.TextField = ui.TextField {}
     rows: Vec<PickRow> = []
     index: u64 = 0
     first: u64 = 0
+    navigated: bool = false
+    options: bool = false
     wheel: f32 = 0.0
     replacement: str = ""
     match_case: bool = false
@@ -48,6 +53,7 @@ priv fn Picker.reset_list(mut p: Picker) {
     p.rows.clear()
     p.index = 0
     p.first = 0
+    p.navigated = false
     p.wheel = 0.0
     p.searched = false
     p.truncated = false
@@ -56,6 +62,7 @@ priv fn Picker.reset_list(mut p: Picker) {
 fn State.close_picker(mut s: State) {
     if !s.picker.open { return }
     s.picker.open = false
+    s.picker.field.set("")
     s.picker.reset_list()
     s.picker.suggestions.clear()
     s.query = ""
@@ -76,7 +83,7 @@ priv fn State.filter_picker(mut s: State) {
         for i in 0..s.files.len() {
             let path = s.picker_path(i)
             if !std.text.ascii_lower_str(path).contains(needle) { continue }
-            let detail = if s.files[i].dirty { "Modified" } else if s.tabs.contains(i) { "Open" } else { "" }
+            let detail = if s.files[i].dirty { "Modified" } else { "" }
             s.picker.rows.push(PickRow { text: move path, detail: move detail, file: i })
         }
     } else if s.mode == "palette" {
@@ -94,6 +101,17 @@ priv fn State.prompt_picker(mut s: State, mode: str) {
     s.mode = if mode == "replace" { "find" } else { mode.clone() }
     s.picker.open = true
     s.query = ""
+    if s.mode == "new" { s.query = "src/untitled.blood" }
+    if !s.files.is_empty() && s.mode == "rename-file" { s.query = s.picker_path(s.active) }
+    if !s.files.is_empty() && s.mode == "rename" {
+        let b = s.files[s.active]
+        let start = word_start(b, b.meta[3])
+        let span = [0u32; 5]
+        if editor.command(b.handle, 8, 4, [start, start], mut span) == 5 && span[1] > start && span[1] - start <= 512 {
+            let token = b.slice(start, span[1])
+            if spelling(token) { s.query = move token }
+        }
+    }
     if !s.files.is_empty() && (s.mode == "find" || s.mode == "search") {
         let b = s.files[s.active]
         let a = std.num.min(b.meta[2], b.meta[3])
@@ -104,12 +122,16 @@ priv fn State.prompt_picker(mut s: State, mode: str) {
         }
         s.query = s.last_query.clone()
     }
+    // The browser selects prefilled text on first focus. A new search or
+    // name replaces the suggestion, while an arrow key lets the user edit it.
+    s.picker.field.set(s.query)
+    s.picker.field.select_all()
     s.filter_picker()
 }
 
 priv fn State.after_picker_edit(mut s: State) {
     s.explorer_rev += 1
-    s.outline_due = std.perf.now_ns() + 300_000_000
+    s.outline_due = std.perf.now_ns() + 260_000_000
     s.files[s.active].reveal(s.rows, s.cols)
 }
 
@@ -363,7 +385,7 @@ priv fn State.pick_move(mut s: State, backwards: bool) {
         return
     }
     let n = s.picker.rows.len()
-    if n > 0 { s.picker.index = (s.picker.index + (if backwards { n - 1 } else { 1u64 })) % n }
+    if n > 0 { s.picker.navigated = true; s.picker.index = (s.picker.index + (if backwards { n - 1 } else { 1u64 })) % n }
 }
 
 priv fn Picker.first_visible(p: Picker, count: u64) -> u64 {
@@ -388,6 +410,7 @@ priv fn Picker.scroll(mut p: Picker, rows: f32, count: u64) {
         p.wheel += n.to_f32()
     }
     p.index = p.first + (p.index - first)
+    p.navigated = true
 }
 
 priv fn picker_field() -> ui.Id {
@@ -400,9 +423,17 @@ fn State.pick(mut s: State, move event: PickMsg, mut cmds: ui.Cmds<Msg>) {
             s.prompt_picker(mode)
             cmds.focus(picker_field())
         }
+        .EditQuery(change) => {
+            if s.picker.field.apply_change(change) is .Changed {
+                s.query = s.picker.field.value.clone()
+                if s.mode == "find" || s.mode == "search" { s.last_query = s.query.clone() }
+                s.filter_picker()
+            }
+        }
         .Query(q) => {
             if s.mode == "complete" || s.mode == "references" { s.close_picker() }
             s.query = move q
+            s.picker.field.set(s.query)
             if s.mode == "file" { s.picker.open = true }
             if s.mode == "find" || s.mode == "search" { s.last_query = s.query.clone() }
             if s.picker.open { s.filter_picker() }
@@ -421,6 +452,7 @@ fn State.pick(mut s: State, move event: PickMsg, mut cmds: ui.Cmds<Msg>) {
         .ReplaceAll => s.find_text(false, true, true)
         .Case => { s.picker.match_case = !s.picker.match_case; if s.mode == "search" { s.filter_picker() } }
         .Whole => { s.picker.whole = !s.picker.whole; if s.mode == "search" { s.filter_picker() } }
+        .Options => s.picker.options = !s.picker.options
         .Dismiss => {
             s.close_picker()
             cmds.focus(code_id())
@@ -460,8 +492,7 @@ priv fn picker_title(s: State) -> str {
 
 priv fn picker_hint(s: State) -> str {
     match s.mode {
-        "file" => "Type a file name..."
-        "palette" => "Type a command..."
+        "file" | "palette" => ""
         "search" => "Search across project files"
         "find" => "Find"
         "go-line" => "Line number"
@@ -482,19 +513,22 @@ priv fn picker_hint(s: State) -> str {
 }
 
 priv fn picker_button(mut v: ui.View<Msg>, s: State, key: str, text: str, move action: PickMsg, primary: bool) {
-    let font = ui.Font.sized(if s.art.title == ui.FACE_USER { 17.0 } else { 13.0 }, s.art.title)
+    let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
     let button = v.style(ui.Style {
-        color: .Some(rgb(0xfff0de)), bg: .Some(rgb(if primary { 0xa60027 } else { 0x22131d })),
-        hover_bg: .Some(rgb(if primary { 0xd00034 } else { 0x401527 })),
+        color: .Some(rgb(if primary { 0xfff4ea } else { 0xe3dee8 })),
+        bg: .Some(rgb(if primary { 0xa60027 } else if s.midnight { 0x0b0e1c } else { 0x0c090f })),
+        hover_bg: .Some(rgb(if primary { 0xd00034 } else if s.midnight { 0x292242 } else { 0x320d1a })),
         border: if primary { .Some(rgb(ROSE)) } else { .None }, border_w: if primary { 1.0 } else { 0.0 },
-        font, pad: ui.Insets.xy(11.0, 5.0)
+        font, pad: ui.Insets.xy(10.0, 8.0)
     })
     v.button_styled(key, text, button, .Pick(move action))
 }
 
 priv fn picker_prompt(s: State, mut v: ui.View<Msg>) {
     let field = v.style(ui.Style {
-        bg: .Some(rgb(0x070509)), color: .Some(rgb(INK)), border: .Some(rgb(0x523143)), border_w: 1.0,
+        bg: .Some(rgb(if s.midnight { 0x040513 } else { 0x040305 })),
+        color: .Some(rgb(if s.query.is_empty() { 0x928994 } else { 0xe3dee8 })),
+        border: .Some(rgb(if s.midnight { 0xae88ff } else { 0xfa123f })), border_w: 1.0,
         font: ui.Font.sized(14.0, s.art.mono), pad: ui.Insets.xy(9.0, 5.0)
     })
     let label = match s.mode {
@@ -503,20 +537,28 @@ priv fn picker_prompt(s: State, mut v: ui.View<Msg>) {
         "delete" => "Move to trash"
         _ => "OK"
     }
-    v.row("prompt", ui.Box { h: .Fixed(43.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+    v.spacer("before", .Hug, .Fixed(8.0))
+    let row = ui.Box { h: .Fixed(36.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0) }
+    v.row("prompt", row) { mut v =>
         let hint = picker_hint(s)
-        v.field("query", hint, s.query, ui.FieldSpec { w: .Fill, h: .Fixed(34.0), style: field }) { move q => .Pick(.Query(move q)) }
+        v.text_field("query", hint, s.picker.field, ui.FieldSpec { w: .Fill, h: .Fixed(36.0), style: field }) { move q => .Pick(.EditQuery(move q)) }
         picker_keys(mut v)
         if s.mode == "find" {
             v.on_key(.Tab, ui.Mods {}, .Pick(.FocusReplacement))
-            picker_button(mut v, s, "previous", "Previous", .Previous, false)
         }
-        picker_button(mut v, s, "submit", label, .Submit, true)
+        picker_button(mut v, s, "submit", label, .Submit, s.mode != "find")
     }
     if s.mode == "find" {
-        v.row("replace", ui.Box { h: .Fixed(43.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        let replacement = v.style(ui.Style {
+            bg: .Some(rgb(if s.midnight { 0x040513 } else { 0x040305 })),
+            color: .Some(rgb(if s.picker.replacement.is_empty() { 0x928994 } else { 0xe3dee8 })),
+            border: .Some(rgb(if s.midnight { 0x282744 } else { 0x2a1c29 })), border_w: 1.0,
+            font: ui.Font.sized(14.0, s.art.mono), pad: ui.Insets.xy(9.0, 5.0)
+        })
+        v.spacer("between", .Hug, .Fixed(6.0))
+        v.row("replace", row) { mut v =>
             v.field("value", "Replace with", s.picker.replacement, ui.FieldSpec {
-                w: .Fill, h: .Fixed(34.0), style: field
+                w: .Fill, h: .Fixed(36.0), style: replacement
             }) { move q => .Pick(.Replacement(move q)) }
             picker_keys(mut v)
             v.on_key(.Tab, ui.Mods { shift: true }, .Pick(.FocusQuery))
@@ -524,6 +566,7 @@ priv fn picker_prompt(s: State, mut v: ui.View<Msg>) {
             picker_button(mut v, s, "all", "All", .ReplaceAll, false)
         }
     }
+    v.spacer("after", .Hug, .Fixed(8.0))
 }
 
 priv fn picker_results(s: State, mut v: ui.View<Msg>, count: u64) {
@@ -531,27 +574,31 @@ priv fn picker_results(s: State, mut v: ui.View<Msg>, count: u64) {
     let selected = s.picker.index
     let visible = std.num.min(num, count)
     let start = s.picker.first_visible(count)
-    let mono = label(mut v, INK, 13.0, s.art.mono)
-    let dim = label(mut v, MUTED, 11.5, s.art.mono)
+    let mono = label(mut v, 0xe3dee8, 13.0, if s.mode == "complete" { s.art.mono } else { ui.FACE_REGULAR })
+    let dim = label(mut v, 0xa397a9, 11.0, s.art.mono)
     if num == 0 {
         let info = if s.mode == "search" && !s.picker.searched { "Press Enter to search" } else { "No matches" }
         v.row("hint", ui.Box { h: .Fixed(33.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => v.text("hint", info, dim) }
         return
     }
-    let hover = v.style(ui.Style { hover_bg: .Some(rgb(0x261621)), clip_children: true })
-    let current = fill(mut v, 0x3c1020)
+    let tint = if s.midnight { 0x292242u32 } else { 0x320d1au32 }
+    let hover = v.style(ui.Style { hover_bg: .Some(rgb(tint)), clip_children: true })
+    let current = fill(mut v, tint)
+    let mark = s.mode == "complete" || s.picker.navigated || s.mode == "search" || s.mode == "references"
     for j in start..start + visible {
         let item = s.picker.rows[j]
+        let vial = s.mode == "file" && item.text != "package.blood" && item.text.ends_with(".blood")
+        let height = if s.mode == "complete" || vial { 35.0f32 } else { 34.0f32 }
         v.row_ix(j, ui.Box {
-            h: .Fixed(31.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), gap: 10.0,
-            style: if selected == j { current } else { hover }
+            h: .Fixed(height), align: .Center, pad: ui.Insets.xy(11.0, 0.0), gap: 14.0,
+            style: if mark && selected == j { current } else { hover }
         }) { mut v =>
             v.on_click(.Pick(.Choose(j)))
             if s.mode == "file" {
-                if item.text.ends_with("package.blood") { icon(mut v, s.art, "icon", "package", 15.0) }
-                else if item.text.ends_with(".blood") && !s.art.vial.is_none() {
-                    v.image("vial", ui.Size { w: 12.0, h: 16.0 }, s.art.vial)
-                } else { icon(mut v, s.art, "icon", "text", 15.0) }
+                if item.text == "package.blood" { icon(mut v, s.art, "icon", "package", 15.0) }
+                else if vial && !s.art.vial.is_none() {
+                    v.image("vial", ui.Size { w: 13.35, h: 17.0 }, s.art.vial)
+                } else { icon(mut v, s.art, "icon", "readme", 15.0) }
             }
             if s.mode == "references" || s.mode == "search" {
                 v.text_box("detail", item.detail, .Fixed(211.0), .Hug, dim)
@@ -565,18 +612,23 @@ priv fn picker_results(s: State, mut v: ui.View<Msg>, count: u64) {
 }
 
 priv fn picker_header(s: State, mut v: ui.View<Msg>) {
-    let heading = label(mut v, 0xf6e7d0, if s.art.title == ui.FACE_USER { 18.0 } else { 14.0 }, s.art.title)
-    let dim = label(mut v, MUTED, 11.5, s.art.mono)
+    let heading = label(mut v, if s.midnight { 0xe4ddff } else { 0xf6e5d2 }, if s.art.title == ui.FACE_USER { 18.0 } else { 14.0 }, s.art.title)
+    let dim = label(mut v, 0xa397a9, 11.0, s.art.mono)
     let n = s.picker.rows.len()
-    v.row("title", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), gap: 8.0 }) { mut v =>
+    v.row("title", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), gap: 8.0 }) { mut v =>
         let title = picker_title(s)
         v.text("title", title, heading)
         v.space()
         if s.mode == "find" || s.mode == "search" {
-            picker_button(mut v, s, "case", "Aa", .Case, s.picker.match_case)
-            picker_button(mut v, s, "whole", "Whole word", .Whole, s.picker.whole)
+            if s.picker.options || s.picker.match_case || s.picker.whole {
+                if s.mode == "find" { picker_button(mut v, s, "previous", "Previous", .Previous, false) }
+                picker_button(mut v, s, "case", "Aa", .Case, s.picker.match_case)
+                picker_button(mut v, s, "whole", "Whole word", .Whole, s.picker.whole)
+            }
+            icon(mut v, s.art, "options", "more", 16.0)
+            v.on_click(.Pick(.Options))
         }
-        if n > 0 {
+        if n > 0 && (s.mode == "search" || s.mode == "references" || s.picker.navigated) {
             let suffix = if s.picker.truncated { "+" } else { "" }
             v.text("count", "${s.picker.index + 1}/${n}${suffix}", dim)
             if n > 1 {
@@ -586,7 +638,9 @@ priv fn picker_header(s: State, mut v: ui.View<Msg>) {
                 v.on_click(.Pick(.Next))
             }
         }
-        icon(mut v, s.art, "close", "close", 16.0)
+        v.row("dismiss", ui.Box { w: .Fixed(38.0), h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            icon(mut v, s.art, "close", "close-gold", 16.0)
+        }
         v.on_click(.Pick(.Dismiss))
     }
 }
@@ -596,14 +650,19 @@ fn picker_view(s: State, mut v: ui.View<Msg>) {
     let popup = s.mode == "complete"
     let modal = !popup && s.mode != "references"
     let width = if popup { 240.0f32 } else { std.num.min(490.0f32, v.width() * 0.92) }
-    let top = if popup { 146.0f32 } else { 64.0f32 }
+    // The web completion popup is positioned 10px inside the code area.
+    let notice = s.closing || s.resetting || !s.pending.is_empty()
+    let top = if popup { if notice { 194.0f32 } else { 146.0f32 } } else { 64.0f32 }
     let pad = ui.Insets { top, right: if popup { 18.0 } else { 0.0 } }
     let panel = v.style(ui.Style {
-        bg: .Some(rgb(if s.midnight { 0x171727 } else { 0x0d0911 })), border: .Some(rgb(0x6b3b40)),
-        border_w: 1.0, shadow_alpha: 0.75, shadow_blur: 24.0, shadow_dy: 10.0
+        bg: .Some(rgb(if s.midnight { 0x0b0e1c } else { 0x0c090f })), border: .Some(rgb(0x6b3b40)),
+        border_w: 1.0, shadow_alpha: 0.8, shadow_blur: 43.0, shadow_dy: 14.0
     })
     let backdrop = v.style(ui.Style { overlay: true, blocks_input: modal })
-    let limit = if v.height() >= 580.0 { 8u64 } else { 6u64 }
+    let fixed = if popup { 14.0f32 } else if s.mode == "references" { 48.0f32 } else { 100.0f32 }
+    let row = if s.mode == "palette" { 34.0f32 } else { 35.0f32 }
+    let available = std.num.min(v.height() * 0.70, v.height() - top - 8.0)
+    let limit = std.num.min(if popup { 8u64 } else { 48u64 }, std.num.max(1.0f32, (available - fixed) / row).to_u64())
     v.stack("picker", ui.Box { h: .Fill, style: backdrop }) { mut v =>
         // A click on a dialog button moves focus off the query field.
         // Escape must dismiss the dialog from every control, including buttons.
@@ -624,7 +683,7 @@ fn picker_view(s: State, mut v: ui.View<Msg>) {
             }
             v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
                 if ev.kind is .Wheel { dy, precise, .. } {
-                    let rows = dy / (if precise { 31.0f32 } else { 24.0f32 })
+                    let rows = dy / (if precise { row } else { 24.0f32 })
                     .Send(.Pick(.Scroll(rows, limit)))
                 } else { .Pass }
             }
