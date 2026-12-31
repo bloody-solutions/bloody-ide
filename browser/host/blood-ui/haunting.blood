@@ -174,18 +174,9 @@ struct Haunting {
     portrait: Line
 }
 
-priv fn counter(mut wire: web.WireIn) -> u64 {
-    std.text.parse_u64(read(mut wire)) ?? 0u64
-}
-
-/// Only the end of the film releases the castle. A stale portrait callback
-/// or repeated keystroke must never start a second copy.
-priv fn haunting(mut wire: web.WireIn) -> str {
-    let event = read(mut wire)
-    let visits = counter(mut wire)
-    let bats = counter(mut wire)
-    let provoked = flag(mut wire)
-    let level = std.num.min(counter(mut wire), 20u64)
+// Both hosts advance the same state machine. Only the web entry point
+// needs a wire format.
+fn encounter(event: str, visits: u64, bats: u64, provoked: bool, level: u64) -> Haunting {
     let state = Haunting {
         visits, bats, provoked, rage: level, shots: [],
         curse: "", film: line("", ""), portrait: line("", "")
@@ -220,5 +211,5 @@ priv fn haunting(mut wire: web.WireIn) -> str {
             state.visits += 1u64
         }
     }
-    std.json.encode(state)
+    move state
 }

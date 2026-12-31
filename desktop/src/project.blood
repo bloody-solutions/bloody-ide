@@ -2,6 +2,10 @@ namespace studio
 
 struct State {
     root: str
+    reader: Reader = Reader {}
+    pending_source: Option<(str, u32)> = .None
+    tale: Tale = Tale {}
+    focus_mode: bool = false
     input_state: InputState = InputState {}
     picker: Picker = Picker {}
     history: Vec<Location> = []
@@ -75,6 +79,7 @@ struct State {
 }
 
 fn State.close(mut s: State) {
+    s.reader.clear()
     for b in s.files {
         if b.handle != 0 { editor.destroy(b.handle) }
     }

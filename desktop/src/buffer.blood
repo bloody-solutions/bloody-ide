@@ -1,5 +1,17 @@
 namespace studio
 
+// Logical lines and visible rows are zero-based. The maps include an EOF
+// sentinel. Build them on demand, never on a keystroke or pointer move.
+struct FoldMap {
+    revision: u64 = 0
+    document: u64 = 0
+    meta: [u32; 6] = [0u32; 6]
+    ends: Vec<u32> = []
+    closed: Vec<bool> = []
+    visual: Vec<u32> = []
+    logical: Vec<u32> = []
+}
+
 // Keep just the handle, selection and viewport here. Both targets use the
 // same indexed pages, history and edit plans. Materialise text only for I/O.
 struct Buffer {
@@ -13,6 +25,7 @@ struct Buffer {
     top: u32 = 0
     left: u32 = 0
     wrap_offset: u32 = 0
+    folds: FoldMap = FoldMap {}
 }
 
 // The lexer accepts short language names such as "js" and "py". Both
@@ -79,11 +92,33 @@ fn Buffer.line(b: Buffer, offset: u32, by_line: bool) -> [u32; 3] {
     bounds
 }
 
+fn Buffer.has_index(b: Buffer) -> bool {
+    let f = b.folds
+    f.document != 0 && f.document == b.handle && f.meta[0] == b.meta[0] && f.meta[1] == b.meta[1] &&
+        f.meta[4] == b.meta[4] && f.meta[5] == b.meta[5]
+}
+
+fn Buffer.folded(b: Buffer) -> bool {
+    !b.folds.logical.is_empty() && b.has_index() && b.folds.logical.len() < b.folds.visual.len()
+}
+
+fn Buffer.visual_row(b: Buffer, line: u32) -> u32 {
+    if !b.folded() { return line }
+    b.folds.visual[std.num.min(line, b.meta[1]).to_u64()]
+}
+
+fn Buffer.logical_row(b: Buffer, row: u32) -> u32 {
+    if !b.folded() { return row }
+    b.folds.logical[std.num.min(row.to_u64(), b.folds.logical.len() - 1)]
+}
+
 fn Buffer.reveal(mut b: Buffer, rows: u32, cols: u32) {
     let loc = b.line(b.meta[3], false)
     let col = b.meta[3] - loc[1]
-    if loc[0] <= b.top { b.top = loc[0] - 1 }
-    if loc[0] > b.top + rows { b.top = loc[0] - rows }
+    let index = b.visual_row(loc[0] - 1)
+    let top = b.visual_row(b.top)
+    if index < top { b.top = loc[0] - 1 }
+    if index >= top + rows { b.top = b.logical_row(index + 1 - rows) }
     if col < b.left { b.left = col }
     if col >= b.left + cols { b.left = col - cols + 1 }
 }

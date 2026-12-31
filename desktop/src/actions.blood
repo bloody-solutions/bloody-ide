@@ -90,10 +90,10 @@ fn State.edit_action(mut s: State, action: str) needs { std.sys.Fs } {
             s.status = "Ready"
         }
         "definition" | "complete" | "references" | "rename" => {
-            if action == "definition" && s.hover.revision == s.change_rev &&
-                s.hover.index.len() == s.files.len() && pos < s.files[i].meta[0] {
-                let at = symbol_range(s.files[i], pos).0
-                let info = hover_info(s.files, s.hover.index, i, at, s.hover.library)
+            if action == "definition" {
+                let info = s.definition_info(pos)
+                let ref = library_location(info)
+                if ref.1 != 0 { s.read_library(ref.0, ref.1); return }
                 if info.target is .Some(target) {
                     s.follow_symbol(target, origin)
                     return
@@ -119,14 +119,6 @@ fn State.edit_action(mut s: State, action: str) needs { std.sys.Fs } {
                 "definition" => {
                     let project = project_symbols(s.files[a..z])
                     let .Some(id) = caret_binding(project, i - a, pos) else {
-                        // A fast Ctrl+click can beat the hover timer. Resolve
-                        // typed members from the same index on a cold click.
-                        let at = symbol_range(s.files[i], pos).0
-                        let info = hover_info(s.files[a..z], project, i - a, at, "")
-                        if info.target is .Some(target) {
-                            s.follow_symbol(Location { file: target.file + a, pos: target.pos }, origin)
-                            return
-                        }
                         s.status = if local { "No definition in this file" } else { "No unambiguous definition here" }
                         return
                     }

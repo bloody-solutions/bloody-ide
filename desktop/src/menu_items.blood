@@ -1,0 +1,83 @@
+namespace studio
+
+// The hosted editor has different menus from the standalone WASM shell.
+// Keep its ordering, groups and accelerators. Use the same command IDs as
+// the palette where available, including both entries of each split button.
+struct MenuItem {
+    menu: str
+    id: str
+    name: str
+    shortcut: str = ""
+    icon: str = ""
+    divider: bool = false
+}
+
+priv fn menu_entry(mut out: Vec<MenuItem>, key: str, id: str, name: str, hint: str = "", icon: str = "", divider: bool = false) {
+    out.push(MenuItem { menu: key.clone(), id: id.clone(), name: name.clone(), shortcut: hint.clone(), icon: icon.clone(), divider })
+}
+
+fn menu_items(menu: str) -> Vec<MenuItem> {
+    let list: Vec<MenuItem> = []
+    if menu == "file-menu" {
+        menu_entry(mut list, menu, "project", "New project", "", "package")
+        menu_entry(mut list, menu, "new", "New file", "Ctrl Alt N", "new")
+        menu_entry(mut list, menu, "newfolder", "New folder", "", "folder-add")
+        menu_entry(mut list, menu, "open", "Open file", "Ctrl O", "open")
+        menu_entry(mut list, menu, "open-folder", "Open folder", "", "folder-add")
+    }
+    if menu == "file-menu" || menu == "save-menu" {
+        menu_entry(mut list, menu, "save", "Save locally", "Ctrl S", "save", menu == "file-menu")
+        menu_entry(mut list, menu, "download", "Download file", "", "download")
+        menu_entry(mut list, menu, "export", "Export project as ZIP", "", "archive")
+    }
+    if menu == "file-menu" {
+        menu_entry(mut list, menu, "rename-file", "Rename file", "", "pencil", true)
+        menu_entry(mut list, menu, "close-current", "Close tab", "Alt W", "close-gold")
+    }
+    if menu == "edit-menu" {
+        menu_entry(mut list, menu, "undo", "Undo", "Ctrl Z", "undo")
+        menu_entry(mut list, menu, "redo", "Redo", "Ctrl Shift Z", "redo")
+        menu_entry(mut list, menu, "find", "Find and replace", "Ctrl F", "quick", true)
+        menu_entry(mut list, menu, "search", "Search files", "Ctrl Shift F", "search-file")
+        menu_entry(mut list, menu, "rename", "Rename symbol", "F2", "pencil")
+        menu_entry(mut list, menu, "select-all", "Select all", "Ctrl A")
+        menu_entry(mut list, menu, "comment", "Toggle comment", "Ctrl /")
+        menu_entry(mut list, menu, "format", "Format document", "Shift Alt F", "code", true)
+        menu_entry(mut list, menu, "format-selection", "Format selection", "Ctrl Alt F", "select-code")
+        menu_entry(mut list, menu, "format-project", "Format project", "", "folder")
+        menu_entry(mut list, menu, "indent", "Indent", "Tab", "", true)
+        menu_entry(mut list, menu, "outdent", "Outdent", "Shift Tab")
+    }
+    if menu == "view-menu" {
+        menu_entry(mut list, menu, "toggle-side", "Toggle sidebar", "Ctrl B", "panel")
+        menu_entry(mut list, menu, "focus", "Focus mode", "Ctrl Shift Enter", "focus")
+        menu_entry(mut list, menu, "problems", "Problems", "Ctrl Shift M", "problems")
+        menu_entry(mut list, menu, "toggle-panel", "Terminal", "Ctrl `", "terminal")
+    }
+    if menu == "view-menu" || menu == "more-menu" {
+        menu_entry(mut list, menu, "goto", "Go to line", "Ctrl G", "goto", menu == "view-menu")
+        menu_entry(mut list, menu, "symbols", "Go to symbol", "Ctrl Shift O", "symbols")
+        menu_entry(mut list, menu, "fold", "Fold all", "", "fold", true)
+        menu_entry(mut list, menu, "unfold", "Unfold all")
+        menu_entry(mut list, menu, "wrap", "Toggle word wrap", "Alt Z", "wrap")
+        menu_entry(mut list, menu, "minimap", "Toggle minimap", "", "map")
+    }
+    if menu == "view-menu" { menu_entry(mut list, menu, "settings", "Settings", "Ctrl ,", "settings", true) }
+    if menu == "help-menu" {
+        menu_entry(mut list, menu, "help", "Keyboard shortcuts", "", "keys")
+        menu_entry(mut list, menu, "docs", "Web documentation", "", "book")
+        menu_entry(mut list, menu, "runtime", "Run and debug", "", "debug")
+        menu_entry(mut list, menu, "licences", "Open-source licences", "", "info")
+    }
+    if menu == "run-menu" {
+        menu_entry(mut list, menu, "run", "Run project", "Ctrl F5", "play")
+        menu_entry(mut list, menu, "debug", "Debug project", "F5", "debug")
+        menu_entry(mut list, menu, "breakpoint", "Toggle breakpoint", "F9", "point")
+        menu_entry(mut list, menu, "stop", "Stop", "Shift F5", "stop")
+        menu_entry(mut list, menu, "test", "Run tests", "", "test", true)
+        menu_entry(mut list, menu, "check", "Check project", "", "shield")
+        menu_entry(mut list, menu, "toggle-panel", "Toggle terminal", "Ctrl `", "terminal")
+        menu_entry(mut list, menu, "runtime", "Native Blood runtime", "", "info", true)
+    }
+    move list
+}

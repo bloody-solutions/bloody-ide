@@ -78,3 +78,21 @@ fn set_heartbeat(enabled: bool) needs { ui.WindowHost } {
     let clip = if enabled { beat_samples() } else { [] }
     let _ = ui.WindowHost.bloide_audio(1, clip.view_of())
 }
+
+// Voice cues come from the same IDs as the portrait. Never pass a path
+// through the host boundary. An empty ID stops only the voice channel.
+fn voice_key(name: str) -> bool {
+    if name.len() > 31 { return false }
+    let bytes: [u8] = name
+    for b in bytes {
+        if !(b >= 'a' && b <= 'z') && !(b >= '0' && b <= '9') && b != '-' { return false }
+    }
+    true
+}
+
+fn tale_sound(name: str) needs { ui.WindowHost } {
+    if name == "chirp" { play_sound("search"); return }
+    if !voice_key(name) { return }
+    let key = if name == "rupture" { "rupture0" } else { name.clone() }
+    let _ = ui.WindowHost.bloide_voice(key)
+}

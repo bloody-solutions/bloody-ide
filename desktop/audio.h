@@ -6,13 +6,16 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 enum { BLOIDE_HZ = 24000, BLOIDE_FRAME = BLOIDE_HZ / 100 };
 static pthread_mutex_t audio_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
     float cue[BLOIDE_HZ / 4], beat[BLOIDE_HZ];
     unsigned next, end, phase;
-    int running, repeat;
+    int running, repeat, pending;
+    char voice[32];
 } audio_out;
 
 // Stable libpulse-simple ABI. No dependency on system headers or a running
@@ -23,6 +26,17 @@ typedef void *AudioOpen(const char *, const char *, int, const char *, const cha
                         const AudioSpec *, const void *, const AudioBuffer *, int *);
 typedef int AudioWrite(void *, const void *, size_t, int *);
 typedef void AudioFree(void *);
+typedef int AudioFlush(void *, int *);
+
+// Only the worker touches voice files or the audio device. The host
+// receives a bounded asset key, never a project path or an audio URL.
+static FILE *open_voice(const char *id) {
+    const char *root = getenv("BLOIDE_ASSETS");
+    if (!root || !*id) return NULL;
+    char path[4096];
+    int n = snprintf(path, sizeof path, "%s/voices/%s.pcm", root, id);
+    return n > 0 && (size_t)n < sizeof path ? fopen(path, "rb") : NULL;
+}
 
 static void *audio_worker(void *arg) {
     (void)arg;
@@ -33,17 +47,31 @@ static void *audio_worker(void *arg) {
     AudioOpen *open_stream = client ? (AudioOpen *)dlsym(client, "pa_simple_new") : NULL;
     AudioWrite *submit = client ? (AudioWrite *)dlsym(client, "pa_simple_write") : NULL;
     AudioFree *release = client ? (AudioFree *)dlsym(client, "pa_simple_free") : NULL;
+    AudioFlush *flush = client ? (AudioFlush *)dlsym(client, "pa_simple_flush") : NULL;
     const AudioSpec spec = {5 /* PA_SAMPLE_FLOAT32LE */, BLOIDE_HZ, 1};
     const AudioBuffer buffer = {UINT32_MAX, 4 * BLOIDE_FRAME * sizeof(float), UINT32_MAX,
                                 BLOIDE_FRAME * sizeof(float), UINT32_MAX};
     void *stream = open_stream && submit && release
         ? open_stream(NULL, "Bloide", 1 /* PA_STREAM_PLAYBACK */, NULL, "Interface",
                       &spec, NULL, &buffer, NULL) : NULL;
+    FILE *voice = NULL;
     unsigned idle = 0;
     while (stream) {
         float block[BLOIDE_FRAME] = {0};
         pthread_mutex_lock(&audio_lock);
-        if (audio_out.repeat || audio_out.next < audio_out.end) idle = 0;
+        if (audio_out.pending) {
+            char id[sizeof audio_out.voice];
+            memcpy(id, audio_out.voice, sizeof id);
+            audio_out.pending = 0;
+            pthread_mutex_unlock(&audio_lock);
+            if (voice) {
+                fclose(voice);
+                if (flush) flush(stream, NULL);
+            }
+            voice = open_voice(id);
+            pthread_mutex_lock(&audio_lock);
+        }
+        if (voice || audio_out.pending || audio_out.repeat || audio_out.next < audio_out.end) idle = 0;
         else if (++idle > 65) {
             audio_out.running = 0;
             pthread_mutex_unlock(&audio_lock);
@@ -58,14 +86,51 @@ static void *audio_worker(void *arg) {
             if (audio_out.next < audio_out.end) block[i] += audio_out.cue[audio_out.next++];
         }
         pthread_mutex_unlock(&audio_lock);
+        if (voice) {
+            int16_t pcm[BLOIDE_FRAME];
+            size_t n = fread(pcm, sizeof *pcm, BLOIDE_FRAME, voice);
+            for (size_t i = 0; i < n; ++i) {
+                float sample = block[i] + pcm[i] / 32768.0f;
+                block[i] = sample < -1 ? -1 : sample > 1 ? 1 : sample;
+            }
+            if (n < BLOIDE_FRAME) { fclose(voice); voice = NULL; }
+        }
         if (submit(stream, block, sizeof block, NULL) < 0) break;
     }
+    if (voice) fclose(voice);
     if (stream) release(stream);
     pthread_mutex_lock(&audio_lock);
     audio_out.running = 0;
     audio_out.next = audio_out.end;
+    audio_out.pending = 0;
     pthread_mutex_unlock(&audio_lock);
     return NULL;
+}
+
+static int start_audio_locked(void) {
+    if (!audio_out.running) {
+        pthread_t thread;
+        if (!pthread_create(&thread, NULL, audio_worker, NULL)) {
+            audio_out.running = 1;
+            pthread_detach(thread);
+        }
+    }
+    return audio_out.running;
+}
+
+uint64_t blood_ui_bloide_voice(const uint8_t *id, uint64_t n) {
+    if (n >= sizeof audio_out.voice || (n && !id)) return 0;
+    for (uint64_t i = 0; i < n; ++i) {
+        uint8_t c = id[i];
+        if ((c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-') return 0;
+    }
+    pthread_mutex_lock(&audio_lock);
+    if (n) memcpy(audio_out.voice, id, n);
+    audio_out.voice[n] = 0;
+    int queued = !n || start_audio_locked();
+    audio_out.pending = audio_out.running;
+    pthread_mutex_unlock(&audio_lock);
+    return queued;
 }
 
 // Loop receives exactly one second of PCM. An empty loop stops it without
@@ -82,18 +147,15 @@ uint64_t blood_ui_bloide_audio(uint64_t loop, const float *data, uint64_t count)
         audio_out.end = (unsigned)count;
         if (count) memcpy(audio_out.cue, data, count * sizeof(*data));
     }
-    if (count && !audio_out.running) {
-        pthread_t thread;
-        if (!pthread_create(&thread, NULL, audio_worker, NULL)) {
-            audio_out.running = 1;
-            pthread_detach(thread);
-        }
-    }
-    uint64_t queued = !count || audio_out.running;
+    uint64_t queued = !count || start_audio_locked();
     pthread_mutex_unlock(&audio_lock);
     return queued;
 }
 #else
+uint64_t blood_ui_bloide_voice(const uint8_t *id, uint64_t n) {
+    (void)id; (void)n;
+    return 0;
+}
 uint64_t blood_ui_bloide_audio(uint64_t loop, const float *data, uint64_t count) {
     (void)loop; (void)data; (void)count;
     return 0;

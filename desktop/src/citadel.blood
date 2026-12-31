@@ -1,0 +1,197 @@
+namespace studio
+
+priv fn portrait(t: Tale, mut v: ui.View<Msg>, width: f32, height: f32, motion: bool) {
+    let laugh = t.state.portrait.id == "laugh"
+    let x = width * 0.281
+    let y = height * 0.035
+    let w = width * 0.395
+    let h = w * 582.0 / 700.0
+    t.place(mut v, if laugh { 12 } else { 11 }, x + (if laugh { w*0.071f32 } else { 0.0 }), y, w, h)
+    let frame = if motion && !t.track.is_empty() { t.track.byte(std.num.min(t.elapsed/25, t.track.len()-1)) - 48 } else { 0u8 }
+    if frame != 0 {
+        if frame%5 != 0 { t.place(mut v, 12 + (frame%5).to_u64(), x+w*0.4387, y+h*0.4302, w*0.2225, h*0.21) }
+        if frame >= 5 { t.place(mut v, 17, x+w*0.3934, y+h*0.2534, w*0.3254, h*0.147) }
+    }
+    let phase = t.elapsed.to_f32() / (if t.state.rage == 0 { 3250.0f32 } else { 4000.0 })
+    if motion && phase > 0.19 && phase < 0.71 {
+        let scale = std.num.min(1.0f32, (phase-0.19)/0.39)
+        let fall = std.num.max(0.0f32, (phase-0.58)/0.13)
+        let size = w*0.014*scale
+        let drop = v.style(ui.Style { bg: .Some(rgb(0x680715)), radius: size/2.0 })
+        let left = x + w*0.499
+        let top = y + h*(if laugh { 0.735f32 } else { 0.675 }) + fall*fall*size*19.0
+        v.col("bead",ui.Box { h: .Fill, pad: ui.Insets { left,top } }) { mut v =>
+            v.rect("drop",ui.Box { w: .Fixed(size), h: .Fixed(size*1.67), style: drop })
+        }
+    }
+    let hues = [0xff113du32,0xff1476,0xeb20db,0xbb2aff,0x9c3fff]
+    let stage = std.num.min(5u64,(t.state.rage+1)/2)
+    let colour = if stage == 0 { 0xf30922u32 } else { hues[stage-1] }
+    let power = if stage > 0 { 0.85f32 } else if !motion { 0.48 } else { ember_opacity(phase) }
+    let fringe = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(colour,power*0.34)), radius: w*0.016 })
+    let glow = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(colour,power)), radius: w*0.009 })
+    let spark = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xff9181,power)), radius: w*0.003 })
+    for i in 0..2u64 {
+        let tx = x + w*(0.465 + i.to_f32()*0.182)
+        let ty = y + h*(0.324 + i.to_f32()*0.022)
+        if frame < 5 {
+            v.col_ix(i, ui.Box { h: .Fill, pad: ui.Insets { left: tx-w*0.016, top: ty-h*0.014 } }) { mut v =>
+                v.row("aura",ui.Box { w: .Fixed(w*0.032), h: .Fixed(h*0.028), align: .Center, justify: .Center, style: fringe }) { mut v =>
+                    v.row("ember", ui.Box { w: .Fixed(w*0.017), h: .Fixed(h*0.014), align: .Center, justify: .Center, style: glow }) { mut v =>
+                        v.rect("spark", ui.Box { w: .Fixed(w*0.006), h: .Fixed(h*0.006), style: spark })
+                    }
+                }
+            }
+        }
+        if t.state.rage >= 11 {
+            let size = w * (0.06 + (t.state.rage-10).to_f32() * 0.021)
+            let horn = tx - (if i == 0 { size * 0.71f32 } else { size * 0.29 })
+            t.place(mut v,18+i,horn,std.num.max(0.0f32,ty-h*0.16-size*0.83),size,size)
+        }
+    }
+}
+
+priv fn ember_opacity(phase: f32) -> f32 {
+    let times = [0.0f32,0.14,0.29,0.52,0.64,0.77,1.0]
+    for i in 1u64..times.len() {
+        if phase <= times[i] {
+            let u = (phase-times[i-1])/(times[i]-times[i-1])
+            let light = u*u*(3.0-2.0*u)
+            return 0.12 + 0.48*(if i%2 == 1 { light } else { 1.0-light })
+        }
+    }
+    0.12
+}
+
+priv fn landscape(s: State, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let t = s.tale
+    let motion = s.prefs.motion
+    let speaking = !t.state.portrait.id.is_empty()
+    v.stack("citadel", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        t.place(mut v, 0, 0.0, 0.0, w, h)
+        for i in 0..3u64 {
+            let at = bat_position(i,t.phase,motion)
+            let size = w * (if i == 0 { 0.043f32 } else if i == 1 { 0.055 } else { 0.028 })
+            if t.hits[i] != 0 {
+                let elapsed = if motion { std.perf.now_ns()/1_000_000-t.hits[i]/1_000_000 } else { 180u64 }
+                burst(mut v,i,w*t.strike[2*i],h*t.strike[2*i+1],elapsed,false)
+            } else {
+                let target = std.num.max(44.0f32,size)
+                v.col("fly$i", ui.Box { h: .Fill, pad: ui.Insets { left: w*at.0-target/2.0, top: h*at.1-target/2.0 } }) { mut v =>
+                    v.row("bat", ui.Box { w: .Fixed(target), h: .Fixed(target), align: .Center, justify: .Center }) { mut v =>
+                        let idx = 3 + (t.phase/73+2*i)%8
+                        if idx < t.images.len() && !t.images[idx].is_none() {
+                            v.image("wings",ui.Size { w: size, h: size*0.8 },t.images[idx])
+                        }
+                    }
+                    v.on_click(.Secret(i+1))
+                    v.describe_click_label("Bat")
+                }
+            }
+        }
+        if speaking {
+            let duration = if t.state.rage == 0 { 3250.0f32 } else { 4000.0 }
+            let progress = t.elapsed.to_f32()/duration
+            let opacity = if motion { std.num.min(1.0f32,std.num.min(progress/0.07,(1.0-progress)/0.14)) } else { 1.0 }
+            v.stack("apparition",ui.Box { h: .Fill, style: v.style(ui.Style { opacity }) }) { mut v =>
+                portrait(t, mut v,w,h,motion)
+            }
+        }
+        else if !t.state.curse.is_empty() { burst(mut v,4,w*0.5,h*0.36,if motion { t.elapsed } else { 180u64 },true) }
+        v.col("summon",ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.rect("hit",ui.Box { w: .Fixed(w*(if speaking { 0.276f32 } else { 0.31 })), h: .Fixed(h*0.68) })
+            v.on_click(.Secret(0))
+            v.describe_click_label(if speaking { "Interrupt the Countess" } else { "Haunted castle" })
+        }
+        let text = if speaking { t.state.portrait.text.clone() } else { t.state.curse.clone() }
+        if !text.is_empty() {
+            let style = label(mut v,0xffeadf,std.num.min(24.0f32,w*0.024),s.art.serif)
+            v.col("caption",ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: h*0.685 } }) { mut v =>
+                v.text("words",text,style)
+            }
+        }
+    }
+}
+
+fn welcome(s: State, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let gothic = s.dracula()
+    let w = std.num.min(1120.0f32,std.num.min(width,height*1.45))
+    let h = w*809.0/1942.0
+    let size = std.num.min(82.0f32,std.num.min(width*0.095,height*0.11))
+    let bar = std.num.min(44.0f32,std.num.max(30.0f32,height*0.061))
+    let top = std.num.max(0.0f32,(height-h*0.79-size*1.15-3.0*bar-59.0)/2.0)
+    let title = label(mut v,s.palette().accent,if gothic { size } else { 38.0 },if gothic { s.art.title } else { s.art.brand })
+    let ink = label(mut v,s.cream(),if gothic { 18.0 } else { 14.0 },if gothic { s.art.serif } else { s.art.regular })
+    let hint = label(mut v,s.palette().dim,12.0,s.art.mono)
+    let over = v.style(ui.Style { hover_bg: .Some(rgb(s.tint())) })
+    if gothic {
+        v.col("sky", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top } }) { mut v => landscape(s,mut v,w,h) }
+    }
+    let y = if gothic { top+h*0.79 } else { std.num.max(0.0f32,height/2.0-115.0) }
+    v.col("welcome", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: y } }) { mut v =>
+        v.row("mark", ui.Box { h: .Fixed(if gothic { size*1.15 } else { 58.0 }), align: .Center, justify: .Center, gap: size*0.16 }) { mut v =>
+            let wings = gothic && s.tale.images.len() >= 3 && !s.tale.images[1].is_none()
+            if wings { v.image("left", ui.Size { w: size*1.8,h: size*0.544 },s.tale.images[1]) }
+            v.text("title",if gothic { "Bloide" } else { "BLOIDE" },title)
+            if wings { v.image("right", ui.Size { w: size*1.8,h: size*0.544 },s.tale.images[2]) }
+        }
+        v.spacer("gap",.Hug,.Fixed(height*0.024))
+        let commands = ["new","open","file"]
+        let captions = ["New file","Open file","Go to file"]
+        let icons = ["new","open","quick"]
+        let keys = ["Ctrl Alt N","Ctrl O","Ctrl P"]
+        for i in 0..3u64 {
+            v.row_ix(i,ui.Box { w: .Fixed(284.0),h: .Fixed(bar), pad: ui.Insets.xy(16.0,0.0), align: .Center, gap: 10.0, style: over }) { mut v =>
+                icon(mut v,s.art,"icon",icons[i],18.0)
+                v.text("label",captions[i],ink)
+                v.space()
+                v.text("hint",keys[i],hint)
+            }
+            v.on_click(.Prompt(commands[i].clone()))
+        }
+        if gothic && !s.art.divider.is_none() {
+            v.spacer("break",.Hug,.Fixed(12.0))
+            v.image("ornament",ui.Size { w: 248.0,h: 18.0 },s.art.divider)
+        }
+    }
+}
+
+fn night_view(s: State, mut v: ui.View<Msg>) {
+    let t = s.tale
+    if !t.film() || !s.empty_desktop() { return }
+    let ms = if s.prefs.motion { t.elapsed } else { 12700u64 }
+    let start = 0u64
+    let scene = "black"
+    let u = 0.0f32
+    for shot in t.state.shots {
+        if ms < shot.until {
+            scene = shot.scene.clone()
+            u = (ms-start).to_f32()/(shot.until-start).to_f32()
+            break
+        }
+        start = shot.until
+    }
+    let w = v.width()
+    let h = v.height()
+    let dark = v.style(ui.Style { bg: .Some(rgb(0)), clip_children: true, overlay: true, blocks_input: true })
+    v.stack("film", ui.Box { h: .Fill,style: dark }) { mut v =>
+        if scene != "black" {
+            let id = match scene {
+                "watch" => 22u64, "grab" => 23, "strike" | "scream" => 24, "breath" => 26, _ => 20
+            }
+            let scale = if scene == "grab" { 1.05f32/(1.0-0.57*u) } else if scene == "strike" { 1.03+0.46*u }
+                else if scene == "scream" { 1.49+0.30*u } else { 1.12+0.22*u }
+            let wide = std.num.max(w, h*1.7778)
+            let high = wide / 1.7778
+            let zoom = if id == 24 { std.num.max(w,h)*scale } else { wide*scale }
+            let tall = if id == 24 { zoom } else { high*scale }
+            let shake = std.f64.sin(ms.to_f64()*0.019).to_f32()*0.013*h
+            t.place(mut v,id,(w-zoom)*0.5+shake,(h-tall)*0.5,zoom,tall)
+            if id == 20 && scene != "search" && scene != "run" {
+                let size = h * (if scene == "far" { 0.21f32 } else if scene == "turn" { 0.37 } else if scene == "rush" { 0.65+u*1.9 } else { 0.55+0.12*u })
+                t.place(mut v,21,w*0.5-size*0.185+shake,h*0.50-size*0.29,size*0.3713,size)
+            }
+            t.place(mut v,27,0.0,0.0,w,h)
+        }
+    }
+}

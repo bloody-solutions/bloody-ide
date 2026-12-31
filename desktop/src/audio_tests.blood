@@ -31,3 +31,12 @@ test "the optional pulse contains two impacts and a rest on a one second clock" 
     }
     assert first && second
 }
+
+test "the Countess supports numbered impacts and interruption without accepting paths" {
+    for name in ["", "laugh", "visitor", "bats", "code", "wrath-inside-out", "rupture5"] {
+        assert voice_key(name)
+    }
+    for name in ["../visitor", "laugh.pcm", "/tmp/bats", "a\0b", "a".repeat(32)] {
+        assert !voice_key(name)
+    }
+}

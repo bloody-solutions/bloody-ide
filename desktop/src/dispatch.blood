@@ -5,7 +5,7 @@ namespace studio
 // keystroke. Composition, focus, shortcuts, pickers and drags use normal routing.
 fn State.fast_event(mut s: State, e: ui.engine.HostEvent, mut scene: ui.Scene<Msg>) -> bool {
     if e.kind != ui.engine.EV_KEY && e.kind != ui.engine.EV_TEXT { return false }
-    if s.settings.open || s.picker.open || s.closing || s.resetting || !s.pending.is_empty() || !s.menu.is_empty() ||
+    if s.reader.line != 0 || s.settings.open || s.picker.open || s.closing || s.resetting || !s.pending.is_empty() || !s.menu.is_empty() ||
        s.input_state.thumb || s.dragging || s.drag_tab.active || s.tabs.is_empty() || scene.focused() != code_id() { return false }
     let mods = ui.engine.mac_mods(e.mods)
     if mods.ctrl || mods.cmd || mods.opt { return false }
@@ -42,7 +42,7 @@ fn State.restart_blink(mut s: State) {
 }
 
 fn State.update_blink(mut s: State, now: u64, focused: bool) -> bool {
-    if !focused || s.settings.open || s.picker.open || !s.menu.is_empty() || s.tabs.is_empty() || s.dragging {
+    if !focused || s.reader.line != 0 || s.settings.open || s.picker.open || !s.menu.is_empty() || s.tabs.is_empty() || s.dragging {
         let changed = s.dim_caret
         s.dim_caret = false
         s.blink_due = 0
@@ -81,7 +81,9 @@ fn editor_bench(mut window: ui.Window, mut s: State) -> u8 needs { ui.WindowHost
             let elapsed = std.perf.now_ns() - start
             if n >= 20 { samples.push(elapsed / 1000) }
         }
-        if s.files[i].slice(0, 120) != "x".repeat(120) || s.files[i].slice(120, 136) != "namespace bloide" { return 1 }
+        let expected = "x".repeat(120)
+        expected.push(s.files[i].saved)
+        if s.files[i].slice(0, s.files[i].meta[0]) != expected { return 1 }
         std.slice.sort(mut samples.view_of_mut())
         std.sys.Stdio.eprintln("$lines lines, median ${samples[49]} us, p95 ${samples[94]} us")
     }

@@ -17,7 +17,19 @@ fn palette_items() -> Vec<PaletteItem> {
     native|newfolder|New folder|
     native|save-all|Save all|Ctrl Shift S
     native|close-current|Close tab|Ctrl W
-    native|search|Search project|Ctrl Shift F
+    native|search|Search files|Ctrl Shift F
+    native|project|New project|
+    native|format-project|Format project|
+    native|focus|Focus mode|Ctrl Shift Enter
+    native|problems|Problems|Ctrl Shift M
+    native|symbols|Go to symbol|Ctrl Shift O
+    native|fold|Fold all|
+    native|unfold|Unfold all|
+    native|wrap|Toggle word wrap|Alt Z
+    native|minimap|Toggle minimap|
+    native|docs|Web documentation|
+    native|runtime|Run and debug|
+    native|licences|Open-source licences|
     """)
     let items: Vec<PaletteItem> = []
     for line in source.split("\n") {
@@ -33,9 +45,11 @@ fn palette_items() -> Vec<PaletteItem> {
 // Keep the menu and the command palette on the same dispatch path as shortcuts.
 fn command_for(action: str) -> Msg {
     match action {
-        "new" | "newfolder" | "open" | "import" | "rename-file" | "delete" |
+        "project" | "new" | "newfolder" | "open" | "import" | "rename-file" | "delete" |
         "download" | "export" | "find" | "search" | "rename" | "palette" => .Prompt(action.clone())
         "settings" | "theme" => .Setting(.Show)
+        "open-folder" => .Prompt("open")
+        "symbols" => .Prompt("symbols")
         "files" => .Prompt("file")
         "goto" => .Prompt("go-line")
         "run" | "check" | "test" | "debug" | "stop" => .Start(action.clone())
@@ -43,7 +57,7 @@ fn command_for(action: str) -> Msg {
         "refs" => .Action("references")
         "toggle-side" => .ToggleSidebar
         "toggle-panel" => .Panel("output")
-        "help" | "about" => .Panel(action.clone())
+        "help" | "about" | "docs" | "runtime" | "licences" => .Panel(action.clone())
         _ => .Action(action.clone())
     }
 }

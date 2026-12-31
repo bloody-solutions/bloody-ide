@@ -161,6 +161,8 @@ priv fn State.enter_project(mut s: State, target: str, show_path: bool) needs { 
     next.code_size = s.code_size
     next.scenery = s.scenery
     next.prefs = s.prefs.snapshot()
+    next.tale = std.mem.replace(mut s.tale, Tale {})
+    next.focus_mode = s.focus_mode
     next.map = std.mem.replace(mut s.map, MapState {})
     next.hover.library_path = s.hover.library_path.clone()
     next.bundled = s.bundled
@@ -177,6 +179,47 @@ priv fn State.enter_project(mut s: State, target: str, show_path: bool) needs { 
     let old = std.mem.replace(mut s, move next)
     old.close()
     if show_path { s.status = "Opened $target" }
+}
+
+// Match the console template in the web project dialogue. The last path
+// component becomes the namespace and must be a lowercase Blood identifier.
+fn State.new_project(mut s: State) needs { std.sys.Fs } {
+    let path = s.query.trim().clone()
+    s.query = ""
+    s.mode = "file"
+    if !s.can_switch_project() { return }
+    let name = std.path.file_name(path) ?? ""
+    if name.is_empty() || name.len() > 63 || name.starts_with("_") || name == "std" || name == "blood" ||
+        std.text.ascii_lower_str(name) != name || !valid_replacement(name) || !valid_project_name(name, true) {
+        s.status = "Use a lowercase Blood project name, such as hello_world"
+        return
+    }
+    let parent = std.path.parent(s.root) ?? s.root.clone()
+    let target = if path.starts_with("/") { path.clone() } else { std.path.join(parent, path) }
+    if !safe_creation_parent(target) || !target.ends_with("/$name") {
+        s.status = "Choose an existing parent folder without symbolic links"
+        return
+    }
+    std.sys.Fs.create_dir_mode(target, 448) catch { _ => {
+        s.status = "Cannot create $target. Choose an unused name in a writable folder"
+        return
+    } }
+    let intro = "namespace $name\n\npub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {\n    std.sys.Stdio.write_out(\""
+    let source = "${intro}Hello, Blood!\\n\")?\n}\n"
+    let manifest = "Package {\n    name: \"$name\"\n    version: \"0.1.0\"\n    entry: \"${name}.main\"\n}\n"
+    let items = [
+        ImportedFile { name: "src/main.blood", text: move source },
+        ImportedFile { name: "package.blood", text: move manifest }
+    ]
+    if !import_files(target, items) {
+        s.status = "Cannot write starter files. Check the new folder $target"
+        return
+    }
+    s.enter_project(target, true)
+    if s.root == target && !s.changed() && s.files[s.active].path.ends_with("/src/main.blood") {
+        s.files[s.active].select(intro.len().to_u32(), intro.len().to_u32())
+        s.reveal()
+    }
 }
 
 // Each reset is a new, editable project. Never trust an existing directory

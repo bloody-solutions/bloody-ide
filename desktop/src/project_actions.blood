@@ -1,0 +1,39 @@
+namespace studio
+
+// Read unopened sources lazily. Apply the document formatter to each active
+// buffer so unsaved edits, selections, undo history and CRLF survive.
+fn State.format_project(mut s: State) needs { std.sys.Fs } {
+    let remaining = ZIP_TOTAL
+    let changed = 0u64
+    let skipped = 0u64
+    let found = false
+    for i in 0..s.files.len() {
+        let path = s.files[i].path
+        if !path.ends_with(".blood") { continue }
+        found = true
+        if s.files[i].handle == 0 {
+            if !safe_creation_parent(path) { skipped += 1; continue }
+            let limit = std.num.min(remaining, ZIP_FILE)
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, limit) ?? { skipped += 1; continue }
+            let text = std.text.from_utf8_slice(bytes.view_of()) ?? { skipped += 1; continue }
+            if text.contains("\0") { skipped += 1; continue }
+            s.files[i].open(move text)
+        }
+        let size = std.num.max(s.files[i].saved.len(), s.files[i].meta[0].to_u64())
+        if size > remaining { skipped += 1; continue }
+        remaining -= size
+        let previous = s.files[i].meta
+        let err = format_buffer(mut s.files[i], false, s.prefs.indent)
+        if !err.is_empty() { skipped += 1; continue }
+        if previous == s.files[i].meta { continue }
+        if s.tabs.is_empty() { s.switch_to(i) }
+        changed += 1
+    }
+    if !found { s.status = "No Blood files to format"; return }
+    if changed > 0 {
+        s.edited()
+        s.refresh_outline()
+    }
+    s.status = if changed == 0 { "No formatting changes" } else if changed == 1 { "Formatted 1 file" } else { "Formatted $changed files" }
+    if skipped > 0 { s.status.push(" · $skipped skipped") }
+}

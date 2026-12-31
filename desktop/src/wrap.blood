@@ -55,8 +55,9 @@ fn Buffer.first_visible(b: Buffer, cols: u32) -> VisualLine {
 
 fn Buffer.next_visual(b: Buffer, r: VisualLine, cols: u32) -> VisualLine {
     if r.end < r.limit { return b.segment([r.number, r.origin, r.limit], r.end - r.origin, cols) }
-    if r.number == b.meta[1] { return r }
-    b.segment(b.line(r.number, true), 0, cols)
+    let next = if b.folded() { b.logical_row(b.visual_row(r.number-1)+1) } else { r.number }
+    if next >= b.meta[1] { return r }
+    b.segment(b.line(next, true), 0, cols)
 }
 
 // Locate a single row without enumerating the rest of the document.
@@ -71,6 +72,11 @@ fn Buffer.visual_at(b: Buffer, pos: u32, cols: u32) -> VisualLine {
 
 fn Buffer.previous_visual(b: Buffer, r: VisualLine, cols: u32) -> VisualLine {
     if r.start == 0 { return r }
+    if r.start == r.origin && b.folded() {
+        let row = b.visual_row(r.number-1)
+        if row == 0 { return r }
+        return b.visual_at(b.line(b.logical_row(row-1), true)[2], cols)
+    }
     b.visual_at(r.start - 1, cols)
 }
 
@@ -127,13 +133,17 @@ fn Buffer.wrap_reveal(mut b: Buffer, rows: u32, cols: u32) {
 }
 
 fn State.reveal(mut s: State) {
+    s.files[s.active].expose_caret()
     if s.prefs.wrap { s.files[s.active].wrap_reveal(s.rows, s.cols) }
     else { s.files[s.active].reveal(s.rows, s.cols) }
 }
 
 fn State.hit_row(s: State, row: u32, col: u32, hover: bool = false) -> (u32, u32) {
-    if !s.prefs.wrap { return (row, col) }
     let b = s.files[s.active]
+    if !s.prefs.wrap {
+        if b.folded() { return (b.logical_row(b.visual_row(b.top) + row) - b.top, col) }
+        return (row, col)
+    }
     let r = b.first_visible(s.cols)
     for i in 0..row {
         let next = b.next_visual(r, s.cols)

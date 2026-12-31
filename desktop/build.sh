@@ -91,6 +91,7 @@ cp desktop/workspace.blood "$stage/"
 cp desktop/package.blood "$stage/app/"
 cp desktop/src/*.blood wasm/src/{menu,format,symbols,format_tests,symbols_tests,jobs,jobs_tests}.blood "$stage/app/src/"
 cp -R browser/syntax "$stage/"
+sed 's/^namespace chrome$/namespace studio/' browser/host/blood-ui/haunting.blood > "$stage/app/src/haunting.blood"
 # Native callers use plain Blood functions. Only the browser needs the Wasm ABI.
 for pair in browser/host/blood-editor:editor browser/host/blood-format:formatter browser/engine:engine; do
     for file in "${pair%:*}"/*.blood; do

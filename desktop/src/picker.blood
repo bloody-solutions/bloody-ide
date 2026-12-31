@@ -86,6 +86,13 @@ priv fn State.filter_picker(mut s: State) {
             let detail = if s.files[i].dirty { "Modified" } else { "" }
             s.picker.rows.push(PickRow { text: move path, detail: move detail, file: i })
         }
+    } else if s.mode == "symbols" {
+        for item in s.outline {
+            if !std.text.ascii_lower_str(item.name).contains(needle) { continue }
+            let line = s.files[s.active].line(item.start, false)[0]
+            s.picker.rows.push(PickRow { text: item.name.clone(), detail: "${item.kind} · $line",
+                file: s.active, start: item.start, end: item.end })
+        }
     } else if s.mode == "palette" {
         for item in palette_items() {
             if std.text.ascii_lower_str(item.name).contains(needle) {
@@ -101,6 +108,7 @@ priv fn State.prompt_picker(mut s: State, mode: str) {
     s.mode = if mode == "replace" { "find" } else { mode.clone() }
     s.picker.open = true
     s.query = ""
+    if s.mode == "project" { s.query = std.path.join(std.path.parent(s.root) ?? s.root.clone(), "hello") }
     if s.mode == "new" { s.query = "src/untitled.blood" }
     if !s.files.is_empty() && s.mode == "rename-file" { s.query = s.picker_path(s.active) }
     if !s.files.is_empty() && s.mode == "rename" {
@@ -124,6 +132,7 @@ priv fn State.prompt_picker(mut s: State, mode: str) {
     }
     // The browser selects prefilled text on first focus. A new search or
     // name replaces the suggestion, while an arrow key lets the user edit it.
+    if s.mode == "symbols" { s.refresh_outline() }
     s.picker.field.set(s.query)
     s.picker.field.select_all()
     s.filter_picker()
@@ -346,7 +355,7 @@ priv fn State.pick_submit(mut s: State, mut cmds: ui.Cmds<Msg>) {
         return
     }
     if !s.picker.open { return }
-    if s.mode != "file" && s.mode != "palette" && s.mode != "references" && s.mode != "complete" && s.mode != "search" {
+    if s.mode != "file" && s.mode != "symbols" && s.mode != "palette" && s.mode != "references" && s.mode != "complete" && s.mode != "search" {
         if s.query.trim().is_empty() { s.status = "Enter a value"; return }
         s.request = s.mode.clone()
         // The filesystem action consumes query after this event. Preserve it until then.
@@ -472,11 +481,13 @@ priv fn picker_keys(mut v: ui.View<Msg>) {
 priv fn picker_title(s: State) -> str {
     match s.mode {
         "file" => "Go to file"
+        "symbols" => "Go to symbol"
         "palette" => "Commands"
         "search" => "Search project"
         "find" => "Find and replace"
         "references" => "References"
         "go-line" => "Go to line"
+        "project" => "New Blood project"
         "new" => "New file"
         "newfolder" => "New folder"
         "rename" => "Rename symbol"
@@ -492,10 +503,11 @@ priv fn picker_title(s: State) -> str {
 
 priv fn picker_hint(s: State) -> str {
     match s.mode {
-        "file" | "palette" => ""
+        "file" | "palette" | "symbols" => ""
         "search" => "Search across project files"
         "find" => "Find"
         "go-line" => "Line number"
+        "project" => "New project folder, e.g. hello_world"
         "new" => "src/untitled.blood"
         "newfolder" => "Folder name"
         "rename" => "New symbol name"
@@ -534,6 +546,7 @@ priv fn picker_prompt(s: State, mut v: ui.View<Msg>) {
     let label = match s.mode {
         "find" => "Next"
         "search" => if s.picker.searched { "Open" } else { "Search" }
+        "project" => "Create"
         "delete" => "Move to trash"
         _ => "OK"
     }
@@ -675,7 +688,7 @@ fn picker_view(s: State, mut v: ui.View<Msg>) {
             v.col("dialog", ui.Box { w: .Fixed(width), pad: ui.Insets.all(7.0), style: panel }) { mut v =>
                 if !popup { picker_header(s, mut v) }
                 if modal { picker_prompt(s, mut v) }
-                if popup || s.mode == "references" || s.mode == "file" || s.mode == "palette" || s.mode == "search" {
+                if popup || s.mode == "references" || s.mode == "file" || s.mode == "palette" || s.mode == "symbols" || s.mode == "search" {
                     v.key(.PageDown, ui.Mods {}, .Pick(.Scroll(limit.to_f32(), limit)))
                     v.key(.PageUp, ui.Mods {}, .Pick(.Scroll(-limit.to_f32(), limit)))
                     picker_results(s, mut v, limit)

@@ -4,7 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin=${1:-"$root/.build"}
-out=${2:-"$root/.build/Bloide-Linux-x86_64-v7.tar.gz"}
+out=${2:-"$root/.build/Bloide-Linux-x86_64-v8.tar.gz"}
 cache=${BLOIDE_DEB_CACHE:-"$root/.build/debian"}
 [[ $(uname -sm) == 'Linux x86_64' && -x "$bin/bloide" && -f "$bin/libwgpu_native.so" ]] || {
     echo 'Build on Linux x86-64 with BLOIDE_FETCH_WGPU=1 bash desktop/build.sh release first.' >&2
@@ -13,7 +13,7 @@ cache=${BLOIDE_DEB_CACHE:-"$root/.build/debian"}
 mkdir -p "$cache" "$(dirname "$out")"
 tmp=$(mktemp -d "$(dirname "$out")/.bloide.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
-app=$tmp/Bloide-v7
+app=$tmp/Bloide-v8
 lib=$app/runtime
 notices=$app/licences
 mkdir -p "$lib" "$notices" "$tmp/sysroot"
@@ -34,6 +34,8 @@ with zipfile.ZipFile(sys.argv[2], "x") as archive:
         archive.writestr(entry, (root / name).read_bytes(), zipfile.ZIP_DEFLATED)
 PY
 node "$root/desktop/art.mjs" "$lib"
+node "$root/desktop/secrets.mjs" "$lib"
+bash "$root/desktop/voices.sh" "$lib"
 # Debian FreeType rejects these two webfont containers. Unpack the original
 # faces once, keeping the desktop free of font conversion dependencies.
 for face in openmono-kinky-400 openmono-kinky-400i; do
@@ -90,6 +92,7 @@ for driver in "${drivers[@]}"; do
 done
 mkdir "$lib/fonts"
 cp "$share"/fonts/truetype/dejavu/DejaVuSans{,Mono}{,-Bold}.ttf "$lib/fonts/"
+cp "$share/fonts/truetype/liberation/LiberationSerif-Regular.ttf" "$lib/liberation-serif.ttf"
 cat > "$lib/fonts.conf" <<'FONTS'
 <?xml version="1.0"?>
 <fontconfig>
@@ -148,7 +151,7 @@ chmod 755 "$app/bloide"
     if grep '=> /' ../links.tmp; then echo 'Unbundled dependency' >&2; exit 1; fi
     rm ../links.tmp
 )
-tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - Bloide-v7 |
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - Bloide-v8 |
     gzip -n > "$tmp/package.tar.gz"
 mv "$tmp/package.tar.gz" "$out"
 sha256sum "$out"

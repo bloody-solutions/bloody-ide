@@ -1,16 +1,18 @@
 namespace studio
 
-priv const ICON_NAMES: [str; 47] = [
+priv const ICON_NAMES: [str; 69] = [
     "files", "search", "braces", "shield", "terminal", "book", "settings", "open", "save", "play",
     "check", "test", "debug", "new", "folder", "package", "text", "down", "right", "panel",
     "back", "forward", "more", "plus", "close", "file", "newfolder", "archive", "drive", "code",
     "files-purple", "files-muted", "folder-open", "readme", "outline", "outline-closed", "box",
     "quick", "find", "stop", "shield-ok", "tab-package",
     "tab-package-active", "tab-book", "tab-book-active", "close-active", "close-gold",
+    "pencil", "folder-add", "download", "undo", "redo", "search-file", "select-code", "focus", "problems", "goto", "symbols", "fold", "wrap", "map", "keys", "info", "point", "chevron", "run-chevron", "focus-tab", "back-off", "forward-off",
 ]
 
 struct Artwork {
     theme_id: u32 = 0
+    serif: u8 = ui.FACE_REGULAR
     regular: u8 = ui.FACE_REGULAR
     semibold: u8 = ui.FACE_SEMIBOLD
     brand: u8 = ui.FACE_SEMIBOLD
@@ -55,6 +57,7 @@ fn artwork(mut window: ui.Window) -> Artwork needs { ui.WindowHost, std.sys.Env,
                 art.icons.push(sprite(mut window, dir, "${variant}-${name}.rgba", 48, 48))
             }
         }
+        if window.font(ui.FACE_USER + 6, std.path.join(dir, "liberation-serif.ttf"), 0) { art.serif = ui.FACE_USER + 6 }
         if window.font(ui.FACE_USER + 3, std.path.join(dir, "inter-400.ttf"), 0) { art.regular = ui.FACE_USER + 3 }
         if window.font(ui.FACE_USER + 4, std.path.join(dir, "inter-600.ttf"), 2) { art.semibold = ui.FACE_USER + 4 }
         if window.font(ui.FACE_USER + 5, std.path.join(dir, "anton.ttf"), 0) { art.brand = ui.FACE_USER + 5 }

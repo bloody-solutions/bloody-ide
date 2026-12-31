@@ -1,0 +1,39 @@
+namespace studio
+
+test "Save, Run and More split controls expose the same actions to clicks and keys" {
+    let b = Buffer { path: "main.blood" }
+    b.open("namespace demo")
+    let s = State { root: "." }
+    s.files.push(move b)
+    s.tabs.push(0)
+    defer s.close()
+    let w = ui.Scene.new<Msg>(1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 1033.0, y: 23.0 }, draw, on)
+    w.input_with(mut s, .Up { x: 1033.0, y: 23.0 }, draw, on)
+    assert s.menu == "save-menu"
+    let cmds = ui.Cmds.new<Msg>()
+    s.menu_key(.Down, mut cmds)
+    s.menu_key(.Enter, mut cmds)
+    assert cmds.pop() is .Some(.Send { msg: .MenuCommand("save") })
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 1159.0, y: 26.0 }, draw, on)
+    w.input_with(mut s, .Up { x: 1159.0, y: 26.0 }, draw, on)
+    assert s.menu == "run-menu" && s.menu_pick == 0
+    s.menu_key(.Down, mut cmds)
+    s.menu_key(.Enter, mut cmds)
+    assert cmds.pop() is .Some(.Send { msg: .MenuCommand("run") })
+    let _ = on(mut s, .Cancel, ui.Cmds.new<Msg>())
+    w.invalidate()
+    assert s.menu.is_empty()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 1255.0, y: 79.0 }, draw, on)
+    w.input_with(mut s, .Up { x: 1255.0, y: 79.0 }, draw, on)
+    assert s.menu == "more-menu"
+    s.menu_key(.Up, mut cmds)
+    s.menu_key(.Enter, mut cmds)
+    assert cmds.pop() is .Some(.Send { msg: .MenuCommand("minimap") })
+    assert s.request.is_empty() && !s.changed()
+}

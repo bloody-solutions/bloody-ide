@@ -1,0 +1,65 @@
+namespace studio
+
+test "new console project creates only an unused path and opens the runnable source" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-console") { dir =>
+            let current = std.path.join(dir, "current")
+            std.sys.Fs.create_dir(current)?
+            let .Some(s) = project(current) else { assert false; return }
+            defer s.close()
+            std.sys.Fs.symlink("current", std.path.join(dir, "linked"))?
+            for input in ["", "current", "linked", "linked/hello", "../escape", "std", "blood", "fn", "xyz-abc", "A"] {
+                s.query = input.clone()
+                s.new_project()
+                assert s.root == current && s.query.is_empty()
+            }
+            assert std.sys.Fs.list(current)?.is_empty()
+            assert command_for("project") is .Prompt("project")
+            let cmds = ui.Cmds.new<Msg>()
+            s.pick(.Show("project"), mut cmds)
+            let target = std.path.join(dir, "hello")
+            assert s.picker.open && s.query == target
+            s.pick(.Submit, mut cmds)
+            assert s.request == "project" && !s.picker.open
+            s.trusted = true
+            s.new_project()
+            assert s.root == target && !s.trusted && !s.changed()
+            assert s.files.len() == 2 && s.files[s.active].path.ends_with("/src/main.blood")
+            let b = s.files[s.active]
+            assert b.slice(b.meta[3], b.meta[3] + 5) == "Hello"
+            assert std.sys.Fs.read_text(std.path.join(target, "package.blood"))?.contains("hello.main")
+            assert s.snapshot("run").is_empty()
+            s.files[s.active].insert("// draft")
+            s.query = "another"
+            s.new_project()
+            assert s.root == target && s.changed() && !(std.sys.Fs.exists(std.path.join(dir, "another"))?)
+        }?
+    }
+}
+
+test "format project uses unsaved and lazy sources, skips malformed files and never writes to disk" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-format-all") { dir =>
+            let main = std.path.join(dir, "main.blood")
+            let other = std.path.join(dir, "a.blood")
+            std.sys.Fs.write_atomic(main, "fn demo()->u64{\n2\n}")?
+            std.sys.Fs.write_atomic(other, "namespace sibling")?
+            std.sys.Fs.write_atomic(std.path.join(dir, "broken.blood"), "fn broken(")?
+            std.sys.Fs.write_atomic(std.path.join(dir, "notes.txt"), "untouched")?
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            s.files[s.active].insert("// draft\n")
+            s.prefs.indent = 2
+            s.format_project()
+            assert s.status == "Formatted 2 files · 1 skipped"
+            assert s.files[0].dirty && s.files[0].slice(0, s.files[0].meta[0]) == "namespace sibling\n"
+            assert !s.files[1].dirty && s.files[3].handle == 0
+            let b = s.files[s.active]
+            assert b.slice(0, b.meta[0]) == "// draft\nfn demo() -> u64 {\n  2\n}\n"
+            assert std.sys.Fs.read_text(main)? == "fn demo()->u64{\n2\n}"
+            assert std.sys.Fs.read_text(other)? == "namespace sibling"
+            s.format_project()
+            assert s.status == "No formatting changes · 1 skipped"
+        }?
+    }
+}

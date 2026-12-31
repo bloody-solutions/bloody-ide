@@ -4,17 +4,23 @@
 # All keyboard input goes to an isolated Xvfb server.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-archive=${1:-.build/Bloide-Linux-x86_64-v7.tar.gz}
+archive=${1:-.build/Bloide-Linux-x86_64-v8.tar.gz}
 mkdir -p .build
 work=$(mktemp -d "$PWD/.build/desktop test.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 tar -xzf "$archive" -C "$work"
-cd "$work/Bloide-v7"
+cd "$work/Bloide-v8"
 mkdir -m 700 "$work/home" "$work/run"
 # The packaged editor reads this catalogue directly, including receivers.
 grep -q $'^std[.]sys[.]Stdio[.]write_out\t' runtime/hover.idx
 grep -q $'^#Vec[.]push\t' runtime/hover.idx
 grep -q $'^@derive\t' runtime/hover.idx
+grep -q $'^#web[.]View[.]button\t' runtime/hover.idx
+test -s runtime/reference/std@copy.blood
+test -s runtime/reference/pkg@web@types.blood
+test -s runtime/scene/castle.rgba
+test -s runtime/scene/night0.rgba
+test -s runtime/voices/wrath-manners.pcm
 test -s runtime/audio/libpulse-simple.so.0
 # Use the packaged loader and libraries only, from a path containing spaces.
 # No host Blood toolchain is installed or available on PATH.

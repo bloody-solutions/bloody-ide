@@ -6,95 +6,179 @@ fn State.surface(s: State) -> u32 { s.palette().side }
 const EDGE: u32 = 0x2a1c29
 const GOLD: u32 = 0xe5b16b
 
-fn command_button(mut v: ui.View<Msg>, s: State, key: str, glyph: str, text: str, move action: Msg, primary: bool = false) {
-    let font = label(mut v, if primary { if s.art.theme_id == 1 { 0x090909 } else { 0xfff4e3 } } else { s.cream() }, if s.heading_face() == ui.FACE_USER { 19.0 } else { 13.0 }, s.heading_face())
-    let style = v.style(ui.Style {
-        bg: if primary { .Some(rgb(s.palette().primary)) } else { .None },
-        gradient: if primary && s.dracula() { .Some(ui.Gradient { from: rgb(0xd5002f), to: rgb(0x77041f) }) } else { .None },
-        hover_bg: .Some(rgb(if primary { 0xe50039 } else { s.palette().hover })),
-        border: if primary { .Some(rgb(s.palette().primary)) } else { .None }, border_w: if primary { 1.0 } else { 0.0 }
-    })
-    let padding = if primary { 15.0f32 } else { 9.0f32 }
-    let show_text = v.width() > 1190.0 || primary
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(padding, 0.0), gap: 8.0, style }) { mut v =>
-        if !glyph.is_empty() { icon(mut v, s.art, "icon", glyph, 16.0) }
-        if show_text { v.text("label", text, font) }
+priv fn command_button(mut v: ui.View<Msg>, s: State, key: str, glyph: str, text: str, move action: Msg,
+                       width: f32, primary: bool = false) {
+    let c = s.palette()
+    let colour = if primary { if c.id == 1 { 0x090909u32 } else { 0xfff2d8 } } else { s.cream() }
+    let font = label(mut v, colour, if s.dracula() { 19.0 } else { 13.0 }, s.heading_face())
+    let style = v.style(ui.Style { hover_bg: .Some(rgb(if primary { 0xe50039 } else { c.hover })) })
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(32.0), align: .Center, justify: .Center, gap: 8.0, style }) { mut v =>
+        icon(mut v, s.art, "icon", glyph, 16.0)
+        if width >= 64.0 { v.text("label", text, font) }
     }
     v.on_click(move action)
     v.describe_click_label(text)
 }
 
+priv fn split_button(s: State, mut v: ui.View<Msg>, run: bool, width: f32) {
+    let c = s.palette()
+    let gothic = s.dracula()
+    let menu = if run { "run-menu" } else { "save-menu" }
+    let arrow = if run { 28.0f32 } else { 30.0 }
+    let style = v.style(ui.Style {
+        bg: .Some(rgb(if run { c.primary } else { c.head })),
+        gradient: if gothic { .Some(ui.Gradient { from: rgb(if run { 0xc9233e } else { 0x1e1119 }), to: rgb(if run { 0x71061e } else { 0x0c080d }) }) } else { .None },
+        border: .Some(rgb(if run { if gothic { 0xee4360 } else { c.primary } } else if gothic { 0x4f3030 } else { c.rule })),
+        border_w: 1.0, radius: if gothic { 1.0 } else { 4.0 }, clip_children: true
+    })
+    let separator = fill(mut v, if run { 0x85061d } else if gothic { 0x482831 } else { c.rule })
+    let hot = if run { 0xe50039u32 } else { c.hover }
+    let trigger = if s.menu == menu { fill(mut v, hot) } else { v.style(ui.Style { hover_bg: .Some(rgb(hot)) }) }
+    v.row(menu, ui.Box { w: .Fixed(width), h: .Fixed(32.0), align: .Center, style }) { mut v =>
+        let body = width - arrow - 1.0
+        if !run { command_button(mut v, s, "save", "save", "Save", .Save, body) }
+        else if s.running { command_button(mut v, s, "stop", "stop", "Stop", .Start("stop"), body, true) }
+        else { command_button(mut v, s, "run", "play", "Run", .Start("run"), body, true) }
+        v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fill, style: separator })
+        v.row("options", ui.Box { w: .Fixed(arrow), h: .Fill, align: .Center, justify: .Center, style: trigger }) { mut v =>
+            icon(mut v, s.art, "arrow", if run { "run-chevron" } else { "chevron" }, 16.0)
+        }
+        v.on_click(.Panel(menu.clone()))
+        v.describe_click_label(if run { "Run options" } else { "Save options" })
+    }
+}
+
 priv fn heading(s: State, mut v: ui.View<Msg>, key: str, name: str, width: f32) {
     let selected = s.menu == key
-    let font = label(mut v, s.cream(), if s.heading_face() == ui.FACE_USER { 19.0 } else { 13.0 }, s.heading_face())
+    let gothic = s.dracula()
+    let font = label(mut v, s.cream(), if gothic { if v.width() <= 965.0 { 17.0 } else { 19.0 } } else { 13.0 }, if gothic { s.art.title } else { s.art.regular })
     let style = v.style(ui.Style {
-        bg: if selected { .Some(rgb(s.palette().tint)) } else { .None },
-        hover_bg: .Some(rgb(s.palette().hover)), radius: 3.0
+        bg: if selected { .Some(rgb(s.tint())) } else { .None },
+        gradient: if selected && gothic { .Some(ui.Gradient { from: rgb(0x290912), to: rgb(0x5c0c20) }) } else { .None },
+        hover_bg: .Some(rgb(if gothic { 0x32101b } else { s.palette().hover })), radius: if gothic { 0.0 } else { 3.0 }
     })
-    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(32.0), align: .Center, justify: .Center, style }) { mut v =>
-        v.text("label", name, font)
+    v.col(key, ui.Box { w: .Fixed(width), h: .Fixed(34.0), align: .Center, style }) { mut v =>
+        v.row("title", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.text("label", name, font)
+        }
+        if selected && gothic { v.rect("underline", ui.Box { h: .Fixed(2.0), style: fill(mut v, 0xdca578) }) }
     }
     v.on_click(.Panel(key.clone()))
-    if !selected && !s.menu.is_empty() {
+    if !selected && (s.menu == "file-menu" || s.menu == "edit-menu" || s.menu == "view-menu" || s.menu == "help-menu") {
         v.on_input_masked(ui.InputMask.of(.Move)) { move ev => .Send(.MenuHover(key.clone())) }
+    }
+}
+
+priv fn menu_width(key: str) -> f32 {
+    match key {
+        "edit-menu" => 277.0, "view-menu" => 280.0, "more-menu" => 264.0,
+        "run-menu" => 260.0, _ => 230.0
+    }
+}
+
+priv fn menu_left(key: str, width: f32) -> f32 {
+    let compact = width <= 965.0
+    let start = if compact { 118.0f32 } else { 156.0 }
+    let pos = match key {
+        "edit-menu" => start + (if compact { 37.0f32 } else { 46.0 })
+        "view-menu" => start + (if compact { 76.0f32 } else { 95.0 })
+        "help-menu" => start + (if compact { 120.0f32 } else { 150.0 })
+        "save-menu" => width - (if compact { 188.0f32 } else { 263.0 })
+        "run-menu" | "more-menu" => width
+        _ => start
+    }
+    std.num.max(4.0f32, std.num.min(pos, width - menu_width(key) - 6.0))
+}
+
+priv fn menu_body(s: State, mut v: ui.View<Msg>, items: [MenuItem], width: f32) {
+    let c = s.palette()
+    let gothic = s.dracula()
+    let normal = label(mut v, if gothic { 0xecded3 } else { c.text }, if gothic { 15.0 } else { 13.0 }, if gothic { s.art.serif } else { s.art.regular })
+    let hint = label(mut v, if gothic { 0xb79d93 } else { c.dim }, 11.0, s.art.mono)
+    let colour = if gothic { 0x540c20u32 } else { c.hover }
+    let row = v.style(ui.Style { hover_bg: .Some(rgb(colour)) })
+    let selected = fill(mut v, colour)
+    let rule = fill(mut v, c.line)
+    v.scroll("items", ui.Box { h: .Fill }) { mut v =>
+        for i in 0..items.len() {
+            let item = items[i]
+            if item.divider {
+                v.row("divide$i", ui.Box { h: .Fixed(if gothic { 18.0 } else { 9.0 }), align: .Center, justify: .Center }) { mut v =>
+                    if gothic && !s.art.divider.is_none() {
+                        v.image("rule", ui.Size { w: (width - 30.0) * 0.88, h: 12.0 }, s.art.divider)
+                    } else { v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule }) }
+                }
+            }
+            let style = if i + 1 == s.menu_pick { selected } else { row }
+            v.row(item.id, ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(11.0, 0.0), gap: 10.0, style }) { mut v =>
+                if item.icon.is_empty() { v.spacer("blank", .Fixed(15.0), .Hug) }
+                else { icon(mut v, s.art, "glyph", item.icon, 15.0) }
+                v.text_box("action", item.name, .Fill, .Hug, normal)
+                if !item.shortcut.is_empty() { v.text("shortcut", item.shortcut, hint) }
+            }
+            v.on_click(.MenuCommand(item.id.clone()))
+            v.describe_click_label(item.name)
+        }
     }
 }
 
 fn menu_view(s: State, mut v: ui.View<Msg>) {
     if s.menu.is_empty() { return }
-    let items = palette_items()
-    let count = 0u64
-    for item in items { if item.menu == s.menu { count += 1 } }
-    if count == 0 { return }
-    let left = v.width() * match s.menu {
-        "edit-menu" => 0.16f32, "view-menu" => 0.20f32, "help-menu" => 0.24f32, _ => 0.12f32
-    }
-    let height = std.num.min(v.height() * 0.7, count.to_f32() * 34.0 + 14.0)
-    let normal = label(mut v, s.palette().text, 13.0, s.art.regular)
-    let hint = label(mut v, s.palette().dim, 11.0, s.art.mono)
+    let items = menu_items(s.menu)
+    if items.is_empty() { return }
+    let gothic = s.dracula()
+    let width = menu_width(s.menu)
+    let left = menu_left(s.menu, v.width())
+    let top = if s.menu == "more-menu" { 97.0f32 } else { 49.0 }
+    let height = items.len().to_f32() * 32.0 + (if gothic { 22.0f32 } else { 12.0 })
+    for item in items { if item.divider { height += if gothic { 18.0 } else { 9.0 } } }
+    height = std.num.min(v.height() - top - 6.0, height)
     let card = v.style(ui.Style {
-        bg: .Some(rgb(s.surface())), border: .Some(rgb(if s.dracula() { 0x73453b } else { s.palette().rule })),
-        border_w: 1.0, shadow_alpha: 0.75, shadow_blur: 20.0, shadow_dy: 8.0, fade_enter: true
+        bg: .Some(rgb(if gothic { 0x0a060a } else { s.palette().panel })),
+        border: .Some(rgb(if gothic { 0x73453b } else { s.palette().rule })),
+        border_w: 1.0, radius: if gothic { 2.0 } else { 5.0 }, shadow_alpha: 0.7, shadow_blur: 24.0, shadow_dy: 9.0
     })
-    let row = v.style(ui.Style { hover_bg: .Some(rgb(s.tint())) })
-    let selected = fill(mut v, s.tint())
     v.col("flyout", ui.Box { h: .Fill }) { mut v =>
-        v.spacer("head", .Hug, .Fixed(48.0))
+        v.spacer("head", .Hug, .Fixed(top))
         v.stack("below", ui.Box { h: .Fill }) { mut v =>
             v.rect("away", ui.Box { h: .Fill })
             v.on_click(.Cancel)
             v.row("place", ui.Box { h: .Fill, pad: ui.Insets { left } }) { mut v =>
-                v.col("card", ui.Box { w: .Fixed(250.0), h: .Fixed(height), pad: ui.Insets.all(7.0), style: card }) { mut v =>
-                    v.scroll("items", ui.Box { h: .Fill }) { mut v =>
-                        let index = 0u64
-                        for item in items {
-                            if item.menu != s.menu { continue }
-                            index += 1
-                            let style = if index == s.menu_pick { selected } else { row }
-                            v.row(item.id, ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(11.0, 0.0), style }) { mut v =>
-                                v.text("action", item.name, normal)
-                                v.space()
-                                v.text("shortcut", item.shortcut, hint)
-                            }
-                            v.on_click(.MenuCommand(item.id.clone()))
+                v.col("card", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(if gothic { 4.0 } else { 6.0 }), style: card }) { mut v =>
+                    if gothic {
+                        let frame = v.style(ui.Style { border: .Some(rgb(0x39222a)), border_w: 1.0,
+                            gradient: .Some(ui.Gradient { from: rgb(0x190e16), to: rgb(0x0d090e) }) })
+                        v.col("frame", ui.Box { h: .Fill, pad: ui.Insets.all(7.0), style: frame }) { mut v =>
+                            menu_body(s, mut v, items.view_of(), width)
                         }
-                    }
+                    } else { menu_body(s, mut v, items.view_of(), width) }
                 }
+                v.on_input_masked(ui.InputMask.of(.Down)) { move ev => .Take }
             }
         }
     }
 }
 
 fn toolbar(s: State, mut v: ui.View<Msg>, width: f32) {
-    let compact = width <= 880.0
+    let compact = width <= 965.0
     let title = label(mut v, s.palette().accent, if compact { 24.0 } else if s.dracula() { 31.0 } else { 26.0 }, if s.dracula() { s.heading_face() } else { s.art.brand })
     let panel = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(if s.dracula() { 0x211117 } else { s.palette().head }), to: rgb(s.palette().head) }) })
     let border = fill(mut v, if s.dracula() { 0x3e101c } else { s.palette().line })
     let pad = if compact { 5.0f32 } else { 16.0f32 }
-    v.row("toolbar", ui.Box { h: .Fixed(54.0), align: .Center, pad: ui.Insets.xy(pad, 0.0), gap: 4.0, style: panel }) { mut v =>
-        v.row("brand", ui.Box { w: .Fixed(if compact { 111.0 } else { 142.0 }), h: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+    // Retain the toolbar across edits. Its only dynamic inputs are width,
+    // theme, run state, selected menu and the three pulse sizes.
+    let menu = match s.menu {
+        "file-menu" => 1u64, "edit-menu" => 2, "view-menu" => 3, "help-menu" => 4,
+        "run-menu" => 5, "save-menu" => 6, _ => 0
+    }
+    let pulse = if !s.prefs.motion || !s.dracula() { 0u64 }
+        else if s.beat == 0 { 2u64 } else if s.beat == 1 || s.beat == 3 { 1u64 } else { 0u64 }
+    let revision = (std.f32.to_bits(width).to_u64() << 16) | (s.palette().id.to_u64() << 8) |
+        (if s.running { 32u64 } else { 0u64 }) | (pulse << 3) | menu
+    v.row_rev("toolbar", revision, ui.Box { h: .Fixed(54.0), align: .Center, pad: ui.Insets.xy(pad, 0.0), style: panel }) { mut v =>
+        v.row("brand", ui.Box { w: .Fixed(if compact { 113.0 } else { 140.0 }), h: .Fill, align: .Center, gap: 5.0 }) { mut v =>
             if s.dracula() && !s.art.crest.is_none() {
-                let beat = if s.prefs.motion && s.beat == 0 { 3.0f32 } else if s.prefs.motion && (s.beat == 1 || s.beat == 3) { 1.5 } else { 0.0 }
+                let beat = pulse.to_f32() * 1.5
                 v.row("heart", ui.Box { w: .Fixed(37.0), h: .Fill, align: .Center, justify: .Center }) { mut v =>
                     v.image("crest", ui.Size { w: 35.0 + beat, h: 36.0 + beat }, s.art.crest)
                 }
@@ -106,23 +190,23 @@ fn toolbar(s: State, mut v: ui.View<Msg>, width: f32) {
             v.text("name", if s.dracula() { "Bloide" } else { "BLOIDE" }, title)
             v.on_click(.Panel("about"))
         }
-        heading(s, mut v, "file-menu", "File", 40.0)
-        heading(s, mut v, "edit-menu", "Edit", 41.0)
-        if !compact {
-            heading(s, mut v, "view-menu", "View", 46.0)
-            heading(s, mut v, "help-menu", "Help", 45.0)
+        heading(s, mut v, "file-menu", "File", if compact { 37.0 } else { 46.0 })
+        heading(s, mut v, "edit-menu", "Edit", if compact { 39.0 } else { 49.0 })
+        if width >= 700.0 {
+            heading(s, mut v, "view-menu", "View", if compact { 44.0 } else { 55.0 })
+            heading(s, mut v, "help-menu", "Help", if compact { 42.0 } else { 53.0 })
         }
         let field = v.style(ui.Style {
             bg: .Some(rgb(s.palette().paper)), hover_bg: .Some(rgb(s.palette().hover)), border: .Some(rgb(s.palette().rule)), border_w: 1.0, clip_children: true
         })
-        let text = label(mut v, s.palette().sub, 13.0, s.art.regular)
+        let text = label(mut v, if s.dracula() { 0xbaaaa8 } else { s.palette().sub }, 12.5, s.art.regular)
         let shortcut = label(mut v, s.palette().brass, 11.0, s.art.mono)
         let badge = v.style(ui.Style { border: .Some(rgb(s.palette().line)), border_w: 1.0 })
         v.row("middle", ui.Box { w: .Fill, h: .Fixed(32.0), justify: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            v.row("query", ui.Box { max_w: if compact { 35.0 } else { 380.0 }, h: .Fill, style: field, align: .Center, pad: ui.Insets.xy(if compact { 9.0 } else { 10.0 }, 0.0), gap: 8.0 }) { mut v =>
+            v.row("query", ui.Box { max_w: if width < 800.0 { 35.0 } else { std.num.min(390.0f32, width * 0.266) }, h: .Fill, style: field, align: .Center, pad: ui.Insets.xy(if compact { 9.0 } else { 10.0 }, 0.0), gap: 8.0 }) { mut v =>
                 icon(mut v, s.art, "glass", "quick", 16.0)
-                if !compact { v.text_box("label", "Go to file…", .Fill, .Hug, text) }
-                if width > 1190.0 {
+                if width >= 800.0 { v.text_box("label", "Go to file...", .Fill, .Hug, text) }
+                if width >= 1060.0 {
                     v.row("badge", ui.Box { w: .Hug, h: .Fixed(20.0), pad: ui.Insets.xy(7.0, 0.0), align: .Center, style: badge }) { mut v =>
                         v.text("accelerator", "Ctrl P", shortcut)
                     }
@@ -131,13 +215,15 @@ fn toolbar(s: State, mut v: ui.View<Msg>, width: f32) {
             v.on_click(.Prompt("file"))
             v.describe_click_label("Go to file (Ctrl P)")
         }
-        command_button(mut v, s, "open", "open", "Open", .Prompt("open"))
-        command_button(mut v, s, "save", "save", "Save", .Save)
-        if s.running { command_button(mut v, s, "stop", "stop", "Stop", .Start("stop"), true) }
-        else { command_button(mut v, s, "run", "play", "Run", .Start("run"), true) }
-        command_button(mut v, s, "check", "check", "Check", .Start("check"))
-        command_button(mut v, s, "test", "test", "Test", .Start("test"))
-        command_button(mut v, s, "debug", "debug", "Debug", .Start("debug"))
+        let tools = width >= 1060.0
+        let gap = if compact { 5.0f32 } else { 12.0 }
+        command_button(mut v, s, "open", "open", "Open", .Prompt("open"), if tools { 88.0 } else { 34.0 })
+        v.spacer("open-gap", .Fixed(gap), .Hug)
+        split_button(s, mut v, false, if tools { 122.0 } else { 64.0 })
+        v.spacer("save-gap", .Fixed(gap + 4.0), .Hug)
+        split_button(s, mut v, true, if width > 740.0 { 108.0 } else { 62.0 })
+        v.spacer("run-gap", .Fixed(gap), .Hug)
+        command_button(mut v, s, "debug", "debug", "Debug", .Start("debug"), if tools { 80.0 } else { 34.0 })
     }
     v.rect("top-edge", ui.Box { h: .Fixed(1.0), style: border })
 }
@@ -167,6 +253,7 @@ priv fn tab_face(s: State, mut v: ui.View<Msg>, i: u64, floating: bool, hover: u
     let top = fill(mut v, if selected { s.palette().accent } else { fill_colour })
     let compact = v.width() <= 880.0
     let span = tab_span(f, compact)
+    let show_close = selected || v.hover_within(v.scope_id().index(i))
     v.col_ix(i, ui.Box { w: .Fixed(span - 1.0), h: .Fill, style: face }) { mut v =>
         v.rect("accent", ui.Box { h: .Fixed(2.0), style: top })
         v.row("content", ui.Box { h: .Fill, align: .Center }) { mut v =>
@@ -192,7 +279,7 @@ priv fn tab_face(s: State, mut v: ui.View<Msg>, i: u64, floating: bool, hover: u
                 }
             }
             v.row("close", ui.Box { w: .Fixed(24.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: hover }) { mut v =>
-                if !empty { icon(mut v, s.art, "x", if selected { "close-active" } else { "close" }, 12.0) }
+                if !empty && show_close { icon(mut v, s.art, "x", if selected { "close-active" } else { "close" }, 12.0) }
             }
             if !floating {
                 v.on_click(.CloseTab(i))
@@ -210,7 +297,7 @@ fn file_strip(s: State, mut v: ui.View<Msg>, width: f32) {
     let small = label(mut v, s.palette().dim, 12.0, s.art.regular)
     let viewport = v.width()
     let compact = viewport <= 880.0
-    let room = width - (if compact { 44.0f32 } else { 180.0f32 })
+    let room = width - (if compact { 76.0f32 } else { 216.0f32 })
     let window = tab_window(s, room, compact)
     if window[1] < s.tabs.len() { window = tab_window(s, room - 42.0, compact) }
     let first = window[0]
@@ -226,14 +313,16 @@ fn file_strip(s: State, mut v: ui.View<Msg>, width: f32) {
                 v.text_box("overflow", " +${s.tabs.len() - shown}", .Fixed(42.0), .Fixed(22.0), small)
                 v.on_click(.Prompt("file"))
             }
-            if !compact { tab_button(s, mut v, "plus", "plus", "New file", .Prompt("new"), hover) }
+            tab_button(s, mut v, "plus", "plus", "New file", .Prompt("new"), hover)
             v.space()
             if !compact {
-                tab_button(s, mut v, "back", "back", "Go back", .Action("back"), hover)
-                tab_button(s, mut v, "forward", "forward", "Go forward", .Action("forward"), hover)
+                tab_button(s, mut v, "back", if s.history.is_empty() { "back-off" } else { "back" }, "Go back", .Action("back"), hover)
+                tab_button(s, mut v, "forward", if s.future.is_empty() { "forward-off" } else { "forward" }, "Go forward", .Action("forward"), hover)
+                v.rect("rule", ui.Box { w: .Fixed(1.0), h: .Fixed(28.0), style: edge })
                 tab_button(s, mut v, "find", "find", "Find", .Prompt("find"), hover)
+                tab_button(s, mut v, "focus", "focus-tab", "Focus mode", .Action("focus"), hover)
             }
-            tab_button(s, mut v, "more", "more", "All commands", .Prompt("palette"), hover)
+            tab_button(s, mut v, "more", "more", "More editor actions", .Panel("more-menu"), hover)
         }
         // Keep the pointer capture on the keyed tab in its real slot.
         // Its visible copy tracks the cursor directly without a spring.
@@ -269,7 +358,32 @@ fn file_strip(s: State, mut v: ui.View<Msg>, width: f32) {
             }
         }
         icon(mut v, s.art, "last", "right", 11.0)
+        if name.ends_with(".blood") && !s.badge().is_none() {
+            v.image("badge", ui.Size { w: 10.0, h: 13.0 }, s.badge())
+        }
         v.text("name", name, small)
+        v.on_click(.Prompt("file"))
+        if !s.outline.is_empty() && s.outline_due == 0 {
+            let at = b.line(b.meta[3], false)[2]
+            let lo = 0u64
+            let hi = s.outline.len()
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2
+                if s.outline[mid].start <= at { lo = mid + 1 } else { hi = mid }
+            }
+            if lo != 0 {
+                let sym = s.outline[lo - 1]
+                icon(mut v, s.art, "scope", "right", 11.0)
+                v.row("symbol", ui.Box { h: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    if sym.kind == "fn" || sym.kind == "method" {
+                        let glyph = label(mut v, s.palette().accent, 18.0, s.art.italic)
+                        v.text("fn", "ƒ", glyph)
+                    } else { icon(mut v, s.art, "box", "box", 15.0) }
+                    v.text_box("symbol", sym.name, .Fill, .Hug, small)
+                }
+                v.on_click(.Prompt("symbols"))
+            }
+        }
     }
     let path_edge = fill(mut v, s.palette().line)
     v.rect("path-line", ui.Box { h: .Fixed(1.0), style: path_edge })

@@ -1,6 +1,6 @@
 # Bloide desktop
 
-On Linux x86-64, extract the complete archive. Open a terminal in the extracted `Bloide-v7` directory and run the launcher.
+On Linux x86-64, extract the complete archive. Open a terminal in the extracted `Bloide-v8` directory and run the launcher.
 
 ```sh
 ./bloide
@@ -20,7 +20,7 @@ The Linux archive includes the Blood compiler. Run, Check, Test and Debug work o
 
 ## Editor settings
 
-Press `Ctrl+,` or select the settings icon in the sidebar. You can also choose **View > Switch colour theme**. Changes apply immediately and are saved per project. Use Tab or Shift+Tab to move between controls, Enter to open a list, the arrow keys to select a value and Enter to apply it. Space toggles a checkbox. Escape closes the list or panel.
+Press `Ctrl+,` or select the settings icon in the sidebar. You can also choose **View > Settings**. Changes apply immediately and are saved per project. Use Tab or Shift+Tab to move between controls, Enter to open a list, the arrow keys to select a value and Enter to apply it. Space toggles a checkbox. Escape closes the list or panel.
 
 - **Theme** offers Blood Dracula, Blood and Light. The Linux package shares the web editor's OpenMono typefaces, blackletter headings, pixel art and icons.
 - **Font size** ranges from 10 to 36. **Indent size** accepts 2, 4 or 8 spaces.
@@ -30,7 +30,7 @@ Press `Ctrl+,` or select the settings icon in the sidebar. You can also choose *
 
 ## Editing
 
-Use **View** to toggle the sidebar or output, change the font size and control automatic checks. Click the renderer in the bottom bar to see the full device details.
+Use **View** to toggle the sidebar, focus mode, wrapping, minimap, terminal or problems. Click the fold marks beside line numbers to collapse nested blocks. View also has Fold all and Unfold all. Editing the text clears its folds. Click the renderer in the bottom bar to see the full device details.
 
 Choose a file in Explorer. Each file keeps its own history, selection and scroll position. Sources load on first use. Opening an empty folder starts a new `main.blood` buffer. Saving creates it on disk. Use **File** to start a new Blood file or open a project. Enter a relative path under an existing project folder. Use the command palette to create folders. A folder is created immediately. New files are created on the first save.
 
@@ -46,7 +46,11 @@ Choose a file in Explorer. Each file keeps its own history, selection and scroll
 | Go to a line | Ctrl+G, type, Enter |
 | Next or previous tab | Ctrl+Tab or Ctrl+Shift+Tab |
 | Navigate back or forward | Alt+Left or Alt+Right |
-| Close a tab | Ctrl+W |
+| Close a tab | Alt+W or Ctrl+W |
+| Focus mode | Ctrl+Shift+Enter |
+| Toggle sidebar or word wrap | Ctrl+B or Alt+Z |
+| Go to a symbol in the file | Ctrl+Shift+O |
+| Open Problems | Ctrl+Shift+M |
 | Format the document | Alt+Shift+F |
 | Toggle line comments | Ctrl+/ |
 | Indent or outdent | Ctrl+] or Ctrl+[ |
@@ -61,13 +65,17 @@ Choose a file in Explorer. Each file keeps its own history, selection and scroll
 
 Click a tab to switch files. Drag it to move it. Neighbouring tabs slide into place. Middle-click a tab to close it. Scroll over the strip to see hidden tabs. Drag the thin scrollbar to move through a file, or click the track to move one page. Closing a tab keeps unsaved changes in Explorer. Closing the final tab leaves the window open.
 
-Hover over a Blood symbol or press F1 at the caret for its signature, documentation and source location when available. The packaged editor looks up project declarations, fields and methods, and uses the web editor's offline catalogue for standard library names, keywords and attributes. Select Go to definition on the card, press F12 or Ctrl+click a reference to visit its project definition. Alt+Left takes you back. Standard library cards use local documentation only. If a method's receiver type cannot be inferred, a lookup may miss. Files over 262,144 UTF-16 units use a bounded region around the pointer, so distant declarations can be missed.
+Hover over a Blood symbol or press F1 at the caret for its signature, documentation and source location when available. The packaged editor looks up declarations, fields, generic types, method chains, named options, keywords and attributes. Choose Go to definition on the card, press F12 or Ctrl+click a reference. Alt+Left takes you back. The standard library and web package open in a separate read-only source viewer. Escape also closes the viewer. On declarations, choose Find usages to list references. If the receiver type is ambiguous, a lookup can still miss. Above 262,144 UTF-16 units the editor scans a window near the pointer. The additional search for distant declarations is limited to 48 hits per file and 1.5 million UTF-16 units.
 
 Click an outline entry to jump there. The outline refreshes after a short pause in typing and is limited to 262,144 UTF-16 units. Project symbol actions scan up to 256 files and 2 MiB. Review in-memory renames before saving all files. Escape returns focus to the code.
 
 Command works on macOS. Find starts with the selected text and wraps around. The editor uses Bloide's Blood engine for UTF-16 offsets, grapheme movement, indexed line lookup, indentation, pairing, search and undo. Both builds select the same lexer by extension. The desktop reuses lexer state across overlapping viewports. Jumping beyond cached lines or scrolling horizontally can still lose the start of a multiline token. Editing uses a fixed character grid. Wide glyphs and combining characters can affect pointer and caret alignment.
 
 Save checks the previous contents before replacing a file. If another program changed it, copy your edits before reloading. Explorer lists up to 2,048 source and text files through 12 directory levels. Individual files are limited to 32 MiB.
+
+## Dracula surprises
+
+Close the last tab in Blood Dracula. Click a bat, then the castle. Let the Countess finish or interrupt her. The twentieth interruption triggers a 36-second horror sequence with sudden cuts and flashing imagery. Turn off Dracula animations for a short still instead. The button sounds setting also mutes dialogue. The desktop uses the web app's offline portraits, voices and shared Blood encounter script. The ending uses the original scene timings and artwork with native camera movement and no soundtrack. Streamed video variants are web-only.
 
 ## Sessions and recovery
 
@@ -77,7 +85,7 @@ Recovery is best effort. A session exceeding 6 MB of combined drafts and origina
 
 ## Projects and commands
 
-**File > Open file** accepts a file or directory path. Opening an existing project file switches tabs and keeps your edits. Opening a ZIP unpacks it into a new sibling folder. The download commands save copies at paths you specify. Delete moves a confirmed file to `.bloide-trash`. Reset example opens a new copy under `~/Bloide-<number>/example`. Save your edits first.
+**File > New project** creates a console project in a new directory. **File > Open file** accepts a file or directory path. Opening an existing project file switches tabs and keeps your edits. Opening a ZIP unpacks it into a new sibling folder. The download commands save copies at paths you specify. Delete moves a confirmed file to `.bloide-trash`. Reset example opens a new copy under `~/Bloide-<number>/example`. Save your edits first.
 
 The packaged desktop app runs the same Blood compiler module as the web app. It sends a snapshot of unsaved files to a separate Wasmtime worker. Runs do not save files or launch a project command on your system. The worker accepts up to 2 MiB per request or response. The compiler supports 256 source files and 1.5 million UTF-16 units. Press Stop to end the job. Interactive stdin and web previews are unavailable in this build.
 
@@ -104,10 +112,10 @@ bash desktop/build.sh release
 
 The build stages the same Blood sources as the web build in an isolated workspace. It drops the WebAssembly export annotations in the temporary copy so Blood can call the functions directly. Both targets use the same Blood sources for document editing, syntax, formatting, symbol lookup, menus and compiler commands. The staged Linux UI host reports its active adapter and reuses unchanged screen regions on compatible surfaces. Resize, resource changes and unsupported configurations fall back to a full redraw.
 
-For a reproducible editing benchmark, run `./bloide example --bench-editor` in the extracted directory with a display available. The benchmark uses an in-memory copy, tests 50, 5,000 and 50,000 lines, discards 20 warm-up edits and reports the median and 95th percentile of the next 100 edits in microseconds. The matching web test is `python3 wasm/test-ui.py --bench PATH_TO_HTML` from the source project. Both measure input handling through layout. They exclude keyboard delivery and presentation. No benchmark edits are saved.
+For a reproducible editing benchmark, run `./bloide example --bench-editor` in the extracted directory with a display available. The benchmark uses an in-memory copy, tests 50, 5,000 and 50,000 lines, discards 20 warm-up edits and reports the median and 95th percentile of the next 100 edits in microseconds. For the hosted web app run `python3 desktop/bench-live.py` from the source project with Playwright and Chromium installed. Use `--html PATH_TO_SAVED_PAGE` to replay a particular site response. Both benchmarks verify the resulting text and time synchronous edit handling through layout. The hosts defer different work. These results exclude keyboard delivery, deferred analysis, painting and presentation. No benchmark edits are saved.
 
 ### Package Linux x86-64
 
-After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-x86_64-v7.tar.gz`. Packaging requires a C11 compiler, xz, GNU tar, gzip, sha256sum, readelf, dpkg-deb, Node.js 24 and Python 3 with fontTools and Brotli. Set `BLOIDE_PYTHON` to select the interpreter. Run `npm install --prefix browser/host --no-save --no-package-lock sharp@0.35.6` before packaging. This installs the browser project's dependencies and the SVG rasteriser for the packaging step. The native app uses the generated pixel art and fonts without JavaScript, Python or a browser. The packager generates `runtime/hover.idx` from `browser/catalogue/std.json` and `browser/host/reference.js`. It verifies Debian packages against `linux-runtime.lock` and `linux-audio.lock` and checks library resolution with the system loader cache disabled. Each lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
+After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-x86_64-v8.tar.gz`. Packaging requires a C11 compiler, xz, GNU tar, gzip, sha256sum, readelf, dpkg-deb, FFmpeg, Node.js 24 and Python 3 with fontTools and Brotli. Set `BLOIDE_PYTHON` to select the interpreter. Run `npm install --prefix browser/host --no-save --no-package-lock sharp@0.35.6` before packaging. This installs the browser project's dependencies and the SVG rasteriser for the packaging step. The native app uses the generated pixel art and fonts without JavaScript, Python or a browser. The packager generates `runtime/hover.idx` from `browser/catalogue/std.json`, `browser/host/reference.js` and `browser/host/web-catalogue.mjs`. It includes offline sources from `browser/catalogue/sources.json` and `browser/host/blood-web/workspace.zip`. It verifies Debian packages against `linux-runtime.lock` and `linux-audio.lock` and checks library resolution with the system loader cache disabled. Each lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
 
 The packager verifies the Wasmtime 36.0.2 C API archive, compiles the sealed Pages module for baseline x86-64 and checks the resulting code digest. Set `BLOIDE_COMPILER_WASM` and `BLOIDE_WASMTIME_ARCHIVE` to reuse verified local inputs. Run `bash desktop/test-linux.sh` with Xvfb, xauth and xdotool installed to test the packaged loader, worker, software fallback, hover catalogue, settings persistence and editing across restarts.

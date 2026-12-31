@@ -88,6 +88,7 @@ priv fn side_control(mut v: ui.View<Msg>, art: Artwork, name: str, hint: str, mo
 priv fn rail_width(width: f32) -> f32 { if width <= 880.0 { 42.0 } else { 55.0 } }
 
 fn sidebar_width(s: State, width: f32) -> f32 {
+    if s.focus_mode { return 0.0 }
     let rail = rail_width(width)
     if s.sidebar_hidden { return rail }
     rail + std.num.min(285.0f32, std.num.max(204.0f32, width * 0.19))
@@ -204,6 +205,11 @@ priv fn explorer_outline(s: State, mut v: ui.View<Msg>, height: f32, hover: ui.S
         v.text("heading", if s.dracula() { "Outline" } else { "OUTLINE" }, heading)
     }
     if height <= 0.0 { return }
+    if s.empty_desktop() {
+        let dim = label(mut v,s.palette().dim,12.0,s.art.regular)
+        v.row("none",ui.Box { h: .Fixed(height), pad: ui.Insets.xy(16.0,0.0) }) { mut v => v.text("empty","No symbols",dim) }
+        return
+    }
     let fn_style = label(mut v, sidebar_accent(s), 18.0, s.art.italic)
     let name = label(mut v, s.palette().text, 13.5, s.art.mono)
     let number = label(mut v, s.palette().dim, 11.0, s.art.mono)
@@ -237,7 +243,7 @@ fn sidebar(s: State, mut v: ui.View<Msg>, width: f32, height: f32) {
     v.col("explorer", ui.Box { w: .Fixed(pane), h: .Fill, style: surface, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
         let hover = v.style(ui.Style { hover_bg: .Some(rgb(s.palette().hover)), clip_children: true })
         let heading = label(mut v, s.cream(), if s.heading_face() == ui.FACE_USER { 18.0 } else { 11.0 }, if s.dracula() { s.heading_face() } else { s.art.mono })
-        let items = if s.collapsed.contains("/") { 0.0f32 } else { s.outline.len().to_f32() * 31.0 }
+        let items = if s.empty_desktop() { 31.0f32 } else if s.collapsed.contains("/") { 0.0f32 } else { s.outline.len().to_f32() * 31.0 }
         let symbols = std.num.min(height * 0.30, items)
         v.row("heading", ui.Box { h: .Fixed(45.0), pad: ui.Insets.xy(12.0, 0.0), gap: 6.0, align: .Center }) { mut v =>
             v.text("title", if s.dracula() { "Explorer" } else { "EXPLORER" }, heading)

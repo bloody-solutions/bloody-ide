@@ -53,7 +53,7 @@ for (const [file, url, w, h] of [
     const enlarged = await sharp(rgba, { raw: { width: w, height: h, channels: 4 } })
       .resize(452, 452, { kernel: 'nearest' }).raw().toBuffer();
     // Match the web's moon and stonework on the linear-light native canvas.
-    save(file, enlarged, 0.57);
+    save(file, enlarged, 0.39);
   } else save(file, rgba);
 }
 
@@ -95,8 +95,33 @@ const names = {
   'tab-book-active': 'BookOpen',
   'close-active': 'X',
   'close-gold': 'X',
+  'pencil': 'Pencil',
+  'folder-add': 'FolderPlus',
+  'download': 'Download',
+  'undo': 'Undo2',
+  'redo': 'Redo2',
+  'search-file': 'FileSearch',
+  'select-code': 'TextSelect',
+  'focus': 'Maximize',
+  'problems': 'CircleAlert',
+  'goto': 'Hash',
+  'symbols': 'Waypoints',
+  'fold': 'ChevronsDownUp',
+  'wrap': 'WrapText',
+  'map': 'Map',
+  'keys': 'Keyboard',
+  'info': 'Info',
+  'point': 'CircleDot',
+  'chevron': 'ChevronsDown',
+  'run-chevron': 'ChevronsDown',
+  'focus-tab': 'Maximize',
+  'back-off': 'ArrowLeft',
+  'forward-off': 'ArrowRight',
+
 };
 const ink = {
+  'run-chevron': '#fff2d8', 'focus-tab': '#bcafc4', debug: '#ed3856',
+  'back-off': '#605a66', 'forward-off': '#605a66',
   'files-purple': '#ae88ff',
   'files-muted': '#c6aca4',
   'folder-open': '#a397a9',
@@ -131,7 +156,8 @@ for (const [name, id] of Object.entries(names)) {
   for (const [prefix, plain, accent] of [['blood', '#aaa7a5', '#ff4258'], ['light', '#616277', '#c62a4d']]) {
     const tint = name === 'files' || name === 'file' ? accent
       : name === 'shield-ok' ? (prefix === 'light' ? '#007552' : '#53dbaa')
-      : name === 'stop' || name === 'play' ? '#fff' : plain;
+      : name === 'stop' || name === 'play' || name === 'run-chevron' ? (prefix === 'blood' ? '#090909' : '#fff')
+      : name.endsWith('-off') ? (prefix === 'light' ? '#acaebc' : '#625d62') : plain;
     await vector(prefix + '-' + name, Buffer.from(svg.replace(colour, tint)), 48, 48);
   }
 }

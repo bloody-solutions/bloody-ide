@@ -83,14 +83,18 @@ fn card_layout(s: State, mut v: ui.View<Msg>) -> CardLayout {
     let width = std.num.min(max_w, std.num.max(252.0f32, content + 30.0))
     let lines = card_lines(mut v, signature, width - 29.0, mono, 5)
     let docs = card_lines(mut v, info.docs, width - 29.0, normal, 6)
-    let link = info.target is .Some
+    let link = info.target is .Some || library_location(info).1 != 0
     let body = 47.0f32 + 20.0 * lines.len().to_f32() + 19.0 * docs.len().to_f32()
     let footer = if link { 33.0f32 } else { 0.0 }
     let height = std.num.min(h.height - 8.0, body + footer)
-    let x = std.num.max(4.0f32, std.num.min(h.x - 12.0, h.width - width - 6.0))
-    let below = h.y + 0.5 * s.row_height
-    let y = if below + height <= h.height - 4.0 { below }
-        else { std.num.max(4.0f32, h.y - height - 0.5 * s.row_height) }
+    let x = std.num.max(4.0f32, std.num.min(h.x, h.width - width - 6.0))
+    // Anchor the footer just above the token. Allow the top of a tall
+    // card to overlap the breadcrumb and tabs, keeping the footer in code.
+    let row = std.f32.floor(std.num.max(0.0f32, h.y - 8.0) / s.row_height)
+    let top = 8.0 + row * s.row_height
+    let room = if s.focus_mode || top < 40.0 { 0.0f32 } else { 128.0 }
+    let y = if top - height + 3.0 >= 4.0 - room { top - height + 3.0 }
+        else { std.num.min(h.height - 4.0 - height, top + s.row_height - 4.0) }
     CardLayout { rect: ui.Rect.new(x, y, width, height), kind: move kind, source: move source,
         lines: move lines, docs: move docs }
 }
@@ -102,8 +106,8 @@ fn hover_view(s: State, mut v: ui.View<Msg>, layout: CardLayout) {
     let source = layout.source
     let lines = layout.lines
     let docs = layout.docs
-    let x = layout.rect.x
-    let y = layout.rect.y
+    let x = layout.rect.x + (if layout.rect.y < 0.0 { sidebar_width(s, v.width()) } else { 0.0 })
+    let y = layout.rect.y + (if layout.rect.y < 0.0 { 136.0f32 } else { 0.0 })
     let width = layout.rect.w
     let height = layout.rect.h
     let info = s.hover.info
@@ -138,16 +142,17 @@ fn hover_view(s: State, mut v: ui.View<Msg>, layout: CardLayout) {
                     v.text_box("doc$i", docs[i], .Fill, .Fixed(19.0), details)
                 }
             }
-            if info.target is .Some {
+            if info.target is .Some || library_location(info).1 != 0 {
+                let usages = info.target == .Some(Location { file: s.active, pos: s.hover.start })
                 let rule = fill(mut v, if gothic { 0x472932 } else { c.line })
                 v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
                 let jump = label(mut v, c.accent, 12.0, s.art.regular)
                 let hint = label(mut v, c.dim, 11.5, s.art.regular)
                 let over = v.style(ui.Style { hover_bg: .Some(rgb(c.hover)) })
                 v.row("definition", ui.Box { h: .Fixed(32.0), style: over, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
-                    v.text("jump", "Go to definition", jump)
+                    v.text("jump", if usages { "Find usages" } else { "Go to definition" }, jump)
                     v.space()
-                    v.text("hint", "Ctrl + click", hint)
+                    v.text("hint", if usages { "Shift + F12" } else { "Ctrl + click" }, hint)
                 }
             }
         }

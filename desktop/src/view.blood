@@ -51,18 +51,19 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let b = s.files[s.active]
     let loc = b.line(b.meta[3], false)
     let prompt = s.closing || s.resetting || !s.pending.is_empty()
-    let console = s.panel
+    let console = s.panel && !s.focus_mode
     let empty = s.arranged && s.tabs.is_empty()
     let paper = canvas
     let extra = (if prompt { 48.0f32 } else { 0.0 })
     let console_height = std.num.min(380.0f32, std.num.max(115.0f32, height * 0.30))
-    let budget = 174.0f32 + extra + (if console { console_height } else { 0.0 })
+    let budget = (if s.focus_mode { 8.0f32 } else { 174.0 }) + extra + (if console { console_height } else { 0.0 })
     let rows = std.num.max(1u32, (std.num.max(0.0f32, height - budget) / s.row_height).to_u32())
     let editor_width = width - sidebar_width(s, width)
     let cols = std.num.max(1u32, (std.num.max(0.0f32, editor_width - s.gutter_width(width) - map_width(s, editor_width)) / cell).to_u32())
+    let card = card_layout(s, mut v)
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         v.col("root", ui.Box { h: .Fill, style: canvas }) { mut v =>
-            toolbar(s, mut v, width)
+            if !s.focus_mode { toolbar(s, mut v, width) }
             if prompt {
                 v.row("confirm", ui.Box { h: .Fixed(48.0), style: tab, align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 10.0 }) { mut v =>
                     if s.resetting {
@@ -82,20 +83,16 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 }
             }
             v.row("body", ui.Box { h: .Fill }) { mut v =>
-                sidebar(s, mut v, width, height - extra - 85.0)
+                if !s.focus_mode { sidebar(s, mut v, width, height - extra - 85.0) }
                 v.col("main", ui.Box { h: .Fill, style: canvas }) { mut v =>
-                    file_strip(s, mut v, editor_width)
-                    let card = card_layout(s, mut v)
+                    if !s.focus_mode { file_strip(s, mut v, editor_width) }
                     v.stack("code", ui.Box { h: .Fill, style: paper }) { mut v =>
-                        if empty {
-                            v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 16.0 }) { mut v =>
-                                if s.dracula() && !s.heart_frame().is_none() { v.image("heart", ui.Size { w: 72.0, h: 72.0 }, s.heart_frame()) }
-                                v.button_styled("files", "Go to file    Ctrl P", button, .Prompt("file"))
-                                v.button_styled("new", "New file    Ctrl N", button, .Prompt("new"))
-                            }
+                        if s.reader.line != 0 { reference_view(s, mut v, rows) }
+                        else if empty {
+                            welcome(s,mut v,editor_width,height - budget + (if s.focus_mode { 8.0f32 } else { 46.0 }))
                         } else {
                             if s.dracula() && s.scenery && !s.art.castle.is_none() {
-                                let size = std.num.min(520.0f32, editor_width * 0.46)
+                                let size = std.num.min(520.0f32, editor_width * 0.43)
                                 v.col("sky", ui.Box { h: .Fill, align: .End, justify: .End }) { mut v =>
                                     v.image("castle", ui.Size { w: size, h: size }, s.art.castle)
                                 }
@@ -104,7 +101,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                                 v.spacer("pad", .Hug, .Fixed(8.0))
                                 code_rows(b, mut v, rows + 1, cols + 1, cell, s.row_cache, s)
                             }
-                            let thumb = scroll_thumb(b.meta[1], rows, b.top, height - budget + 8.0)
+                            let thumb = scroll_thumb(s.visible_count(), rows, s.visible_top(), height - budget + 8.0)
                             if thumb.limit != 0 {
                                 let track = v.style(ui.Style {
                                     bg: .Some(rgb(if s.input_state.thumb { 0x935369 } else { if s.dracula() { 0x432633 } else { c.rule } })),
@@ -115,22 +112,31 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                                 }
                             }
                             minimap(s, mut v, rows, height - budget + 8.0)
-                            hover_view(s, mut v, card)
+                            if card.rect.y >= 0.0 { hover_view(s, mut v, card) }
                         }
                     }
                     let mask = ui.InputMask.of(.Down).with(.Wheel).with(.Key).with(.Text).with(.Blur).with(.Up).with(.Cancel)
                     mask = mask.with(.Move).with(.Leave)
                     v.on_input_masked(mask) { move ev =>
-                        if !s.menu.is_empty() {
+                        if s.reader.line != 0 {
+                            if ev.kind is .Key || ev.kind is .Wheel { .Send(.Input(move ev, cell)) }
+                            else { .Take }
+                        } else if !s.menu.is_empty() {
                             if ev.kind is .Key { key, .. } { .Send(.MenuKey(key)) }
                             else if ev.kind is .Down { .Send(.Cancel) } else { .Take }
                         } else if empty { .Pass }
                         else if !s.dragging && card.rect.contains(ev.x, ev.y) && (ev.kind is .Move || ev.kind is .Leave) {
                             if s.hover.retiring { .Send(.HoldHover) } else { .Take }
                         } else if card.rect.contains(ev.x, ev.y) && ev.kind is .Down {
-                            if ev.y >= card.rect.bottom() - 33.0 && s.hover.info.target is .Some(loc) &&
-                                ev.kind is .Down { button: .Left, .. } { .Send(.Follow(loc)) }
-                            else { .Take }
+                            if ev.y >= card.rect.bottom() - 33.0 && ev.kind is .Down { button: .Left, .. } {
+                                if s.hover.info.target is .Some(loc) {
+                                    if loc.file == s.active && loc.pos == s.hover.start { .Send(.Usages(loc)) }
+                                    else { .Send(.Follow(loc)) }
+                                } else {
+                                    let ref = library_location(s.hover.info)
+                                    if ref.1 != 0 { .Send(.Library(ref.0,ref.1)) } else { .Take }
+                                }
+                            } else { .Take }
                         }
                         else if ev.kind is .Move && !s.needs_move(ev, cell) { .Take }
                         else { .Send(.Input(move ev, cell)) }
@@ -164,16 +170,16 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             let gold = label(mut v, c.brass, 15.0, s.heading_face())
             let info = label(mut v, s.cream(), 11.5, s.art.mono)
             let adapter = label(mut v, if s.renderer.starts_with("GPU") { if c.id == 2 { 0x007552 } else { 0x4eff99 } } else { if c.id == 2 { c.accent } else { 0xff748c } }, 11.5, s.art.mono)
-            v.row("status", ui.Box { h: .Fixed(29.0), style: bar, align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 11.0 }) { mut v =>
+            if !s.focus_mode { v.row("status", ui.Box { h: .Fixed(29.0), style: bar, align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 11.0 }) { mut v =>
                 icon(mut v, s.art, "sidebar", "panel", 15.0)
                 v.on_click(.ToggleSidebar)
                 icon(mut v, s.art, "shield", if s.health == "Ready" { "shield-ok" } else { "shield" }, 16.0)
                 v.on_click(.Start("check"))
-                v.text("health", s.health, gothic)
+                v.text("health", if empty { "No file" } else if s.reader.line != 0 { "Read only" } else { s.health.clone() }, gothic)
                 v.on_click(.Start("check"))
                 icon(mut v, s.art, "disk", "drive", 16.0)
                 v.on_click(.Save)
-                let note = if s.status == "Ready" { "Local workspace" } else if s.status == "Saved" { "Saved locally" } else { s.status.clone() }
+                let note = if s.status == "Ready" { if b.fresh || b.dirty { "Unsaved changes" } else { "Saved locally" } } else if s.status == "Saved" { "Saved locally" } else { s.status.clone() }
                 v.text_box("status", note, .Fill, .Hug, if note.len() < 22 { gold } else { info })
                 v.on_click(.Save)
                 if s.dracula() && width >= 1180.0 && note.len() < 25 && !s.art.divider.is_none() {
@@ -187,20 +193,25 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 } else { s.renderer.clone() }
                 v.text("renderer", if width < 1040.0 || device.len() > 25 { if s.renderer.starts_with("CPU") { "CPU" } else if s.renderer.starts_with("GPU") { "GPU" } else { "Unknown" } } else { device }, adapter)
                 v.on_click(.Panel("project"))
-                v.text("loc", "Ln ${loc[0]}, Col ${b.meta[3] - loc[1] + 1}", info)
+                if !empty && s.reader.line == 0 { v.text("loc", "Ln ${loc[0]}, Col ${b.meta[3] - loc[1] + 1}", info)
                 v.on_click(.Prompt("go-line"))
                 if width >= 1000.0 { v.text("spaces", "Spaces ${s.prefs.indent}", info); v.on_click(.Setting(.Show)) }
                 if width > 860.0 { v.text("encoding", if b.crlf { "UTF-8   CRLF" } else { "UTF-8   LF" }, info) }
                 if !s.badge().is_none() { v.image("vial", ui.Size { w: 11.0, h: 15.0 }, s.badge()) }
                 v.text("language", if b.path.ends_with(".md") { "Markdown" } else { "Blood" }, gothic)
-                v.on_click(.Panel("about"))
-            }
+                v.on_click(.Panel("about")) }
+            } }
         }
+        if card.rect.y < 0.0 && !empty && s.reader.line == 0 { hover_view(s, mut v, card) }
         menu_view(s, mut v)
         picker_view(s, mut v)
         settings_view(s, mut v)
+        night_view(s,mut v)
     }
-    if s.settings.open { return }
+    if s.settings.open || s.tale.film() { return }
+    if s.empty_desktop() && s.dracula() { v.key(.Enter, ui.Mods {}, .Secret(0)) }
+    v.key(.Enter, ui.Mods { cmd: true, shift: true }, .Action("focus"))
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true, opt: true }, .Prompt("new"))
     v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Setting(.Show))
     v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Save)
     v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Prompt("find"))

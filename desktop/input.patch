@@ -1,10 +1,12 @@
 --- a/linux/shell_linux.c
 +++ b/linux/shell_linux.c
-@@ -841,4 +841,7 @@
+@@ -841,4 +841,9 @@
          push(s, (HostEvent){ .kind = EV_QUIT, .t_ns = ts });
 -    } else if ((sym == XKB_KEY_F11 && mods == 0u) || ((mods & (MOD_PRIMARY | MOD_SUPER)) == (MOD_PRIMARY | MOD_SUPER) && (sym == XKB_KEY_f || sym == XKB_KEY_F))) {
 +    } else if ((mods & (MOD_PRIMARY | MOD_SUPER)) == (MOD_PRIMARY | MOD_SUPER) && (sym == XKB_KEY_f || sym == XKB_KEY_F)) {
          if (!is_repeat) (void)toggle_fullscreen(s);
++    } else if (mods == MOD_ALT && (sym == XKB_KEY_w || sym == XKB_KEY_z)) {
++        push(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = (int32_t)sym, .t_ns = ts });
 +    } else if (mods == (MOD_SHIFT | MOD_ALT) && (sym == XKB_KEY_f || sym == XKB_KEY_F)) {
 +        // Preserve the format shortcut as a key instead of committing the letter F.
 +        push(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = 'f', .t_ns = ts });

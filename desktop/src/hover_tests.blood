@@ -257,7 +257,7 @@ test "hover keeps nested type arguments and separates adjacent interpolations" {
         defer s.close()
         assert s.lookup_at(0, 22) == "first: A"
         assert s.lookup_at(1, 8) == "p: Pair<Vec<str>, u64>"
-        assert s.lookup_at(2, 8) == "first: A"
+        assert s.lookup_at(2, 8) == "first: Vec<str>"
         assert s.lookup_at(3, 45) == "second: B"
         assert s.lookup_at(4, 6) == "p: Pair<Vec<str>, u64>"
         assert s.lookup_at(4, 9) == "other: u64"
@@ -357,8 +357,9 @@ test "the pointer can enter a symbol card and follow its project definition" {
         assert s.hover.info.target is .Some
         scene.invalidate()
         let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-        let x = area.x + 242.0
-        let y = area.y + 142.0
+        let .Some(link) = scene.rect_of(code_id().child("hover").child("card").child("definition")) else { assert false; return }
+        let x = link.x + 32.0
+        let y = link.y + link.h * 0.5
         scene.input_with(mut s, .Move { x, y }, draw, on)
         assert s.hover.info.target is .Some && !s.hover.retiring
         scene.input_with(mut s, .Down { x, y }, draw, on)
@@ -367,5 +368,113 @@ test "the pointer can enter a symbol card and follow its project definition" {
         assert s.files[1].slice(s.files[1].meta[2], s.files[1].meta[3]) == "visit"
         s.navigate_to(false)
         assert s.active == 0 && s.files[0].meta[3] == 0
+    }
+}
+
+test "generic field and call hovers substitute whole type arguments through method chains" {
+    provide { std.sys.Host } {
+        let s = hover_example("struct Planet { name: str }\nstruct Pair<A, B> { first: A, last: B }\nfn Planet.self(p: Planet) -> Planet { p }\nfn pair<T>(x: T) -> Pair<T, Vec<T>> { todo() }\nfn f(p: Planet, v: Pair<Planet, Vec<Planet>>) {\n    v.first.name\n    let planets = v.last\n    let earth = planets[0].self()\n    earth.name\n    pair<Planet>(p).first.name\n    let one = pair(p)\n    one.first.name\n    one.last[0].name\n}")
+        defer s.close()
+        assert s.lookup_at(5, 13) == "name: str"
+        assert s.lookup_at(6, 9) == "let planets: Vec<Planet>"
+        assert s.lookup_at(7, 9) == "let earth: Planet"
+        assert s.lookup_at(8, 11) == "name: str"
+        assert s.lookup_at(9, 28) == "name: str"
+        assert s.lookup_at(10, 9) == "let one: Pair<Planet, Vec<Planet>>"
+        assert s.lookup_at(11, 15) == "name: str"
+        assert s.lookup_at(12, 17) == "name: str"
+    }
+}
+
+test "library return types, string methods and specialised overloads follow the receiver" {
+    provide { std.sys.Host } {
+        let s = hover_example("fn f(text: str, bytes: Vec<u8>) {\n    let words = text.split(\",\")\n    words.get(0).trim()\n    words.push_byte(0)\n    bytes.push_byte(0)\n    let parts = std.text.split(text, \",\")\n    parts[0].trim()\n    let names = Vec.new<str>()\n    names.get(0).trim()\n}")
+        defer s.close()
+        s.hover.library = "#Vec.get\tfn get<T>() -> T\tElement\tmethod · std/vec.blood:5\tT\t\n#Vec.push_byte\tfn push_byte(v: Vec<u8>)\tAppend\tmethod\n#str.split\tfn split()\tSplit\tmethod\tVec<str>\t\n#str.trim\tfn trim()\tTrim\tmethod\tstr\t\nstd.text.split\tfn split()\tSplit\tmethod\tVec<str>\t\n"
+        assert s.lookup_at(1, 9) == "let words: Vec<str>"
+        assert s.lookup_at(2, 18) == "fn trim()"
+        assert s.lookup_at(3, 11).is_empty()
+        assert s.lookup_at(4, 11).starts_with("fn push_byte")
+        assert s.lookup_at(5, 9) == "let parts: Vec<str>"
+        assert s.lookup_at(6, 14) == "fn trim()"
+        assert s.lookup_at(7, 9) == "let names: Vec<str>"
+        assert s.lookup_at(8, 18) == "fn trim()"
+    }
+}
+
+test "web framework named call options use the receiver's catalogue metadata" {
+    provide { std.sys.Host } {
+        let s = hover_example("fn f(mut v: web.View<Msg>) {\n    v.button(\"key\", \"Test\", .Run, disabled: true)\n    web.ButtonOptions { disabled: true }\n    unknown(disabled: false)\n}")
+        defer s.close()
+        s.hover.library = "#web.ButtonOptions.disabled\tweb.ButtonOptions.disabled: bool\tDisable\tproperty · pkg/web/button.blood:7\tbool\t\n#web.View.button\tfn web.View.button()\tButton\tmethod · pkg/web/button.blood:21\t\tweb.ButtonOptions\n"
+        assert s.lookup_at(1, 7) == "fn web.View.button()"
+        assert s.lookup_at(1, 36) == "web.ButtonOptions.disabled: bool"
+        assert s.hover.info.kind == "property"
+        assert s.lookup_at(2, 26) == "web.ButtonOptions.disabled: bool"
+        assert s.lookup_at(3, 14).is_empty()
+    }
+}
+
+test "type parameters and locals resolve during edits before a closing brace is typed" {
+    provide { std.sys.Host } {
+        let s = hover_example("struct Planet { name: str }\nstruct Pair<T> { value: T }\nfn f(p: Pair<Planet>) {\n    let x = p.value\n    x.name")
+        defer s.close()
+        assert s.lookup_at(1, 12) == "T"
+        assert s.lookup_at(1, 24) == "T"
+        assert s.hover.info.kind == "type"
+        assert s.lookup_at(3, 12) == "p: Pair<Planet>"
+        assert s.lookup_at(4, 4) == "let x: Planet"
+        assert s.lookup_at(4, 7) == "name: str"
+        assert !s.hover.index[0].complete
+    }
+}
+
+test "large buffers find distant project declarations and fields outside the local window" {
+    provide { std.sys.Host } {
+        let padding = "// distant text\n".repeat(18_000)
+        let s = hover_example("namespace demo\nstruct Pair<T> { value: T }\n/// Far away.\nfn distant() {}\n${padding}fn f(p: Pair<str>) {\n    p.value\n    distant()\n    // distant()\n}")
+        defer s.close()
+        // A definition request can arrive before the first hover deadline.
+        let end = s.files[0].line(18_006, true)[1] + 11
+        let cold = s.definition_info(end)
+        assert cold.docs == "Far away." && cold.target is .Some
+        assert s.lookup_at(18_005, 8) == "value: str"
+        let first = s.hover.index[0].words[0].pos
+        assert first > 260_000
+        assert s.lookup_at(18_006, 7) == "fn distant()"
+        assert s.hover.info.docs == "Far away."
+        assert s.hover.info.origin.contains("main.blood:4")
+        assert s.lookup_at(18_007, 10).is_empty()
+        assert s.hover.index[0].words[0].pos == first
+    }
+}
+
+test "undocumented declarations use the browser's parameter, field and return descriptions" {
+    provide { std.sys.Host } {
+        let s = hover_example("struct Pair<T> { a: T, b: Vec<T> }\nfn Pair.show(p: Pair<str>, prefix: str) -> str { prefix }\nfn display(value: Pair<str>, names: Map<str, Vec<str>>) {\n    value.show(\"!\")\n    value.b\n}")
+        defer s.close()
+        assert s.lookup_at(0, 9) == "struct Pair<T>"
+        assert s.hover.info.docs == "Fields: a, b"
+        assert s.lookup_at(0, 12) == "T"
+        assert s.hover.info.docs == "Type parameter of Pair."
+        assert s.lookup_at(2, 4).starts_with("fn display(")
+        assert s.hover.info.docs == "Takes value, names."
+        assert s.lookup_at(3, 5) == "value: Pair<str>"
+        assert s.hover.info.docs == "Parameter of display."
+        assert s.lookup_at(3, 12).starts_with("fn Pair.show(")
+        assert s.hover.info.docs == "Takes prefix and returns str."
+        assert s.lookup_at(4, 10) == "b: Vec<str>"
+        assert s.hover.info.docs == "Field of Pair."
+    }
+}
+
+test "library factory calls and result methods use their declared generic parameter names" {
+    provide { std.sys.Host } {
+        let s = hover_example("fn f(r: Result<u64, str>) {\n    let data = Vec.with_capacity<str>(10)\n    data.get(0).trim()\n    r.err().get().trim()\n}")
+        defer s.close()
+        s.hover.library = "#Option.get\tfn get<T>() -> T\tElement\tmethod\tT\t\n#Result.err\tfn err<T, X: ?Discard>() -> Option<X>\tError\tmethod\tOption<X>\t\n#Vec.get\tfn get<T>() -> T\tElement\tmethod\tT\t\n#str.trim\tfn trim()\tTrim\tmethod\tstr\t\nstd.Vec.with_capacity\tfn std.Vec.with_capacity<T: ?Discard>(cap: u64) -> std.Vec<T>\tEmpty\tfunction\tstd.Vec<T>\t\n"
+        assert s.lookup_at(1, 10) == "let data: std.Vec<str>"
+        assert s.lookup_at(2, 18) == "fn trim()"
+        assert s.lookup_at(3, 20) == "fn trim()"
     }
 }

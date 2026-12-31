@@ -1,0 +1,111 @@
+namespace studio
+
+priv fn fold_example(move source: str) -> State {
+    let b = Buffer { path: "main.blood" }
+    b.open(move source)
+    let s = State { root: ".", rows: 4, cols: 14 }
+    s.files.push(move b)
+    s.tabs.push(0)
+    move s
+}
+
+test "folds use the browser delimiter index and preserve nested folds" {
+    let s = fold_example("fn f() {\n  if true {\n    print(\"}🍀\")\n  }\n  // {\n}\nlast")
+    defer s.close()
+    s.fold_all(true)
+    assert s.visible_count() == 2
+    assert s.hit_row(1, 2, true).0 == 6
+    assert s.files[0].toggle_fold(0)
+    assert s.visible_count() == 5
+    assert s.hit_row(2, 0).0 == 4
+    s.fold_all(false)
+    assert s.visible_count() == 7
+    assert !s.files[0].dirty && s.files[0].meta[4] == 0
+}
+
+test "keyboard navigation and wrapping skip hidden rows in either direction" {
+    let s = fold_example("fn f() {\n  x\n}\nlast")
+    defer s.close()
+    s.fold_all(true)
+    assert s.fold_key(3, true, false)
+    let last = s.files[0].line(3, true)
+    assert s.files[0].meta[2] == 0 && s.files[0].meta[3] == last[1]
+    assert s.fold_key(0, false, false)
+    assert s.files[0].meta[3] == 8
+    assert s.fold_key(1, false, false)
+    assert s.files[0].meta[3] == last[1]
+    s.prefs.wrap = true
+    s.cols = 6
+    assert s.hit_row(2, 2).0 == 3
+    s.files[0].wrap_scroll(true, 2, 6)
+    assert s.visible_top() == 1
+    s.files[0].wrap_scroll(false, 2, 6)
+    assert s.files[0].top == 0 && s.files[0].wrap_offset == 0
+}
+
+test "folding never hides the caret, stale rows or another tab" {
+    let s = fold_example("fn a() {\nx\n}\nfn b() {\ny\n}")
+    defer s.close()
+    s.files[0].select(9,9)
+    s.files[0].top = 1
+    s.fold_all(true)
+    assert s.files[0].meta[3] == 8 && s.files[0].top == 0
+    assert s.visible_count() == 2
+    assert s.files[0].find("x")
+    s.reveal()
+    assert s.visible_count() == 4
+    s.files[0].insert("z")
+    assert s.visible_count() == 6
+    assert s.files[0].toggle_fold(3)
+    let b = Buffer { path: "other.blood" }
+    b.open("fn g() {\nx\n}")
+    s.files.push(move b)
+    s.active = 1
+    assert s.visible_count() == 3
+    s.active = 0
+    assert s.visible_count() == 4
+}
+
+test "gutter folds hide rows at EOF and redrawing retains the right source lines" {
+    let s = fold_example("fn f() {\n  let x = 1\n}\nfn g() {\n  f()\n}")
+    defer s.close()
+    s.row_cache = new_row_cache()
+    defer drop_row_cache(s.row_cache)
+    let w = ui.Scene.new<Msg>(1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let queue = ui.Cmds.new<Msg>()
+    let event = ui.InputEvent { mods: ui.Mods {}, kind: .Down { button: .Left, clicks: 1 }, x: GUTTER - 10.0, y: 12.0, time_ns: 1,
+        rect: ui.Rect { x: 0.0, y: 0.0, w: GUTTER + 200.0, h: 8.0 + 3.0 * s.row_height } }
+    s.input(move event, 10.0, mut queue)
+    assert s.visible_count() == 4 && !s.dragging
+    s.fold_all(true)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    std.hot.with_box<RowCache, ()>(s.row_cache) { cache =>
+        assert cache.pieces.len() == 2
+        assert cache.rows[1].marks.placeholder && cache.rows[2].marks.placeholder
+        assert cache.rows[1].marks.line == 1 && cache.rows[2].marks.line == 4
+    }
+    s.fold_all(false)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    std.hot.with_box<RowCache, ()>(s.row_cache) { cache =>
+        assert !cache.rows[1].marks.placeholder && cache.rows[2].marks.line == 2
+    }
+}
+
+test "wheel and shift click use the same visible rows as the folded editor" {
+    let s = fold_example("fn f() {\n  f()\n}\n".repeat(12))
+    defer s.close()
+    s.fold_all(true)
+    let area = ui.Rect { x: 0.0, y: 0.0, w: GUTTER + 200.0, h: 8.0 + 3.0 * s.row_height }
+    let queue = ui.Cmds.new<Msg>()
+    s.input(ui.InputEvent { mods: ui.Mods {}, kind: .Wheel { dx: 0.0, dy: s.row_height, precise: true },
+        x: 0.0, y: 0.0, rect: area, time_ns: 1 }, 10.0, mut queue)
+    assert s.visible_top() == 1 && s.files[0].top == 3
+    s.input(ui.InputEvent { mods: ui.Mods { shift: true }, kind: .Down { button: .Left, clicks: 1 },
+        x: GUTTER + 20.0, y: 12.0 + s.row_height, rect: area, time_ns: 2 }, 10.0, mut queue)
+    assert s.files[0].meta[2] == 0 && s.files[0].meta[3] == s.files[0].line(6, true)[1] + 2
+    assert s.visible_count() == 13 && !s.files[0].dirty
+}

@@ -7,6 +7,8 @@ struct HoverInfo {
     target: Option<Location> = .None
     kind: str = ""
     owner: str = ""
+    result: str = ""
+    options: str = ""
 }
 
 struct SymbolHover {
@@ -109,7 +111,7 @@ fn State.hover_caret(mut s: State) {
     s.hover.width = s.input_state.gutter + s.cols.to_f32() * cell
     s.hover.height = 8.0 + s.rows.to_f32() * s.row_height
     let x = col
-    let y = row
+    let y = b.visual_row(line[0] - 1) - b.visual_row(b.top)
     if s.prefs.wrap {
         let r = b.first_visible(s.cols)
         for k in 0..s.rows {
@@ -171,7 +173,9 @@ fn State.hover_at(mut s: State, row: u32, col: u32, x: f32, y: f32, delay: bool 
     s.hover.start = range.0
     s.hover.end = range.1
     s.hover.file = s.active
-    s.hover.x = x
+    let cell = s.code_size * 0.6
+    let before = (pos - range.0).to_f32() * cell
+    s.hover.x = std.num.max(s.input_state.gutter, x - before - (if delay { cell*0.5f32 } else { 0.0 }))
     s.hover.y = y
     s.hover.due = std.perf.now_ns() + (if warm { 24_000_000u64 } else { 70_000_000u64 })
 }
@@ -179,7 +183,7 @@ fn State.hover_at(mut s: State, row: u32, col: u32, x: f32, y: f32, delay: bool 
 priv fn hover_docs(b: Buffer, line: u32) -> str {
     let docs = ""
     let i = line
-    while i > 1 && line - i < 6 {
+    while i > 1 && line - i < 12 {
         i -= 1
         let span = b.line(i - 1, true)
         let text = b.slice(span[1], std.num.min(span[2], span[1] + 240)).trim()
@@ -204,12 +208,85 @@ priv fn signature_end(words: [Lexeme], at: u64, limit: u32) -> u32 {
         if word == ">>" { angles -= std.num.min(angles, 2u32) }
         next = std.num.max(next, words[next].close) + 1
     }
+    if next >= words.len() { return limit }
     std.num.min(limit, words[next].pos)
+}
+
+// Match the browser's descriptions when a declaration has no doc comment.
+// Nested parameter types may contain commas and arrows of their own.
+priv fn call_docs(signature: str, result: str, instance: bool) -> str {
+    let open = signature.find("(") ?? return ""
+    let depth = 0u32
+    let args = ""
+    let skip = instance
+    let named = false
+    for i in open+1..signature.len() {
+        let c = signature.byte(i)
+        if depth == 0 && c == ')' { break }
+        if depth == 0 && c == ',' { named = false; continue }
+        if depth == 0 && c == ':' && !named {
+            named = true
+            let end = i
+            while end > open+1 && signature.byte(end-1) == ' ' { end -= 1 }
+            let start = end
+            while start > open+1 && (std.text.is_ascii_alnum(signature.byte(start-1)) || signature.byte(start-1) == '_') {
+                start -= 1
+            }
+            if skip { skip = false; continue }
+            if start == end { continue }
+            if !args.is_empty() { args.push(", ") }
+            args.push(signature[start..end])
+        }
+        if c == '(' || c == '<' || c == '[' || c == '{' { depth += 1 }
+        else if depth > 0 && (c == ')' || c == ']' || c == '}' || (c == '>' && signature.byte(i-1) != '-')) { depth -= 1 }
+    }
+    if args.is_empty() { args = "no arguments" }
+    if result.is_empty() { "Takes $args." } else { "Takes $args and returns $result." }
+}
+
+priv fn declaration_docs(unit: UnitIndex, slot: u64, signature: str, name: str, instance: bool) -> str {
+    let words = unit.words
+    let binding = unit.names[slot]
+    let at = binding.index
+    let kind = binding.kind
+    if kind == "parameter" || kind == "type parameter" {
+        let owner = 0u64
+        for d in unit.names {
+            if d.index < at && d.index > owner && d.first == 0 { owner = d.index }
+        }
+        if owner > 0 {
+            let path = member_path(words, owner)
+            if kind == "parameter" { return "Parameter of $path." }
+            return "Type parameter of $path."
+        }
+    }
+    if kind == "fn" || kind == "method" {
+        let open = generic_end(words, at+1)
+        if open < words.len() && words[open].word == "(" {
+            let after = words[open].close + 1
+            let result = if after + 1 < words.len() && words[after].word == "->" { typed_name(words, after+1) } else { "" }
+            return call_docs(signature, result, instance)
+        }
+    }
+    if kind == "struct" {
+        let body = body_start(words, at+1)
+        let fields = ""
+        let i = body + 1
+        while i < words[body].close && fields.len() < 360 {
+            if spelling(words[i].word) && words[i+1].word == ":" {
+                if !fields.is_empty() { fields.push(", ") }
+                fields.push(words[i].word)
+            }
+            i = std.num.max(i, words[i].close) + 1
+        }
+        if !fields.is_empty() { return "Fields: $fields" }
+    }
+    "Declared in $name."
 }
 
 // Keep the same scope and UTF-16 offsets as F12. The lexer already matches
 // braces in needs/fails lists, so multi-line signatures stop at the body.
-priv fn declaration_info(b: Buffer, unit: UnitIndex, id: DeclId) -> HoverInfo {
+priv fn declaration_info(b: Buffer, unit: UnitIndex, id: DeclId, instance: bool = false) -> HoverInfo {
     let binding = unit.names[id.slot]
     let words = unit.words
     let at = binding.index
@@ -231,7 +308,10 @@ priv fn declaration_info(b: Buffer, unit: UnitIndex, id: DeclId) -> HoverInfo {
     let text = b.slice(start, std.num.min(end, start + 360)).trim().replace("\n", " ")
     while text.contains("  ") { text = text.replace("  ", " ") }
     let name = std.path.file_name(b.path) ?? b.path.clone()
-    let docs = if kind == "parameter" || kind == "type parameter" { "" } else { hover_docs(b, line[0]) }
+    let docs = if (kind == "parameter" || kind == "type parameter") && words[at-1].row == words[at].row {
+        ""
+    } else { hover_docs(b, line[0]) }
+    if docs.is_empty() { docs = declaration_docs(unit, id.slot, text, b.path, instance) }
     let label = match kind {
         "fn" => "function"
         "const" => "constant"
@@ -277,7 +357,7 @@ priv fn builtin_info(word: str) -> HoverInfo {
 // The packaged index has one tab-separated record per key, ordered by
 // ASCII spelling. Locate the line by byte offsets without parsing the
 // thousands of other signatures or constructing a per-symbol object graph.
-priv fn SymbolHover.ensure_library(mut h: SymbolHover) needs { std.sys.Fs } {
+fn SymbolHover.ensure_library(mut h: SymbolHover) needs { std.sys.Fs } {
     if h.library_path.is_empty() || !h.library.is_empty() { return }
     let path = std.mem.replace(mut h.library_path, "")
     let data = std.sys.Fs.read_regular_bounded_nofollow(path, 8_000_000) ?? return
@@ -297,8 +377,24 @@ priv fn library_entry(data: str, key: str) -> HoverInfo {
         if j == key.len() && start + j < end && data.byte(start + j) == 9 {
             let record = data[start+j+1..end].clone()
             let fields = record.split("\t")
-            if fields.len() != 3 { break }
-            return HoverInfo { signature: fields[0].clone(), docs: fields[1].clone(), origin: fields[2].clone() }
+            if fields.len() < 3 { break }
+            let parts = fields[2].split("·")
+            let kind = if parts.len() > 1 { parts[0].trim().clone() } else if fields[2].contains("/") { "" } else { fields[2].clone() }
+            let result = if fields.len() > 3 { fields[3].clone() } else { "" }
+            let docs = fields[1].clone()
+            if docs.is_empty() && (kind == "function" || kind == "method") {
+                docs = call_docs(fields[0], result, key.starts_with("#"))
+            }
+            if docs.is_empty() && parts.len() > 1 {
+                let path = parts[1].trim()
+                let stop = path.rfind(":") ?? path.len()
+                docs = "Declared in ${path[..stop]}."
+            }
+            return HoverInfo {
+                signature: fields[0].clone(), docs: move docs, origin: fields[2].clone(), kind: move kind,
+                result: move result,
+                options: if fields.len() > 4 { fields[4].clone() } else { "" }
+            }
         }
         if start + j == end || (j < key.len() && data.byte(start+j) < key.byte(j)) { low = end + 1 }
         else { high = start }
@@ -323,48 +419,162 @@ priv struct HoverOwner {
     declaration: Option<DeclId> = .None
 }
 
-priv fn owner_at(index: [UnitIndex], file: u64, at: u64, element: bool) -> HoverOwner {
-    let words = index[file].words
-    let i = at
-    while i + 1 < words.len() && (words[i].word == "view" || words[i].word == "mut" || words[i].word == "move") { i += 1 }
-    if i == 0 || i + 1 >= words.len() { return HoverOwner {} }
-    if element {
-        if words[i].word == "[" { i += 1 }
-        else {
-            if words[i].word == "std" && words[i+1].word == "." { i += 2 }
-            if i + 2 >= words.len() || words[i].word != "Vec" || words[i+1].word != "<" { return HoverOwner {} }
-            i += 2
-        }
-    }
-    while i + 2 < words.len() && words[i+1].word == "." && spelling(words[i+2].word) { i += 2 }
-    if i + 1 >= words.len() || !spelling(words[i].word) { return HoverOwner {} }
-    let id = resolve_name(index, file, i)
-    if id is .Some(d) {
-        let kind = index[d.file].names[d.slot].kind
-        if kind != "struct" && kind != "enum" && kind != "service" && kind != "trait" && kind != "type" {
-            return HoverOwner {}
-        }
-    }
-    HoverOwner { name: words[i].word.clone(), declaration: id }
+// Names retain arguments for chaining and substitution, for example
+// Pair<Planet, Vec<u64>>. Only lookup of a declaration uses the bare type.
+priv fn base_type(text: str) -> str {
+    let end = text.find("<") ?? text.len()
+    text[..end].trim().clone()
 }
 
-// The return type can be followed by needs, fails and contract clauses.
-priv fn result_owner(index: [UnitIndex], id: DeclId, element: bool) -> HoverOwner {
+priv fn type_arguments(text: str) -> Vec<str> {
+    let args: Vec<str> = []
+    let open = text.find("<") ?? return args
+    let start = open + 1
+    let depth = 1u32
+    for i in start..text.len() {
+        let c = text.byte(i)
+        if c == '(' || c == '<' || c == '[' { depth += 1 }
+        else if c == ')' || c == ']' || (c == '>' && text.byte(i-1) != '-') { depth -= 1 }
+        if depth == 0 || (depth == 1 && c == ',') {
+            args.push(text[start..i].trim().clone())
+            if depth == 0 { break }
+            start = i + 1
+        }
+    }
+    move args
+}
+
+priv fn generic_end(words: [Lexeme], open: u64) -> u64 {
+    if open >= words.len() || words[open].word != "<" { return open }
+    let depth = 1u32
+    let i = open + 1
+    while i + 1 < words.len() && i - open < 512 {
+        let w = words[i].word
+        if w == "{" || w == "}" { break }
+        if w == "<" { depth += 1 }
+        if w == ">" { depth -= 1 }
+        if w == ">>" { depth -= std.num.min(depth, 2u32) }
+        if depth == 0 { return i + 1 }
+        i = std.num.max(i, words[i].close) + 1
+    }
+    open
+}
+
+priv fn typed_name(words: [Lexeme], start: u64) -> str {
+    let i = start
+    while i + 1 < words.len() && (words[i].word == "view" || words[i].word == "move" || words[i].word == "mut") { i += 1 }
+    if i == 0 || i + 1 >= words.len() { return "" }
+    let end = i + 1
+    if words[i].word == "[" && words[i].close > i {
+        end = words[i].close + 1
+    } else {
+        if !spelling(words[i].word) { return "" }
+        while end + 1 < words.len() && words[end].word == "." && spelling(words[end+1].word) { end += 2 }
+        end = generic_end(words, end)
+    }
+    if end - i > 512 { return "" }
+    let text = ""
+    for k in i..end {
+        text.push(words[k].word)
+        if words[k].word == "," || words[k].word == ";" { text.push(" ") }
+        if text.len() > 1024 { return "" }
+    }
+    text
+}
+
+priv fn type_owner(index: [UnitIndex], file: u64, text: str) -> HoverOwner {
+    let base = base_type(text)
+    let owner = HoverOwner { name: text.clone() }
+    if base.is_empty() || base.starts_with("[") { return move owner }
+    let cut = base.rfind(".") ?? base.len()
+    let name = if cut < base.len() { base[cut+1..] } else { base }
+    let space = if cut < base.len() { base[..cut] } else { index[file].space }
+    for f in 0..index.len() {
+        let unit = index[f]
+        if unit.space != space { continue }
+        for j in 0..unit.names.len() {
+            let item = unit.names[j]
+            if item.first != 0 || (item.hidden && f != file) || unit.words[item.index].word != name { continue }
+            let kind = item.kind
+            if kind != "struct" && kind != "enum" && kind != "trait" && kind != "service" && kind != "type" { continue }
+            if owner.declaration is .Some { owner.declaration = .None; return move owner }
+            owner.declaration = .Some(DeclId { file: f, slot: j })
+        }
+    }
+    move owner
+}
+
+priv fn element_owner(index: [UnitIndex], file: u64, text: str) -> HoverOwner {
+    if text.starts_with("[") && text.ends_with("]") {
+        let end = text.find(";") ?? text.len() - 1
+        return type_owner(index, file, text[1..end].trim())
+    }
+    let base = base_type(text)
+    if base == "Vec" || base == "std.Vec" {
+        let args = type_arguments(text)
+        if !args.is_empty() { return type_owner(index, file, args[0]) }
+    }
+    HoverOwner {}
+}
+
+priv fn formal_types(unit: UnitIndex, slot: u64) -> Vec<str> {
+    let names: Vec<str> = []
+    let words = unit.words
+    let open = unit.names[slot].index + 1
+    let end = generic_end(words, open)
+    if end == open { return names }
+    let depth = 0u32
+    for i in open+1..end-1 {
+        let w = words[i].word
+        if depth == 0 && (i == open + 1 || words[i-1].word == ",") && spelling(w) { names.push(w.clone()) }
+        if w == "<" { depth += 1 }
+        if w == ">" && depth > 0 { depth -= 1 }
+        if w == ">>" { depth -= std.num.min(depth, 2u32) }
+    }
+    move names
+}
+
+// Substitute whole type names only. A parameter T must not alter Tree<T>.
+// Cap expansion to avoid exponential growth from nested wrapper functions.
+priv fn instantiate(text: str, names: [str], args: [str]) -> str {
+    if names.is_empty() || args.is_empty() { return text.clone() }
+    let result = ""
+    let i = 0u64
+    let start = 0u64
+    while i < text.len() {
+        if !spelling_start(text.byte(i)) { i += 1; continue }
+        let a = i
+        while i < text.len() && (text.byte(i) == '_' || std.text.is_ascii_alnum(text.byte(i))) { i += 1 }
+        for j in 0..std.num.min(names.len(), args.len()) {
+            if names[j] != text[a..i] { continue }
+            result.push(text[start..a])
+            result.push(args[j])
+            start = i
+            if result.len() > 1024 { return text.clone() }
+            break
+        }
+    }
+    result.push(text[start..])
+    result
+}
+
+priv fn member_type(unit: UnitIndex, owner: DeclId, member: u64, actual: str) -> str {
+    let typ = typed_name(unit.words, member + 2)
+    if !actual.contains("<") { return typ }
+    instantiate(typ, formal_types(unit, owner.slot), type_arguments(actual))
+}
+
+priv fn result_type(index: [UnitIndex], id: DeclId, args: [str]) -> str {
     let unit = index[id.file]
     let words = unit.words
-    let i = unit.names[id.slot].index + 1
-    while i + 1 < words.len() && words[i].word != "(" {
-        if words[i].word == "{" || words[i].word == "fn" { return HoverOwner {} }
-        i += 1
-    }
-    if i >= words.len() || words[i].close == 0 { return HoverOwner {} }
+    let i = generic_end(words, unit.names[id.slot].index + 1)
+    if i >= words.len() || words[i].word != "(" || words[i].close == 0 { return "" }
     i = words[i].close + 1
-    if i + 1 >= words.len() || words[i].word != "->" { return HoverOwner {} }
-    owner_at(index, id.file, i+1, element)
+    if i + 1 >= words.len() || words[i].word != "->" { return "" }
+    instantiate(typed_name(words, i+1), formal_types(unit, id.slot), args)
 }
 
-priv fn member_token(index: [UnitIndex], owner: DeclId, label: str) -> u64 {
-    let unit = index[owner.file]
+priv fn member_token(unit: UnitIndex, owner: DeclId, label: str) -> u64 {
     let binding = unit.names[owner.slot]
     if binding.kind != "struct" && binding.kind != "enum" { return 0 }
     let words = unit.words
@@ -437,56 +647,176 @@ priv fn hover_binding(index: [UnitIndex], file: u64, at: u64) -> Option<DeclId> 
     resolve_name(index, file, at)
 }
 
-// Follow an explicit type, a struct literal, a call, a short chain of
-// aliases or a loop/index into a collection. Never execute expressions.
-priv fn receiver_type(index: [UnitIndex], file: u64, receiver: u64, depth: u32 = 0, element: bool = false) -> HoverOwner {
+// Walk a chain of postfix expressions without swallowing the next statement
+// or inferring the type of either operand as the result of an operator.
+priv fn expression_end(words: [Lexeme], at: u64) -> u64 {
+    let i = at
+    if i == 0 || i + 1 >= words.len() { return 0 }
+    while i + 2 < words.len() && i - at < 512 {
+        let next = words[i+1].word
+        if next == "." && spelling(words[i+2].word) { i += 2; continue }
+        if words[i+1].row != words[i].row { break }
+        if (next == "(" || next == "[") && words[i+1].close > i+1 { i = words[i+1].close; continue }
+        if next == "<" {
+            let end = generic_end(words, i+1)
+            if end > i+1 { i = end-1; continue }
+        }
+        break
+    }
+    i
+}
+
+// Read the actual formal names from the catalogue. Different methods on
+// Result use X or E, and collections may have more than one type argument.
+priv fn library_result(item: HoverInfo, args: [str]) -> str {
+    let end = item.signature.find("(") ?? item.signature.len()
+    let formals = type_arguments(item.signature[..end])
+    let names: Vec<str> = []
+    for field in formals {
+        let stop = field.find(":") ?? field.len()
+        names.push(field[..stop].trim().clone())
+    }
+    instantiate(item.result, names, args)
+}
+
+priv fn library_method(library: str, actual: str, label: str) -> HoverInfo {
+    let base = base_type(actual)
+    let name = base.clone()
+    let i = base.rfind(".") ?? base.len()
+    if !base.starts_with("web.") && i < base.len() { name = base[i+1..].clone() }
+    if name == "Option" && (label == "Some" || label == "None") { return library_entry(library, "std.Option.$label") }
+    let item = library_entry(library, "#$name.$label")
+    if item.signature.is_empty() || !actual.contains("<") { return move item }
+    let args = type_arguments(actual)
+    if !args.is_empty() && !(args[0].len() == 1 && args[0].byte(0) >= 'A' && args[0].byte(0) <= 'Z') &&
+        (name == "Vec" || name == "Map" || name == "Set") {
+        // Specialisations such as Vec<u8>.push_byte don't apply to Vec<str>.
+        let parameters = item.signature[..item.signature.find(")") ?? item.signature.len()]
+        for expected in ["u8", "u64", "str"] {
+            if args[0] != expected && (parameters.contains("$name<$expected>") ||
+                parameters.contains("$name<$expected,")) { return HoverInfo {} }
+        }
+    }
+    if !item.result.is_empty() { item.result = library_result(item, args) }
+    move item
+}
+
+priv fn member_path(words: [Lexeme], at: u64) -> str {
+    let start = at
+    while start > 2 && words[start-1].word == "." && spelling(words[start-2].word) { start -= 2 }
+    let path = ""
+    for i in start..at+1 { path.push(words[i].word) }
+    path
+}
+
+priv fn library_owner(index: [UnitIndex], file: u64, item: HoverInfo) -> HoverOwner {
+    let text = item.result
+    if text.starts_with("view ") || text.starts_with("move ") { return type_owner(index, file, text[5..].clone()) }
+    type_owner(index, file, text)
+}
+
+priv fn generic_call(index: [UnitIndex], file: u64, at: u64, library: str, depth: u32, id: DeclId) -> HoverOwner {
     let words = index[file].words
-    if receiver == 0 || receiver + 1 >= words.len() || depth >= 7 { return HoverOwner {} }
-    let name = name_before_args(words, receiver)
-    if name != receiver { return receiver_type(index, file, name, depth+1, element) }
+    let args = type_arguments(typed_name(words, at))
+    // Infer T for a single-argument wrapper f<T>(value: T) -> Wrapper<T>.
+    let unit = index[id.file]
+    let params = formal_types(unit, id.slot)
+    if args.is_empty() && params.len() == 1 && words[at+1].word == "(" {
+        let open = generic_end(unit.words, unit.names[id.slot].index + 1)
+        let close = unit.words[open].close
+        if close >= open + 4 && close <= open + 5 && unit.words[close-1].word == params[0] &&
+            unit.words[close-2].word == ":" {
+            let end = expression_end(words, at+2)
+            if end > at+1 && words[at+1].close == end+1 {
+                let actual = receiver_type(index, file, end, library, depth+1)
+                if !actual.name.is_empty() { args.push(actual.name.clone()) }
+            }
+        }
+    }
+    let name = result_type(index, id, args)
+    type_owner(index, id.file, name)
+}
+
+// Follow typed locals, generic calls, chained fields, indexing, user methods
+// and standard library results. Depth bounds work for recursive aliases.
+priv fn receiver_type(index: [UnitIndex], file: u64, receiver: u64, library: str, depth: u32 = 0) -> HoverOwner {
+    let words = index[file].words
+    if receiver == 0 || receiver + 1 >= words.len() || depth >= 16 { return HoverOwner {} }
     let word = words[receiver].word
     if word.is_empty() { return HoverOwner { name: "str" } }
     if word == "true" || word == "false" { return HoverOwner { name: "bool" } }
-    if word == ")" || word == "]" {
+    if word == ")" || word == "]" || word == "}" {
         let i = receiver
         while i > 1 && receiver - i < 2048 {
             i -= 1
-            if words[i].close == receiver { return receiver_type(index, file, i-1, depth+1, word == "]" || element) }
+            if words[i].close != receiver { continue }
+            let value = receiver_type(index, file, i-1, library, depth+1)
+            if word == "]" { return element_owner(index, file, value.name) }
+            return move value
         }
         return HoverOwner {}
     }
+    let at = name_before_args(words, receiver)
+    if at != receiver { return receiver_type(index, file, at, library, depth+1) }
     if hover_binding(index, file, receiver) is .Some(id) {
         let unit = index[id.file]
         let declaration = unit.names[id.slot]
-        let at = declaration.index
-        if declaration.kind == "fn" || declaration.kind == "method" { return result_owner(index, id, element) }
+        let name = declaration.index
+        if declaration.kind == "fn" || declaration.kind == "method" { return generic_call(index, file, at, library, depth, id) }
         if declaration.kind == "struct" || declaration.kind == "enum" || declaration.kind == "service" {
-            return HoverOwner { name: word.clone(), declaration: .Some(id) }
+            return HoverOwner { name: if words[at+1].word == "<" { typed_name(words, at) } else { word.clone() }, declaration: .Some(id) }
         }
-        if at + 2 >= unit.words.len() { return HoverOwner {} }
-        let sep = unit.words[at+1].word
-        if sep == ":" { return owner_at(index, id.file, at+2, element) }
+        if name + 2 >= unit.words.len() { return HoverOwner {} }
+        let sep = unit.words[name+1].word
+        if sep == ":" { return type_owner(index, id.file, typed_name(unit.words, name+2)) }
         if sep != "=" && sep != "in" { return HoverOwner {} }
-        let i = at + 2
+        let i = name+2
         if unit.words[i].word == "move" || unit.words[i].word == "view" { i += 1 }
-        while i + 2 < unit.words.len() && unit.words[i+1].word == "." && spelling(unit.words[i+2].word) { i += 2 }
-        let after = i+1
-        if after < unit.words.len() && unit.words[after].word == "(" && unit.words[after].close > after {
-            after = unit.words[after].close + 1
-        }
-        let indexed = after < unit.words.len() && unit.words[after].word == "[" && unit.words[after].row == unit.words[i].row
-        return receiver_type(index, id.file, i, depth+1, element || sep == "in" || indexed)
+        let result = receiver_type(index, id.file, expression_end(unit.words, i), library, depth+1)
+        if sep == "in" { return element_owner(index, id.file, result.name) }
+        return move result
     }
     if receiver > 2 && words[receiver-1].word == "." {
-        let parent = receiver_type(index, file, receiver-2, depth+1)
+        let parent = receiver_type(index, file, receiver-2, library, depth+1)
         if parent.declaration is .Some(owner) {
-            let member = member_token(index, owner, word)
-            if member != 0 { return owner_at(index, owner.file, member+2, element) }
-            if project_method(index, file, owner, word) is .Some(method) { return result_owner(index, method, element) }
+            let member = member_token(index[owner.file], owner, word)
+            if member != 0 { return type_owner(index, owner.file, member_type(index[owner.file], owner, member, parent.name)) }
+            if project_method(index, file, owner, word) is .Some(method) {
+                let args = type_arguments(parent.name)
+                return type_owner(index, method.file, result_type(index, method, args))
+            }
         }
-        if word == "new" && !element { return move parent }
+        if word == "new" && !parent.name.is_empty() {
+            let suffix = typed_name(words, receiver)
+            if suffix.starts_with("new<") { return type_owner(index, file, "${base_type(parent.name)}${suffix[3..]}") }
+            return move parent
+        }
+        if !parent.name.is_empty() {
+            let item = library_method(library, parent.name, word)
+            if !item.result.is_empty() { return library_owner(index, file, item) }
+        }
     }
-    if spelling(word) && word.byte(0) >= 'A' && word.byte(0) <= 'Z' { return HoverOwner { name: word.clone() } }
+    if spelling(word) {
+        let path = member_path(words, receiver)
+        if word == "Some" && words[at+1].word == "(" && (path == "Some" || path == "Option.Some" || path == "std.Option.Some") {
+            let end = expression_end(words, at+2)
+            if end > at+1 && words[at+1].close == end+1 {
+                let actual = receiver_type(index, file, end, library, depth+1)
+                if !actual.name.is_empty() { return HoverOwner { name: "Option<${actual.name}>" } }
+            }
+            return HoverOwner { name: "Option" }
+        }
+        let item = library_info(library, path)
+        if !item.result.is_empty() {
+            if words[at+1].word == "<" { item.result = library_result(item, type_arguments(typed_name(words, at))) }
+            return library_owner(index, file, item)
+        }
+        if word.byte(0) >= 'A' && word.byte(0) <= 'Z' {
+            let typ = if words[at+1].word == "<" { typed_name(words, at) } else { word.clone() }
+            if path.starts_with("web.") { return HoverOwner { name: "${path[..path.len()-word.len()]}$typ" } }
+            return HoverOwner { name: typ }
+        }
+    }
     if word.byte(0) >= '0' && word.byte(0) <= '9' {
         for kind in ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64"] {
             if word.ends_with(kind) { return HoverOwner { name: kind.clone() } }
@@ -495,7 +825,7 @@ priv fn receiver_type(index: [UnitIndex], file: u64, receiver: u64, depth: u32 =
     HoverOwner {}
 }
 
-priv fn variable_info(b: Buffer, index: [UnitIndex], id: DeclId) -> HoverInfo {
+priv fn variable_info(b: Buffer, index: [UnitIndex], id: DeclId, library: str) -> HoverInfo {
     let unit = index[id.file]
     let binding = unit.names[id.slot]
     let at = binding.index
@@ -512,7 +842,7 @@ priv fn variable_info(b: Buffer, index: [UnitIndex], id: DeclId) -> HoverInfo {
         let end = std.num.min(words[next].pos, std.num.min(line[2], words[at+1].pos + 180))
         signature.push(b.slice(words[at+1].pos, end).trim())
     } else {
-        let owner = receiver_type(index, id.file, at)
+        let owner = receiver_type(index, id.file, at, library)
         if !owner.name.is_empty() { signature.push(": ${owner.name}") }
     }
     if docs.is_empty() && (words[next].word == "=" || words[next].word == "in") {
@@ -529,22 +859,30 @@ priv fn variable_info(b: Buffer, index: [UnitIndex], id: DeclId) -> HoverInfo {
             docs = if binding.kind == "for" { "Current element of $value." } else { "Initial value: $value" }
         }
     }
+    if docs.is_empty() { docs = "Local binding." }
     HoverInfo {
         signature: move signature, docs: move docs, origin: "variable   ·   $name:${line[0]}   ·   F12",
         kind: "variable", target: .Some(Location { file: id.file, pos: words[at].pos })
     }
 }
 
-priv fn member_info(files: [Buffer], index: [UnitIndex], owner: DeclId, member: u64) -> HoverInfo {
-    let unit = index[owner.file]
+priv fn member_info(files: [Buffer], unit: UnitIndex, owner: DeclId, member: u64, receiver: str = "") -> HoverInfo {
     let binding = unit.names[owner.slot]
     let words = unit.words
     let b = files[owner.file]
     let line = b.line(words[member].pos, false)
     let end = signature_end(words, member, line[2])
     let signature = b.slice(words[member].pos, std.num.min(end, words[member].pos + 360)).trim()
+    if binding.kind == "struct" && receiver.contains("<") {
+        let actual = member_type(unit, owner, member, receiver)
+        if !actual.is_empty() { signature = "${words[member].word}: $actual" }
+    }
     let name = std.path.file_name(b.path) ?? b.path.clone()
     let docs = if words[member-1].row == words[member].row { "" } else { hover_docs(b, line[0]) }
+    if docs.is_empty() {
+        let relation = if binding.kind == "enum" { "Variant" } else { "Field" }
+        docs = "$relation of ${words[binding.index].word}."
+    }
     HoverInfo {
         signature: signature.clone(), docs: move docs,
         origin: "${words[binding.index].word}   ·   $name:${line[0]}",
@@ -553,19 +891,49 @@ priv fn member_info(files: [Buffer], index: [UnitIndex], owner: DeclId, member: 
     }
 }
 
+// Named option labels in web calls are fields of the trailing defaulted
+// argument, not local variables. Use the same metadata as webCatalogue().
+priv fn web_option(index: [UnitIndex], file: u64, at: u64, library: str) -> HoverInfo {
+    let words = index[file].words
+    if words[at+1].word != ":" || (words[at-1].word != "(" && words[at-1].word != "{" && words[at-1].word != ",") {
+        return HoverInfo {}
+    }
+    let i = at
+    while i > 2 && at - i < 1024 {
+        i -= 1
+        if words[i].word != "{" && words[i].word != "(" { continue }
+        if words[i].close != 0 && words[i].close < at { continue }
+        let name = name_before_args(words, i-1)
+        if !spelling(words[name].word) { break }
+        let path = member_path(words, name)
+        let option = path.clone()
+        if words[i].word == "(" {
+            let item = library_entry(library, path)
+            if item.options.is_empty() && name > 2 && words[name-1].word == "." {
+                let parent = receiver_type(index, file, name-2, library)
+                item = library_method(library, parent.name, words[name].word)
+            }
+            option = item.options.clone()
+        }
+        if option.starts_with("web.") { return library_entry(library, "#$option.${words[at].word}") }
+        break
+    }
+    HoverInfo {}
+}
+
 priv fn field_info(files: [Buffer], index: [UnitIndex], file: u64, at: u64, library: str) -> HoverInfo {
     let words = index[file].words
     let label = words[at].word
     if words[at-1].word == "." {
-        let receiver = receiver_type(index, file, at-2)
+        let receiver = receiver_type(index, file, at-2, library)
         if receiver.declaration is .Some(owner) {
-            let member = member_token(index, owner, label)
-            if member != 0 { return member_info(files, index, owner, member) }
+            let member = member_token(index[owner.file], owner, label)
+            if member != 0 { return member_info(files, index[owner.file], owner, member, receiver.name) }
             if project_method(index, file, owner, label) is .Some(method) {
-                return declaration_info(files[method.file], index[method.file], method)
+                return declaration_info(files[method.file], index[method.file], method, words[at-2].word != base_type(receiver.name))
             }
         } else if !receiver.name.is_empty() {
-            let item = library_entry(library, "#${receiver.name}.$label")
+            let item = library_method(library, receiver.name, label)
             if !item.signature.is_empty() { return move item }
         }
         if at <= 2 || !spelling(words[at-2].word) || words[at-2].row != words[at].row {
@@ -578,17 +946,25 @@ priv fn field_info(files: [Buffer], index: [UnitIndex], file: u64, at: u64, libr
                     let d = index[f].names[j]
                     if d.kind != "enum" || (d.hidden && f != file) { continue }
                     let owner = DeclId { file: f, slot: j }
-                    let member = member_token(index, owner, label)
+                    let member = member_token(index[owner.file], owner, label)
                     if member == 0 { continue }
                     if choice is .Some { return HoverInfo {} }
                     choice = .Some(owner)
                     token = member
                 }
             }
-            if choice is .Some(owner) { return member_info(files, index, owner, token) }
+            if choice is .Some(owner) { return member_info(files, index[owner.file], owner, token) }
+            if label == "Some" || label == "None" {
+                let option = library_entry(library, "std.Option.$label")
+                if !option.signature.is_empty() { return move option }
+            }
             return library_info(library, label)
         }
     } else {
+        if words[at+1].word == ":" && !library.is_empty() {
+            let option = web_option(index, file, at, library)
+            if !option.signature.is_empty() { return move option }
+        }
         // Find the nearest enclosing literal or declaration, skipping nested
         // initialisers. This also covers shorthand fields and enum cases.
         let i = at
@@ -598,10 +974,10 @@ priv fn field_info(files: [Buffer], index: [UnitIndex], file: u64, at: u64, libr
             if i < 2 { break }
             let .Some(owner) = resolve_name(index, file, name_before_args(words, i-1)) else { break }
             let decl = index[owner.file].names[owner.slot]
-            let member = member_token(index, owner, label)
+            let member = member_token(index[owner.file], owner, label)
             if member != 0 && ((owner.file == file && member == at) ||
                 (decl.kind == "struct" && (words[at+1].word == ":" || words[at+1].word == "," || words[at+1].word == "}"))) {
-                return member_info(files, index, owner, member)
+                return member_info(files, index[owner.file], owner, member)
             }
             break
         }
@@ -609,8 +985,7 @@ priv fn field_info(files: [Buffer], index: [UnitIndex], file: u64, at: u64, libr
     HoverInfo {}
 }
 
-fn hover_info(files: [Buffer], index: [UnitIndex], file: u64, pos: u32, library: str) -> HoverInfo {
-    let words = index[file].words
+priv fn hover_token(words: [Lexeme], pos: u32) -> u64 {
     // A word in a comment or literal has no identifier token.
     let lo = 1u64
     let hi = words.len()
@@ -618,7 +993,14 @@ fn hover_info(files: [Buffer], index: [UnitIndex], file: u64, pos: u32, library:
         let mid = lo + (hi - lo) / 2
         if words[mid].pos < pos { lo = mid + 1 } else { hi = mid }
     }
-    if lo + 1 >= words.len() || words[lo].pos != pos { return HoverInfo {} }
+    if lo + 1 >= words.len() || words[lo].pos != pos { return 0 }
+    lo
+}
+
+fn hover_info(files: [Buffer], index: [UnitIndex], file: u64, pos: u32, library: str) -> HoverInfo {
+    let words = index[file].words
+    let lo = hover_token(words, pos)
+    if lo == 0 { return HoverInfo {} }
     let token = words[lo].word
     if token.starts_with("@") || token == "_" { return library_info(library, token) }
     if !spelling(token) { return HoverInfo {} }
@@ -635,15 +1017,12 @@ fn hover_info(files: [Buffer], index: [UnitIndex], file: u64, pos: u32, library:
     }
     if hover_binding(index, file, lo) is .Some(id) {
         let kind = index[id.file].names[id.slot].kind
-        if kind == "let" || kind == "for" { return variable_info(files[id.file], index, id) }
+        if kind == "let" || kind == "for" { return variable_info(files[id.file], index, id, library) }
         return declaration_info(files[id.file], index[id.file], id)
     }
     let field = field_info(files, index, file, lo, library)
     if !field.signature.is_empty() { return move field }
-    let start = lo
-    while start > 2 && words[start - 1].word == "." && spelling(words[start - 2].word) { start -= 2 }
-    let word = ""
-    for i in start..lo+1 { word.push(words[i].word) }
+    let word = member_path(words, lo)
     if words[lo+1].word == "." {
         let space = HoverInfo {}
         for f in 0..index.len() {
@@ -661,6 +1040,48 @@ fn hover_info(files: [Buffer], index: [UnitIndex], file: u64, pos: u32, library:
     library_info(library, word)
 }
 
+// A missing closing brace is normal during typing and when a window ends
+// in the middle of a body. Scope locals to the end of the available source.
+// Keep the stricter navigation and rename index unchanged.
+priv fn hover_slice(b: Buffer, first: u32, limit: u32) -> UnitIndex {
+    let unit = read_symbol_slice(b, first, limit)
+    if !unit.complete {
+        let changed = false
+        let end = unit.words.len() - 1
+        for i in 1..end {
+            if unit.words[i].word == "{" && unit.words[i].close == 0 {
+                unit.words[i].close = end
+                changed = true
+            }
+        }
+        if changed {
+            unit.patterns.clear()
+            unit.names = declarations(unit.words, mut unit.patterns)
+        }
+    }
+    // Function parameters are already indexed. Type declarations also
+    // introduce generics scoped to their bodies, e.g. Pair<A, B>.
+    let count = unit.names.len()
+    for j in 0..count {
+        let d = unit.names[j]
+        if d.kind != "struct" && d.kind != "enum" && d.kind != "trait" { continue }
+        let open = d.index + 1
+        let end = generic_end(unit.words, open)
+        if end == open { continue }
+        let body = body_start(unit.words, end)
+        if body == 0 { continue }
+        let names = formal_types(unit, j)
+        let next = 0u64
+        for i in open+1..end-1 {
+            if next == names.len() { break }
+            if unit.words[i].word != names[next] { continue }
+            unit.names.push(Binding { index: i, kind: "type parameter", first: i, limit: unit.words[body].close })
+            next += 1
+        }
+    }
+    move unit
+}
+
 // Large files only pay to lex the neighbourhood of a hovered symbol.
 // Reuse that window on subsequent moves. Never begin a scan mid-line.
 priv fn large_hover_window(b: Buffer, pos: u32) -> UnitIndex {
@@ -675,13 +1096,73 @@ priv fn large_hover_window(b: Buffer, pos: u32) -> UnitIndex {
         let line = b.line(limit, false)
         if line[1] > pos { limit = line[1] }
     }
-    let window = read_symbol_slice(b, first, limit)
+    let window = hover_slice(b, first, limit)
     if first > 0 {
         // Preserve cross-file lookup for the enclosing project namespace.
         let header = read_symbol_slice(b, 0, std.num.min(first, 2048u32))
         window.space = header.space.clone()
     }
     move window
+}
+
+// A declaration can be far outside the cached window. On a miss use the
+// editor's whole-word search to locate likely declaration lines, then let
+// the lexer verify the binding. Keep the active window and caret unchanged.
+priv fn distant_info(files: [Buffer], index: [UnitIndex], file: u64, pos: u32, library: str) -> HoverInfo {
+    let words = index[file].words
+    let at = hover_token(words, pos)
+    if at == 0 || !spelling(words[at].word) { return HoverInfo {} }
+    let label = words[at].word
+    let space = index[file].space.clone()
+    let name = label.clone()
+    let actual = ""
+    if words[at-1].word == "." {
+        if at <= 2 { return HoverInfo {} }
+        let receiver = receiver_type(index, file, at-2, library)
+        if receiver.name.is_empty() { space = member_path(words, at-2) }
+        else {
+            actual = receiver.name.clone()
+            name = base_type(actual)
+            let dot = name.rfind(".") ?? name.len()
+            if dot < name.len() { space = name[..dot].clone(); name = name[dot+1..].clone() }
+        }
+    }
+    if !spelling(name) || name.len() > 256 { return HoverInfo {} }
+    let needle = std.utf16.utf8_to_utf16(name)
+    let budget = 1_500_000u32
+    for step in 0..files.len() {
+        let f = (file + step) % files.len()
+        let b = files[f]
+        if b.meta[0] <= 262_144 || b.meta[0] > budget || !symbol_source(b) { continue }
+        budget -= b.meta[0]
+        let cursor = 0u32
+        for _ in 0..48 {
+            let hit = editor.find(b.handle, needle, cursor, false, false, true)
+            if hit < 0 { break }
+            let start = hit.to_u32()
+            cursor = start + needle.len().to_u32()
+            let line = b.line(start, false)
+            if start - line[1] > 80 { continue }
+            let prefix = b.slice(line[1], start).trim()
+            if prefix.starts_with("priv ") || prefix.starts_with("pub ") {
+                prefix = prefix[if prefix.starts_with("pub ") { 4u64 } else { 5u64 }..].trim().clone()
+            }
+            if !declaration_kind(prefix) { continue }
+            let unit = large_hover_window(b, start)
+            if unit.space != space { break }
+            for j in 0..unit.names.len() {
+                let d = unit.names[j]
+                if d.first != 0 || (f != file && d.hidden) || d.kind == "method" || unit.words[d.index].pos != start { continue }
+                let id = DeclId { file: f, slot: j }
+                if actual.is_empty() { return declaration_info(b, unit, id) }
+                let member = member_token(unit, id, label)
+                if member != 0 { return member_info(files, unit, id, member, actual) }
+                return HoverInfo {}
+            }
+            break
+        }
+    }
+    HoverInfo {}
 }
 
 fn State.resolve_hover(mut s: State) needs { std.sys.Fs } {
@@ -691,6 +1172,22 @@ fn State.resolve_hover(mut s: State) needs { std.sys.Fs } {
         s.hide_hover()
         return
     }
+    s.hover.info = s.symbol_info(s.hover.start, true)
+}
+
+// A cold Ctrl+click and F12 resolve the same receivers and distant declarations
+// as a settled hover. Only pointer lookups yield partway through indexing.
+fn State.definition_info(mut s: State, pos: u32) -> HoverInfo needs { std.sys.Fs } {
+    let b = s.files[s.active]
+    if !symbol_source(b) || pos > b.meta[0] { return HoverInfo {} }
+    let at = pos
+    if (at == b.meta[0] || !hover_identifier(b, at)) && at > 0 { at -= 1 }
+    if at == b.meta[0] || !hover_identifier(b,at) { return HoverInfo {} }
+    let start = symbol_range(b,at).0
+    s.symbol_info(start, false)
+}
+
+priv fn State.symbol_info(mut s: State, start: u32, yield_frame: bool) -> HoverInfo needs { std.sys.Fs } {
     if s.hover.count != s.files.len() || s.hover.revision != s.change_rev {
         s.hover.index.clear()
         s.hover.revision = s.change_rev
@@ -704,10 +1201,10 @@ fn State.resolve_hover(mut s: State) needs { std.sys.Fs } {
         let i = s.hover.index.len()
         let b = s.files[i]
         if b.meta[0] > 262_144 { s.hover.index.push(UnitIndex {}) }
-        else { s.hover.index.push(read_symbols(b)) }
-        if i + 1 < s.files.len() && std.perf.now_ns() >= deadline {
+        else { s.hover.index.push(hover_slice(b, 0, b.meta[0])) }
+        if yield_frame && i + 1 < s.files.len() && std.perf.now_ns() >= deadline {
             s.hover.due = std.perf.now_ns()
-            return
+            return HoverInfo {}
         }
     }
     // A project over the eager-loading budget may have acquired a newly
@@ -715,12 +1212,19 @@ fn State.resolve_hover(mut s: State) needs { std.sys.Fs } {
     let active = s.files[s.active]
     if active.meta[0] > 262_144 {
         let words = s.hover.index[s.active].words
-        if words.len() == 1 || s.hover.start < words[0].pos || s.hover.start >= words[words.len()-1].pos {
-            s.hover.index[s.active] = large_hover_window(active, s.hover.start)
+        if words.len() == 1 || start < words[0].pos || start >= words[words.len()-1].pos {
+            s.hover.index[s.active] = large_hover_window(active, start)
         }
     } else if s.hover.index[s.active].words.len() == 1 && symbol_source(active) {
-        s.hover.index[s.active] = read_symbols(active)
+        s.hover.index[s.active] = hover_slice(active, 0, active.meta[0])
     }
     s.hover.ensure_library()
-    s.hover.info = hover_info(s.files, s.hover.index, s.active, s.hover.start, s.hover.library)
+    let info = hover_info(s.files, s.hover.index, s.active, start, s.hover.library)
+    if info.signature.is_empty() {
+        for b in s.files {
+            if b.meta[0] <= 262_144 || !symbol_source(b) { continue }
+            return distant_info(s.files, s.hover.index, s.active, start, s.hover.library)
+        }
+    }
+    move info
 }

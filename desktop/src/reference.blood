@@ -1,0 +1,101 @@
+namespace studio
+
+// Library sources have a separate, read-only handle. They never enter a
+// project's save, build, rename, search or export lists.
+struct Reader {
+    source: Buffer = Buffer { path: "" }
+    name: str = ""
+    line: u32 = 0
+    remainder: f32 = 0.0
+}
+
+fn library_location(info: HoverInfo) -> (str, u32) {
+    let parts = info.origin.split(" · ")
+    if parts.len() != 2 { return ("", 0) }
+    let entry = parts[1]
+    let n = entry.rfind(":") ?? return ("", 0)
+    let name = entry[0..n]
+    if !(name.starts_with("std/") || name.starts_with("pkg/web/")) || !name.ends_with(".blood") ||
+        name.contains("..") || name.contains("@") || name.contains("\\") || name.contains("\0") { return ("", 0) }
+    let line = std.num.parse_u32(entry[n+1..]) ?? return ("", 0)
+    (name.clone(), line)
+}
+
+fn Reader.clear(mut r: Reader) {
+    if r.source.handle != 0 { editor.destroy(r.source.handle) }
+    r = Reader {}
+}
+
+fn State.read_library(mut s: State, name: str, line: u32) needs { std.sys.Fs } {
+    let root = std.path.parent(s.hover.library_path) ?? return
+    let path = std.path.join(std.path.join(root, "reference"), name.replace("/", "@"))
+    let source = Buffer { path: move path }
+    if !source.load() { s.status = "Source unavailable for $name"; return }
+    if line == 0 || line > source.meta[1] {
+        editor.destroy(source.handle)
+        s.status = "Source line unavailable"
+        return
+    }
+    source.top = line - std.num.min(6u32, line)
+    s.hide_hover()
+    s.reader.clear()
+    s.reader = Reader { source: move source, name: name.clone(), line }
+}
+
+fn State.reference_input(mut s: State, e: ui.InputEvent) {
+    let page = std.num.max(1u32, s.rows)
+    let last = s.reader.source.meta[1] - 1
+    let top = s.reader.source.top
+    match e.kind {
+        .Wheel { dy, precise, .. } => {
+            top = scroll_axis(top, last, dy, if precise { s.row_height } else { 24.0 }, mut s.reader.remainder)
+        }
+        .Key { key, .. } => match key {
+            .Up => top -= std.num.min(top, 1u32)
+            .Down => top = std.num.min(last, top + 1)
+            .PageUp => top -= std.num.min(top, page)
+            .PageDown => top = std.num.min(last, top + page)
+            .Home => top = 0
+            .End => top = last - std.num.min(last, page - 1)
+            .Left => { if e.mods.opt { s.reader.clear(); return } }
+            .Escape => { s.reader.clear(); return }
+            .Char { ch } => {
+                if ch == 'w' && (e.mods.opt || e.mods.ctrl || e.mods.cmd) { s.reader.clear(); return }
+            }
+            _ => {}
+        }
+        _ => {}
+    }
+    s.reader.source.top = top
+}
+
+fn reference_view(s: State, mut v: ui.View<Msg>, rows: u32) {
+    let c = s.palette()
+    let b = s.reader.source
+    let dim = label(mut v,c.dim,12.0,s.art.mono)
+    let bright = label(mut v,c.accent,13.0,s.art.mono)
+    let heading = label(mut v,c.text,14.0,s.art.mono)
+    let panel = fill(mut v,c.panel)
+    let tint = fill(mut v,c.tint)
+    let plain = fill(mut v,c.paper)
+    let back = v.style(ui.Style { hover_bg: .Some(rgb(c.hover)), color: .Some(rgb(c.text)),
+        pad: ui.Insets.xy(12.0,6.0), radius: 3.0, font: ui.Font.sized(14.0,s.art.regular) })
+    v.col("source",ui.Box { h: .Fill, style: plain }) { mut v =>
+        v.row("title",ui.Box { h: .Fixed(42.0), align: .Center, gap: 16.0, style: panel, pad: ui.Insets.xy(12.0,0.0) }) { mut v =>
+            v.button_styled("back","‹  Back",back,.Cancel)
+            v.text_box("path","${s.reader.name} · ${s.reader.line}",.Fill,.Hug,heading)
+            v.text("readonly","Read only    Esc",dim)
+        }
+        let lexer = syntax.start("blood")
+        for i in b.top..std.num.min(b.meta[1], b.top + rows + 2) {
+            let at = b.line(i,true)
+            let row = CodeRow { text: b.slice(at[1],std.num.min(at[2],at[1]+512)), marks: RowMarks { size: s.code_size, palette: c.id } }
+            syntax.lex_line(mut lexer,row.text,mut row.spans)
+            let mark = i + 1 == s.reader.line
+            v.row_ix(i.to_u64(),ui.Box { h: .Fixed(s.row_height), align: .Center, style: if mark { tint } else { plain }, pad: ui.Insets { left: 24.0 } }) { mut v =>
+                v.text_box("line","${i+1}",.Fixed(60.0),.Hug,if mark { bright } else { dim })
+                row.tokens(mut v,s.art)
+            }
+        }
+    }
+}

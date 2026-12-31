@@ -2,6 +2,7 @@ namespace studio
 
 enum Msg {
     Setting(Setting)
+    Secret(u64)
     Input(ui.InputEvent, f32)
     Pick(PickMsg)
     DragTab(u64, ui.DragEvent)
@@ -10,6 +11,8 @@ enum Msg {
     MenuHover(str)
     HoldHover
     Follow(Location)
+    Library(str, u32)
+    Usages(Location)
     MenuCommand(str)
     MenuKey(ui.KeyIn)
     Open(u64)
@@ -63,7 +66,7 @@ fn State.menu_key(mut s: State, key: ui.KeyIn, mut cmds: ui.Cmds<Msg>) {
     let index = 0u64
     for i in 0..menus.len() { if menus[i] == s.menu { index = i } }
     let count = 0u64
-    for item in palette_items() {
+    for item in menu_items(s.menu) {
         if item.menu != s.menu { continue }
         count += 1
         if key is .Enter && count == s.menu_pick { cmds.send(.MenuCommand(item.id.clone())); return }
@@ -103,6 +106,15 @@ fn State.show_panel(mut s: State, name: str) {
             if !item.shortcut.is_empty() { s.output.push("${item.shortcut}    ${item.name}\n") }
         }
         s.output.push("F9    Toggle breakpoint\nF10   Step over\nF11   Step into\nShift F11   Step out")
+    } else if name == "docs" {
+        s.output_title = "Web documentation"
+        s.output = "Blood Web   ·   pkg/web\nHover a web symbol for its signature and documentation. Use F12 or Ctrl+click to read the bundled source.\nEsc or Alt+Left returns to your project."
+    } else if name == "runtime" {
+        s.output_title = "Run and debug"
+        s.output = "Ctrl F5   Run project     F5   Debug or continue     Shift F5   Stop\nF9   Toggle breakpoint     F10   Step over     F11   Step into     Shift F11   Step out\nRenderer   ${s.renderer}"
+    } else if name == "licences" {
+        s.output_title = "Open-source licences"
+        s.output = "Bloide includes Blood, wgpu, Mesa, Linux runtime libraries and fonts.\nFull licences and third-party notices are in the licences folder beside the launcher."
     } else if name == "about" {
         s.output_title = "Bloide"
         s.output = "Bloide   ·   A Blood IDE\nNative desktop   ·   Blood document engine\nRenderer   ${s.renderer}"
@@ -115,6 +127,12 @@ fn State.show_panel(mut s: State, name: str) {
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     let code = code_id()
+    if s.reader.line != 0 && !(msg is .Close) {
+        if msg is .Input(e, _) { s.reference_input(e) }
+        else { s.reader.clear(); cmds.focus(code) }
+        return move cmds
+    }
+    if s.tale.film() && !(msg is .Close) { return move cmds }
     if s.settings.open && !(msg is .Setting || msg is .Close) {
         if msg is .Cancel { s.configure(.Escape, mut cmds) }
         if msg is .Input(e, _) {
@@ -148,7 +166,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     }
     if s.arranged && s.tabs.is_empty() {
         let needs_file = match msg {
-            .Prompt(id) => id == "find" || id == "rename" || id == "rename-file" || id == "delete" || id == "download" || id == "go-line"
+            .Prompt(id) => id == "find" || id == "symbols" || id == "rename" || id == "rename-file" || id == "delete" || id == "download" || id == "go-line"
             .Action(id) => match id {
                 "undo" | "redo" | "select-all" | "breakpoint" | "format" | "format-selection" | "rename" |
                 "comment" | "indent" | "outdent" | "complete" | "definition" | "references" => true
@@ -161,10 +179,26 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     }
     if !(msg is .Input || msg is .HoldHover) { s.hide_hover() }
     match move msg {
-        .Setting(change) => s.configure(change, mut cmds)
+        .Secret(id) => {
+            if s.empty_desktop() && s.dracula() { s.tale.hit(id,std.perf.now_ns(),s.prefs.motion) }
+        }
+        .Setting(change) => {
+            s.configure(change, mut cmds)
+            if !s.prefs.button_sounds { s.tale.cue = ""; s.tale.audio = true }
+        }
         .Input(e, cell) => s.input(move e, cell, mut cmds)
         .Panel(name) => { s.close_picker(); s.show_panel(name); cmds.focus(code) }
         .HoldHover => { s.hover.retiring = false; s.hover.due = 0 }
+        .Library(name,line) => {
+            s.pending_source = .Some((move name,line))
+            s.request = "library"
+            cmds.focus(code)
+        }
+        .Usages(target) => {
+            s.files[s.active].select(target.pos, target.pos)
+            s.request = "references"
+            cmds.focus(code)
+        }
         .Follow(target) => {
             s.follow_symbol(target, s.location())
             cmds.focus(code)
@@ -207,6 +241,11 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             let i = s.active
             match action {
                 "example" => { s.resetting = true; s.pending = "" }
+                "fold" | "unfold" => s.fold_all(action == "fold")
+                "focus" => s.focus_mode = !s.focus_mode
+                "wrap" => s.set_preference(5, 0)
+                "minimap" => s.set_preference(6, 0)
+                "problems" => { s.panel = true; s.output_title = "Problems"; s.output = s.jobs.output.clone() }
                 "scenery" => s.scenery = !s.scenery
                 "theme" | "settings" => cmds.send(.Setting(.Show))
                 "live" => {
@@ -259,6 +298,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .HideOutput => s.panel = false
         .Cancel => {
+            if s.focus_mode && !s.picker.open && s.menu.is_empty() && !s.resetting && !s.closing && s.pending.is_empty() { s.focus_mode = false }
             s.pending = ""
             s.resetting = false
             s.closing = false
@@ -296,6 +336,7 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
     s.art = artwork(mut window)
     s.art.theme_id = s.palette().id
     defer s.release_minimap(mut window)
+    defer s.tale.release(mut window)
     s.refresh_outline()
     s.row_cache = new_row_cache()
     defer drop_row_cache(s.row_cache)
@@ -319,6 +360,7 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
             scene.invalidate()
         }
         let now = std.perf.now_ns()
+        if s.tale.update(mut window, dir, now, s.empty_desktop() && s.dracula(), s.prefs.motion, s.prefs.button_sounds) { scene.invalidate() }
         if s.prefs_due != 0 && now >= s.prefs_due { s.store_session() }
         if s.hover.due != 0 && now >= s.hover.due {
             s.resolve_hover()
@@ -370,7 +412,9 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
             else if (s.jobs.running && !s.jobs.paused) || runner.running { 16u64 }
             else if s.outline_due != 0 || s.hover.due != 0 || (s.check_due != 0 && !s.running) { 32u64 }
             else { 250u64 }
+        if s.hover.due > now { delay = std.num.min(delay, 1 + (s.hover.due - now) / 1_000_000) }
         if s.blink_due > now { delay = std.num.min(delay, 1 + (s.blink_due - now) / 1_000_000) }
+        if s.tale.due > now && s.tale.paused == 0 { delay = std.num.min(delay, 1 + (s.tale.due-now)/1_000_000) }
         if s.map.due > now { delay = std.num.min(delay, 1 + (s.map.due - now) / 1_000_000) }
         if s.pulse_due > now { delay = std.num.min(delay, 1 + (s.pulse_due - now) / 1_000_000) }
         let n = window.poll_window(delay, mut events, mut scene, ui.OutlineText {})
@@ -379,6 +423,9 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
                 if s.ask_close() { return 0 }
                 scene.invalidate()
                 continue
+            }
+            if events[j].kind == ui.engine.EV_BLUR || events[j].kind == ui.engine.EV_FOCUS {
+                s.tale.focus(events[j].kind == ui.engine.EV_FOCUS,std.perf.now_ns())
             }
             let previous_due = s.outline_due
             if events[j].kind == ui.engine.EV_KEY || events[j].kind == ui.engine.EV_TEXT ||
@@ -403,7 +450,14 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
             }
             if !s.request.is_empty() {
                 let action = std.mem.replace(mut s.request, "")
-                if action.starts_with("save") {
+                if action == "library" {
+                    if std.mem.replace(mut s.pending_source, .None) is .Some(target) { s.read_library(target.0,target.1) }
+                } else if action == "project" {
+                    if s.background { tx.stop(); s.jobs.stop(); s.running = false; s.background = false }
+                    s.new_project()
+                } else if action == "format-project" {
+                    s.format_project()
+                } else if action.starts_with("save") {
                     if s.save(action != "save") && action == "save-close" { return 0 }
                     s.closing = false
                     s.store_session()
@@ -478,7 +532,15 @@ pub fn main() -> u8 {
         }
         defer s.close()
         let bench = args.contains("--bench-editor")
-        if !bench { s.restore_session(session_directory()) }
+        if !bench {
+            if s.demo && s.files[s.active].meta[1] >= 13 {
+                let spot = s.files[s.active].line(12, true)
+                if s.files[s.active].slice(spot[1],spot[2]).starts_with("    let light_speed") {
+                    s.files[s.active].select(spot[1]+8,spot[1]+8)
+                }
+            }
+            s.restore_session(session_directory())
+        }
         run(mut s, bench)
     }
 }

@@ -1,0 +1,126 @@
+namespace studio
+
+fn State.visible_count(s: State) -> u32 {
+    let b = s.files[s.active]
+    b.visual_row(b.meta[1])
+}
+
+fn State.visible_top(s: State) -> u32 {
+    let b = s.files[s.active]
+    b.visual_row(b.top)
+}
+
+priv fn Buffer.index_folds(mut b: Buffer) -> bool {
+    if b.has_index() { return true }
+    if b.handle == 0 || b.meta[0] > 1500000 || !b.path.ends_with(".blood") { return false }
+    let text = b.slice(0, b.meta[0])
+    let data = Vec.filled<u32>(std.num.max(128u64, b.meta[0].to_u64()), 0)
+    let count = bloide.analyse(text, mut data.view_of_mut()).to_u64()
+    if count > data.len() {
+        data = Vec.filled<u32>(count, 0)
+        let _ = bloide.analyse(text, mut data.view_of_mut())
+    }
+    let n = b.meta[1].to_u64()
+    let f = FoldMap { revision: b.folds.revision + 1, document: b.handle, meta: b.meta,
+        ends: Vec.filled<u32>(n, 0), closed: Vec.filled<bool>(n, false), visual: Vec.filled<u32>(n + 1, 0) }
+    // Same multiline delimiter records as browser/host/editing.js. Delimiters
+    // inside strings and comments never reach this table.
+    let at = 0u64
+    while at < count {
+        if data[at] == 31 {
+            let start = b.line(data[at+1], false)[0] - 1
+            let end = b.line(data[at+2]-1, false)[0] - 1
+            f.ends[start.to_u64()] = end
+        }
+        at += 3
+    }
+    b.folds = move f
+    true
+}
+
+priv fn FoldMap.rebuild(mut f: FoldMap) {
+    f.revision += 1
+    f.logical.clear()
+    let hidden_until = 0u32
+    for i in 0..f.ends.len() {
+        if i.to_u32() >= hidden_until {
+            f.logical.push(i.to_u32())
+            if f.closed[i] { hidden_until = f.ends[i] + 1 }
+        }
+        f.visual[i] = f.logical.len().to_u32() - 1
+    }
+    f.visual[f.ends.len()] = f.logical.len().to_u32()
+    f.logical.push(f.ends.len().to_u32())
+}
+
+priv fn Buffer.apply_folds(mut b: Buffer) {
+    b.folds.rebuild()
+    let start = b.logical_row(b.visual_row(b.top))
+    if start != b.top { b.top = start; b.wrap_offset = 0 }
+    let line = b.line(b.meta[3], false)[0] - 1
+    let header = b.logical_row(b.visual_row(line))
+    if header != line {
+        let at = b.line(header, true)[2]
+        b.select(at, at)
+    }
+}
+
+fn State.fold_all(mut s: State, collapse: bool) {
+    if s.active >= s.files.len() { return }
+    let i = s.active
+    if !collapse && !s.files[i].folded() { return }
+    if !s.files[i].index_folds() { return }
+    for j in 0..s.files[i].folds.ends.len() {
+        s.files[i].folds.closed[j] = collapse && s.files[i].folds.ends[j] != 0
+    }
+    s.files[i].apply_folds()
+    s.hide_hover()
+}
+
+fn Buffer.toggle_fold(mut b: Buffer, line: u32) -> bool {
+    let i = line.to_u64()
+    if line >= b.meta[1] || !b.index_folds() || b.folds.ends[i] == 0 { return false }
+    b.folds.closed[i] = !b.folds.closed[i]
+    b.apply_folds()
+    true
+}
+
+fn Buffer.expose_caret(mut b: Buffer) {
+    if b.folds.document != 0 && !b.has_index() {
+        // Undo depth can repeat after an undo followed by a new edit.
+        // Discard the old map before that can make a stale fold valid again.
+        b.folds = FoldMap { revision: b.folds.revision + 1 }
+        return
+    }
+    if !b.folded() { return }
+    let line = b.line(b.meta[3], false)[0] - 1
+    if b.logical_row(b.visual_row(line)) == line { return }
+    // A definition jump or a search match can be nested several levels deep.
+    for j in 0..line.to_u64() {
+        if b.folds.ends[j] >= line { b.folds.closed[j] = false }
+    }
+    b.folds.rebuild()
+}
+
+fn State.fold_key(mut s: State, direction: u32, extend: bool, modified: bool) -> bool {
+    let i = s.active
+    if modified || !s.files[i].folded() { return false }
+    if direction == 2 || direction == 3 || direction >= 6 {
+        if s.prefs.wrap { return false }
+        s.files[i].wrap_key(direction, extend, s.rows, s.files[i].meta[0]+1)
+    } else {
+        if direction > 1 { return false }
+        let pos = s.files[i].meta[3]
+        let line = s.files[i].line(pos, false)
+        let row = s.files[i].visual_row(line[0]-1)
+        let target = pos
+        if direction == 1 && pos == line[2] && s.files[i].folds.closed[(line[0]-1).to_u64()] {
+            if row + 1 < s.visible_count() { target = s.files[i].line(s.files[i].logical_row(row+1), true)[1] }
+        } else if direction == 0 && pos == line[1] && row > 0 && s.files[i].logical_row(row-1)+2 < line[0] {
+            target = s.files[i].line(s.files[i].logical_row(row-1), true)[2]
+        } else { return false }
+        s.files[i].select(if extend { s.files[i].meta[2] } else { target }, target)
+    }
+    s.reveal()
+    true
+}
