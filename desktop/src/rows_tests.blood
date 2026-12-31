@@ -1,0 +1,47 @@
+namespace studio
+
+priv fn revisions(s: State) -> u64 {
+    std.hot.with_box<RowCache, u64>(s.row_cache) { cache => cache.revision }
+}
+
+test "only changed lines, caret and selection invalidate retained editor rows" {
+    let b = Buffer { path: "main.blood" }
+    b.open("let first_name = 42\nsecond\nthird")
+    let s = State { root: ".", row_cache: new_row_cache() }
+    s.files.push(move b)
+    defer s.close()
+    defer drop_row_cache(s.row_cache)
+    let w = ui.Scene.new<Msg>(1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert revisions(s) == 3
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert revisions(s) == 3
+    s.files[0].insert("x")
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert revisions(s) == 4
+    editor.select(s.files[0].handle, 2, 24, mut s.files[0].meta)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert revisions(s) == 6
+}
+
+test "visible line reads stay bounded on horizontally scrolled long lines" {
+    let b = Buffer { path: "main.blood", left: 2000 }
+    let long_line = "x".repeat(50000)
+    b.open("abc\n$long_line\n🍀")
+    let s = State { root: ".", row_cache: new_row_cache() }
+    s.files.push(move b)
+    defer s.close()
+    defer drop_row_cache(s.row_cache)
+    let w = ui.Scene.new<Msg>(1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    std.hot.with_box<RowCache, ()>(s.row_cache) { cache =>
+        assert cache.data.len() < 200
+        assert cache.rows[2].text.starts_with("xxx")
+        assert cache.rows[1].text == ""
+    }
+}

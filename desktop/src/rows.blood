@@ -1,0 +1,165 @@
+namespace studio
+
+// Keep exactly the information that can change painted pixels. Relative
+// coordinates let a line survive an edit earlier in the document.
+@derive(Copy, Eq)
+struct RowMarks {
+    line: u32 = 0
+    cell: f32 = 0.0
+    active: bool = false
+    caret: u32 = 0 // 1-based, zero means outside the visible slice
+    start: u32 = 0
+    end: u32 = 0
+}
+
+struct CodeRow {
+    marks: RowMarks = RowMarks {}
+    key: str = ""
+    revision: u64 = 0
+    units: Vec<u16> = []
+    text: str = ""
+    before: syntax.Lexer = syntax.start("blood")
+    after: syntax.Lexer = syntax.start("blood")
+    spans: Vec<syntax.Span> = []
+}
+
+struct RowCache {
+    revision: u64 = 0
+    rows: Vec<CodeRow> = []
+    plan: Vec<u32> = []
+    data: Vec<u16> = []
+}
+
+fn new_row_cache() -> u64 { std.hot.box_new(RowCache {}) }
+
+fn drop_row_cache(handle: u64) {
+    let _ = std.hot.try_box_drop<RowCache>(handle)
+}
+
+fn CodeRow.sync(mut row: CodeRow, marks: RowMarks, units: [u16], mut lexer: syntax.Lexer, mut revision: u64) {
+    if row.revision == 0 || row.before != lexer || row.units.view_of() != units {
+        row.units = units.to_vec()
+        row.text = std.utf16.utf16_to_utf8_lossy(units)
+        row.before = lexer
+        row.spans.clear()
+        syntax.lex_line(mut lexer, row.text, mut row.spans)
+        row.after = lexer
+    } else {
+        lexer = row.after
+        if row.marks == marks { return }
+    }
+    if row.marks.line != marks.line { row.key = "${marks.line}" }
+    row.marks = marks
+    revision += 1
+    row.revision = revision
+}
+
+// Include spaces in neighbouring runs. Equal-colour tokens and indentation
+// need no extra text nodes. The full row height gives descenders room.
+fn CodeRow.tokens(row: CodeRow, mut v: ui.View<Msg>, art: Artwork) {
+    let from = 0u64
+    let colour = 0u32
+    for span in row.spans {
+        if span.tone is .Space { continue }
+        let next = tone(span.tone)
+        if colour != 0 && colour != next {
+            let style = label(mut v, colour, CODE_SIZE, if colour == COMMENT { art.italic } else { art.mono })
+            v.text_box("$from", row.text[from..span.start], .Hug, .Fill, style)
+            from = span.start
+        }
+        colour = next
+    }
+    if colour != 0 {
+        let style = label(mut v, colour, CODE_SIZE, if colour == COMMENT { art.italic } else { art.mono })
+        v.text_box("$from", row.text[from..], .Hug, .Fill, style)
+    }
+}
+
+fn CodeRow.paint(row: CodeRow, mut v: ui.View<Msg>, art: Artwork) {
+    let m = row.marks
+    let number = label(mut v, if m.active { ROSE } else { 0x998ba3 }, 14.0, art.mono)
+    let inset = std.num.max(4.0f32, 45.0 - 8.5 * row.key.len().to_f32())
+    v.spacer("indent", .Fixed(inset), .Hug)
+    v.text_box("number", row.key, .Fixed(GUTTER - inset), .Hug, number)
+    if m.start == m.end && m.caret == 0 {
+        row.tokens(mut v, art)
+        return
+    }
+    v.stack("line", ui.Box { h: .Fill }) { mut v =>
+        if m.start < m.end {
+            v.row("selection", ui.Box { h: .Fill }) { mut v =>
+                let style = fill(mut v, 0x652140)
+                v.spacer("x", .Fixed(m.start.to_f32() * m.cell), .Hug)
+                v.rect("mark", ui.Box { w: .Fixed((m.end - m.start).to_f32() * m.cell), h: .Fill, style: style })
+            }
+        }
+        v.row("tokens", ui.Box { h: .Fill, align: .Center }) { mut v => row.tokens(mut v, art) }
+        if m.caret != 0 {
+            v.row("cursor", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                let style = fill(mut v, ROSE)
+                v.spacer("offset", .Fixed((m.caret - 1).to_f32() * m.cell), .Hug)
+                v.rect("caret", ui.Box { w: .Fixed(1.7), h: .Fixed(22.0), style: style })
+            }
+        }
+    }
+}
+
+fn RowCache.draw(mut cache: RowCache, b: Buffer, mut v: ui.View<Msg>, height: u32, columns: u32, cell: f32, retain: bool, art: Artwork) {
+    let first = std.num.min(b.top + 1, b.meta[1])
+    let last = std.num.min(first + height - 1, b.meta[1])
+    let count = (last - first + 1).to_u64()
+    let size = 5u64 + 4 * count
+    if cache.plan.len() < size { cache.plan = Vec.filled<u32>(size, 0) }
+    while cache.rows.len() < count { cache.rows.push(CodeRow {}) }
+    editor.frame(b.handle, first, last, [0u32; 7], [], [], [], mut cache.plan.view_of_mut())
+
+    // Fetch normal viewports in one pass. For long lines read only the
+    // visible columns, so the cost stays bounded even on minified input.
+    let base = cache.plan[5]
+    let length = (cache.plan[size - 3] - base).to_u64()
+    let batch = length <= count * (columns.to_u64() + 1)
+    let capacity = if batch { length } else { columns.to_u64() }
+    if cache.data.len() < capacity { cache.data = Vec.filled<u16>(capacity, 0u16) }
+    if batch { let _ = editor.read(b.handle, base, mut cache.data[..length]) }
+    let active = fill(mut v, 0x170910)
+    let lexer = syntax.start("blood")
+    let lo = std.num.min(b.meta[2], b.meta[3])
+    let hi = std.num.max(b.meta[2], b.meta[3])
+    for n in first..=last {
+        let at = 5u64 + (n - first).to_u64() * 4
+        let a = std.num.min(cache.plan[at] + b.left, cache.plan[at + 1])
+        let z = std.num.min(cache.plan[at + 1], a + columns)
+        let current = n == cache.plan[2]
+        let marks = RowMarks { line: n, cell: cell, active: current }
+        if lo < z && hi > a && lo < hi {
+            marks.start = std.num.max(a, lo) - a
+            marks.end = std.num.min(z, hi) - a
+        }
+        if current && b.meta[3] >= a && b.meta[3] <= z { marks.caret = b.meta[3] - a + 1 }
+        let offset = if batch { (a - base).to_u64() } else { 0u64 }
+        let width = (z - a).to_u64()
+        if !batch { let _ = editor.read(b.handle, a, mut cache.data[..width]) }
+        let slot = n.to_u64() % cache.rows.len()
+        cache.rows[slot].sync(marks, cache.data[offset..offset + width], mut lexer, mut cache.revision)
+        let row = cache.rows[slot]
+        let bg = if current { active } else { ui.StyleId.none() }
+        let bounds = ui.Box { h: .Fixed(ROW), style: bg, align: .Center }
+        if retain {
+            v.row_rev(row.key, row.revision, bounds) { mut v => row.paint(mut v, art) }
+        } else {
+            v.row_ix(n.to_u64(), bounds) { mut v => row.paint(mut v, art) }
+        }
+    }
+}
+
+fn code_rows(b: Buffer, mut v: ui.View<Msg>, height: u32, columns: u32, cell: f32, handle: u64, art: Artwork) {
+    if height == 0 || b.meta[1] == 0 { return }
+    if handle == 0 {
+        let cache = RowCache {}
+        cache.draw(b, mut v, height, columns, cell, false, art)
+        return
+    }
+    let cache = std.hot.box_take<RowCache>(handle)
+    cache.draw(b, mut v, height, columns, cell, true, art)
+    std.hot.box_put<RowCache>(handle, move cache)
+}

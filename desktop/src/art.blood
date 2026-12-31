@@ -1,0 +1,76 @@
+namespace studio
+
+priv const ICON_NAMES: [str; 30] = [
+    "files", "search", "braces", "shield", "terminal", "book", "settings", "open", "save", "play",
+    "check", "test", "debug", "new", "folder", "package", "text", "down", "right", "panel",
+    "back", "forward", "more", "plus", "close", "file", "newfolder", "archive", "drive", "code",
+]
+
+struct Artwork {
+    heart: ui.ImageId = ui.ImageId.none()
+    crest: ui.ImageId = ui.ImageId.none()
+    vial: ui.ImageId = ui.ImageId.none()
+    castle: ui.ImageId = ui.ImageId.none()
+    blade: ui.ImageId = ui.ImageId.none()
+    divider: ui.ImageId = ui.ImageId.none()
+    icons: Vec<ui.ImageId> = []
+    title: u8 = ui.FACE_SEMIBOLD
+    mono: u8 = ui.FACE_MONO
+    italic: u8 = ui.FACE_MONO
+}
+
+fn sprite(mut window: ui.Window, dir: str, file: str, w: u64, h: u64) -> ui.ImageId needs { ui.WindowHost, std.sys.Fs } {
+    let count = w * h * 4
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir, file), count) ?? return ui.ImageId.none()
+    if bytes.len() != count { return ui.ImageId.none() }
+    window.upload_image(bytes.view_of(), w, h)
+}
+
+fn artwork(mut window: ui.Window) -> Artwork needs { ui.WindowHost, std.sys.Env, std.sys.Fs } {
+    let art = Artwork {}
+    if std.sys.Env.var_non_empty("BLOIDE_ASSETS") is .Some(dir) {
+        art.heart = sprite(mut window, dir, "heart.rgba", 56, 56)
+        art.crest = sprite(mut window, dir, "crest.rgba", 64, 68)
+        art.vial = sprite(mut window, dir, "vial.rgba", 11, 14)
+        art.castle = sprite(mut window, dir, "castle.rgba", 452, 452)
+        art.blade = sprite(mut window, dir, "blade.rgba", 80, 392)
+        art.divider = sprite(mut window, dir, "divider.rgba", 352, 28)
+        for name in ICON_NAMES {
+            art.icons.push(sprite(mut window, dir, "icon-${name}.rgba", 48, 48))
+        }
+        if window.font(ui.FACE_USER, std.path.join(dir, "title.woff2"), 3) { art.title = ui.FACE_USER }
+        if window.font(ui.FACE_USER + 1, std.path.join(dir, "openmono-kinky-400.ttf"), 0) { art.mono = ui.FACE_USER + 1 }
+        if window.font(ui.FACE_USER + 2, std.path.join(dir, "openmono-kinky-400i.ttf"), 0) { art.italic = ui.FACE_USER + 2 }
+    }
+    move art
+}
+
+fn icon(mut v: ui.View<Msg>, art: Artwork, key: str, name: str, size: f32) {
+    for i in 0..art.icons.len() {
+        if ICON_NAMES[i] == name && !art.icons[i].is_none() {
+            v.image(key, ui.Size { w: size, h: size }, art.icons[i])
+            return
+        }
+    }
+    // Keep controls usable in an unpackaged development build.
+    let glyph = match name {
+        "files" | "file" => "F"
+        "search" => "?"
+        "braces" | "code" => "{"
+        "settings" => "*"
+        "open" | "folder" => "O"
+        "save" => "S"
+        "play" | "right" | "forward" => ">"
+        "back" => "<"
+        "check" | "shield" => "✓"
+        "test" | "terminal" => "T"
+        "debug" => "D"
+        "new" | "newfolder" | "plus" => "+"
+        "close" => "×"
+        "down" => "v"
+        "more" => "…"
+        _ => "◇"
+    }
+    let style = v.style(ui.Style { color: .Some(ui.Color.from_rgb(0xe5b16b, 1.0)), font: ui.Font.sized(size, ui.FACE_MONO) })
+    v.text_box(key, glyph, .Fixed(size), .Fixed(size), style)
+}

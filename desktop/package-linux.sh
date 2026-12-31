@@ -4,7 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin=${1:-"$root/.build"}
-out=${2:-"$root/.build/Bloide-Linux-x86_64-v3.tar.gz"}
+out=${2:-"$root/.build/Bloide-Linux-x86_64-v4.tar.gz"}
 cache=${BLOIDE_DEB_CACHE:-"$root/.build/debian"}
 [[ $(uname -sm) == 'Linux x86_64' && -x "$bin/bloide" && -f "$bin/libwgpu_native.so" ]] || {
     echo 'Build on Linux x86-64 with BLOIDE_FETCH_WGPU=1 bash desktop/build.sh release first.' >&2
@@ -13,12 +13,19 @@ cache=${BLOIDE_DEB_CACHE:-"$root/.build/debian"}
 mkdir -p "$cache" "$(dirname "$out")"
 tmp=$(mktemp -d "$(dirname "$out")/.bloide.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
-app=$tmp/Bloide-v3
+app=$tmp/Bloide-v4
 lib=$app/runtime
 notices=$app/licences
 mkdir -p "$lib" "$notices" "$tmp/sysroot"
 cp "$bin"/{bloide,libwgpu_native.so} "$lib/"
 cp -R "$root/example" "$app/"
+node "$root/desktop/art.mjs" "$lib"
+# Debian FreeType rejects these two webfont containers. Unpack the original
+# faces once, keeping the desktop free of font conversion dependencies.
+for face in openmono-kinky-400 openmono-kinky-400i; do
+    "${BLOIDE_PYTHON:-python3}" -m fontTools.ttLib.woff2 decompress -q \
+        "$root/browser/host/fonts/$face.woff2" -o "$lib/$face.ttf"
+done
 cp "$root/desktop/README.md" "$app/"
 cp "$root"/{terminal/BLOOD-LICENSE.txt,BLOOD-NOTICES.txt,UNICODE-LICENSE.txt,desktop/WGPU-LICENSE.txt,desktop/linux-runtime.lock} "$notices/"
 
@@ -40,8 +47,11 @@ for f in "$share"/doc/*/copyright; do
     cp "$f" "$notices/${pkg##*/}.txt"
 done
 cp -R "$share"/X11/{xkb,locale} "$lib/"
-mkdir "$lib/software"
-cp "$share/vulkan/icd.d/lvp_icd.json" "$lib/software/"
+mkdir "$lib/mesa"
+drivers=(intel intel_hasvk radeon nouveau virtio lvp)
+for driver in "${drivers[@]}"; do
+    cp "$share/vulkan/icd.d/${driver}_icd.json" "$lib/mesa/"
+done
 mkdir "$lib/fonts"
 cp "$share"/fonts/truetype/dejavu/DejaVuSans{,Mono}{,-Bold}.ttf "$lib/fonts/"
 cat > "$lib/fonts.conf" <<'FONTS'
@@ -78,18 +88,22 @@ copy_closure() {
 copy_closure "$lib" "${queue[@]}"
 # Shared loader dependencies stay in the top-level runtime. Keep Mesa and
 # its C++ and LLVM dependencies out of the system driver's search path.
-copy_closure "$lib/software" libvulkan_lvp.so
+for driver in "${drivers[@]}"; do
+    copy_closure "$lib/mesa" "libvulkan_${driver}.so"
+done
 chmod 755 "$lib/ld-linux-x86-64.so.2" "$lib/bloide"
 cp "$root/desktop/linux-launcher.sh" "$app/bloide"
 chmod 755 "$app/bloide"
 (
     cd "$lib"
     env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path . --list ./bloide > ../links.tmp
-    env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path .:software --list ./software/libvulkan_lvp.so >> ../links.tmp
+    for driver in "${drivers[@]}"; do
+        env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path .:mesa --list "./mesa/libvulkan_${driver}.so" >> ../links.tmp
+    done
     if grep '=> /' ../links.tmp; then echo 'Unbundled dependency' >&2; exit 1; fi
     rm ../links.tmp
 )
-tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - Bloide-v3 |
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - Bloide-v4 |
     gzip -n > "$tmp/package.tar.gz"
 mv "$tmp/package.tar.gz" "$out"
 sha256sum "$out"

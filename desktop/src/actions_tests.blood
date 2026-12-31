@@ -1,0 +1,90 @@
+namespace studio
+
+test "native symbol actions read siblings lazily and retain unsaved edits" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-symbols") { dir =>
+            let path = std.path.join(dir, "lib.blood")
+            let lib = "namespace demo\n// 🍀\nfn speed() -> u64 { 2 }"
+            std.sys.Fs.write_atomic(path, lib)?
+            std.sys.Fs.write_atomic(std.path.join(dir, "main.blood"), "namespace demo\nfn answer() -> u64 { spe }")?
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            s.outline_due = 1
+            s.refresh_outline()
+            assert s.outline_due == 0 && s.outline.len() == 1
+            assert s.outline[0].name == "answer" && s.files[0].handle == 0
+            assert s.files[1].find("spe")
+            s.edit_action("complete")
+            assert s.files[1].slice(0, s.files[1].meta[0]).ends_with("speed }")
+            assert s.files[0].handle != 0 && !s.files[0].dirty
+            s.edit_action("references")
+            assert s.output.contains("lib.blood:3:4") && s.output.contains("main.blood:2:")
+            s.edit_action("definition")
+            assert s.active == 0 && s.outline[0].name == "speed"
+            assert s.files[0].slice(s.files[0].meta[2], s.files[0].meta[3]) == "speed"
+            s.query = "velocity"
+            s.edit_action("rename")
+            assert s.files[0].dirty && s.files[1].dirty
+            assert s.outline[0].name == "velocity"
+            assert s.files[1].slice(0, s.files[1].meta[0]).ends_with("velocity }")
+            assert std.sys.Fs.read_text(path)? == lib
+        }?
+    }
+}
+
+test "native rename never edits an incomplete project" {
+    provide { std.sys.Host } {
+        let b = Buffer { path: "main.blood" }
+        b.open("fn apple() {}")
+        let s = State { root: ".", query: "pear" }
+        s.files.push(move b)
+        s.files.push(Buffer { path: "/missing-bloide-test/other.blood" })
+        defer s.close()
+        s.files[0].select(4, 4)
+        s.edit_action("rename")
+        assert s.status.contains("Cannot read") && !s.changed()
+        s.edit_action("definition")
+        assert s.files[0].meta[2] == 3 && s.files[0].meta[3] == 8
+    }
+}
+
+test "native line and formatting commands use the shared editor selection" {
+    provide { std.sys.Host } {
+        let b = Buffer { path: "main.blood" }
+        b.open("fn answer()->u64{\n42\n}")
+        let s = State { root: ".", query: " 2 ", rows: 1 }
+        s.files.push(move b)
+        defer s.close()
+        s.edit_action("format")
+        assert s.files[0].slice(0, s.files[0].meta[0]) == "fn answer() -> u64 {\n    42\n}\n"
+        s.edit_action("go-line")
+        assert s.files[0].top == 1
+        let a = s.files[0].meta[3]
+        assert s.files[0].slice(a, a + 6) == "    42"
+        s.edit_action("outdent")
+        assert s.files[0].slice(a, a + 2) == "42"
+        s.edit_action("indent")
+        s.edit_action("comment")
+        assert s.files[0].slice(a, a + 9) == "    // 42"
+        s.query = "0"
+        let prev = s.files[0].meta
+        s.edit_action("go-line")
+        assert s.files[0].meta == prev
+        s.edit_action("comment")
+        assert s.files[0].slice(a, a + 6) == "    42"
+    }
+}
+
+test "native outline clears stale declarations when switching to a huge file" {
+    let b = Buffer { path: "main.blood" }
+    b.open("fn apple() {}")
+    let s = State { root: "." }
+    s.files.push(move b)
+    defer s.close()
+    s.refresh_outline()
+    assert s.outline.len() == 1
+    let rev = s.explorer_rev
+    s.files[0].insert(" ".repeat(270000))
+    s.refresh_outline()
+    assert s.outline.is_empty() && s.explorer_rev > rev
+}

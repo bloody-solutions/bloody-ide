@@ -1,0 +1,173 @@
+namespace studio
+
+const IVORY: u32 = 0xf6e7d0
+const EDGE: u32 = 0x321d29
+const GOLD: u32 = 0xe9ba7b
+
+fn command_button(mut v: ui.View<Msg>, s: State, key: str, glyph: str, text: str, move action: Msg, primary: bool = false) {
+    let font = label(mut v, if primary { 0xfff4e3 } else { IVORY }, if s.art.title == ui.FACE_USER { 18.0 } else { 13.0 }, s.art.title)
+    let style = v.style(ui.Style {
+        bg: if primary { .Some(rgb(0xb8002c)) } else { .None },
+        hover_bg: .Some(rgb(if primary { 0xe50039 } else { 0x321520 })),
+        border: if primary { .Some(rgb(ROSE)) } else { .None }, border_w: if primary { 1.0 } else { 0.0 }
+    })
+    let padding = if primary { 16.0f32 } else { 7.0f32 }
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(padding, 0.0), gap: 7.0, style: style }) { mut v =>
+        if !glyph.is_empty() { icon(mut v, s.art, "icon", glyph, 16.0) }
+        v.text("label", text, font)
+    }
+    v.on_click(move action)
+}
+
+fn toolbar(s: State, mut v: ui.View<Msg>, width: f32) {
+    let title = label(mut v, ROSE, 30.0, s.art.title)
+    let panel = fill(mut v, PANEL)
+    let border = fill(mut v, 0x481325)
+    let wide = width >= 1050.0
+    v.row("toolbar", ui.Box { h: .Fixed(54.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 4.0, style: panel }) { mut v =>
+        if !s.art.heart.is_none() { v.image("heart", ui.Size { w: 40.0, h: 40.0 }, s.art.heart) }
+        v.text_box("brand", "Bloide", .Fixed(if wide { 98.0 } else { 83.0 }), .Hug, title)
+        command_button(mut v, s, "file", "", "File", .Panel("file"))
+        if width >= 905.0 { command_button(mut v, s, "edit", "", "Edit", .Panel("edit")) }
+        if wide {
+            command_button(mut v, s, "view", "", "View", .Panel("view"))
+            command_button(mut v, s, "help", "", "Help", .Panel("help"))
+        }
+        let hint = match s.mode {
+            "file" => "Go to file..."
+            "go-line" => "Line number"
+            "rename" => "New symbol name"
+            "new" => "New file name"
+            "newfolder" => "New folder name"
+            _ => "Find in file"
+        }
+        let field = v.style(ui.Style {
+            bg: .Some(rgb(0x08060c)), color: .Some(rgb(INK)), border: .Some(rgb(0x523143)), border_w: 1.0,
+            font: ui.Font.sized(13.0, ui.FACE_MONO), pad: ui.Insets.xy(10.0, 4.0)
+        })
+        if wide { v.spacer("gap", .Fixed(8.0), .Hug) }
+        icon(mut v, s.art, "glass", "search", 15.0)
+        v.field("query", hint, s.query, ui.FieldSpec { w: .Fill, h: .Fixed(32.0), style: field }) { move q => .Query(move q) }
+        v.on_key(.Enter, ui.Mods {}, .Submit)
+        if width >= 1180.0 && s.mode == "file" && s.query.is_empty() {
+            let shortcut = label(mut v, GOLD, 11.0, s.art.mono)
+            v.text("accelerator", "Ctrl P", shortcut)
+            v.on_click(.Prompt("file"))
+        }
+        if wide { v.spacer("after", .Fixed(8.0), .Hug) }
+        if s.mode == "file" {
+            if s.query.is_empty() { command_button(mut v, s, "open", "open", "Open", .Prompt("file")) }
+            else { command_button(mut v, s, "open", "open", "Open", .Submit) }
+        } else {
+            let action = match s.mode {
+                "rename" => "Rename"
+                "new" | "newfolder" => "Create"
+                "go-line" => "Go"
+                _ => "Find"
+            }
+            command_button(mut v, s, "submit", "", action, .Submit)
+        }
+        command_button(mut v, s, "save", "save", "Save", .Save)
+        if s.running { command_button(mut v, s, "stop", "", "Stop", .Start("stop"), true) }
+        else { command_button(mut v, s, "run", "play", "Run", .Start("run"), true) }
+        command_button(mut v, s, "check", "check", "Check", .Start("check"))
+        command_button(mut v, s, "test", "test", "Test", .Start("test"))
+        if width >= 950.0 { command_button(mut v, s, "debug", "debug", "Debug", .Start("debug")) }
+    }
+    v.rect("top-edge", ui.Box { h: .Fixed(1.0), style: border })
+    if !s.menu.is_empty() {
+        v.row("menu", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), gap: 7.0, style: panel }) { mut v =>
+            if s.menu == "file" {
+                command_button(mut v, s, "new", "new", "New file", .Prompt("new"))
+                command_button(mut v, s, "folder", "newfolder", "New folder", .Prompt("newfolder"))
+                command_button(mut v, s, "open", "open", "Go to file", .Prompt("file"))
+                command_button(mut v, s, "save", "save", "Save all", .Action("save-all"))
+                command_button(mut v, s, "quit", "", "Quit", .Close)
+            } else if s.menu == "view" {
+                command_button(mut v, s, "side", "panel", "Toggle sidebar", .ToggleSidebar)
+                command_button(mut v, s, "theme", "", if s.scenery { "Hide castle" } else { "Show castle" }, .Action("scenery"))
+                command_button(mut v, s, "output", "terminal", "Output", .Panel("output"))
+                command_button(mut v, s, "project", "drive", "Workspace", .Panel("project"))
+                command_button(mut v, s, "help", "book", "Shortcuts", .Panel("help"))
+            } else {
+                command_button(mut v, s, "undo", "", "Undo", .Action("undo"))
+                command_button(mut v, s, "redo", "", "Redo", .Action("redo"))
+                command_button(mut v, s, "find", "search", "Find", .Prompt("find"))
+                command_button(mut v, s, "line", "", "Go to line", .Prompt("go-line"))
+                command_button(mut v, s, "format", "code", "Format", .Action("format"))
+                command_button(mut v, s, "rename", "", "Rename", .Prompt("rename"))
+                command_button(mut v, s, "jump", "", "Definition", .Action("definition"))
+            }
+            v.space()
+            icon(mut v, s.art, "close", "close", 16.0)
+            v.on_click(.Cancel)
+        }
+    }
+}
+
+fn file_strip(s: State, mut v: ui.View<Msg>, width: f32) {
+    let side = fill(mut v, 0x0d0a11)
+    let edge = fill(mut v, EDGE)
+    let red = fill(mut v, ROSE)
+    let canvas = fill(mut v, 0x060409)
+    let mono = label(mut v, INK, 14.0, s.art.mono)
+    let dim = label(mut v, MUTED, 14.0, s.art.mono)
+    let small = label(mut v, MUTED, 12.0, ui.FACE_REGULAR)
+    let b = s.files[s.active]
+    let name = std.path.file_name(b.path) ?? "main.blood"
+    v.row("tabs", ui.Box { h: .Fixed(43.0), style: side, align: .Center, gap: 0.0 }) { mut v =>
+        let shown = std.num.min(s.tabs.len(), std.num.max(1u64, ((width - 150.0) / 176.0).to_u64()))
+        if shown == 0 { v.text("file", name, mono) }
+        for j in 0..shown {
+            let i = s.tabs[j]
+            let f = s.files[i]
+            let text = std.path.file_name(f.path) ?? "main.blood"
+            let selected = i == s.active
+            let tw = std.num.min(196.0f32, std.num.max(140.0f32, v.measure_text(text, ui.Font.sized(14.0, s.art.mono)) + 77.0))
+            v.col_ix(j, ui.Box { w: .Fixed(tw), h: .Fill, style: if selected { canvas } else { side } }) { mut v =>
+                v.rect("active", ui.Box { h: .Fixed(2.0), style: if selected { red } else { side } })
+                v.row("content", ui.Box { h: .Fill, pad: ui.Insets.xy(13.0, 0.0), gap: 9.0, align: .Center }) { mut v =>
+                    v.row("switch", ui.Box { h: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        v.on_click(.Open(i))
+                        if !s.art.vial.is_none() { v.image("vial", ui.Size { w: 12.0, h: 16.0 }, s.art.vial) }
+                        v.text_box("name", text, .Fill, .Hug, if selected { mono } else { dim })
+                    }
+                    if f.dirty { v.text("dirty", "•", mono) }
+                    else { icon(mut v, s.art, "close", "close", 13.0); v.on_click(.CloseTab(i)) }
+                }
+            }
+            v.rect("edge$j", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
+        }
+        v.spacer("indent", .Fixed(10.0), .Hug)
+        icon(mut v, s.art, "plus", "plus", 17.0)
+        v.on_click(.Prompt("new"))
+        v.space()
+        if s.tabs.len() > 1 {
+            icon(mut v, s.art, "back", "back", 17.0)
+            v.on_click(.Open(s.tabs[1]))
+            v.spacer("g1", .Fixed(11.0), .Hug)
+            icon(mut v, s.art, "forward", "forward", 17.0)
+            v.on_click(.Open(s.tabs[s.tabs.len() - 1]))
+            v.spacer("g2", .Fixed(11.0), .Hug)
+        }
+        icon(mut v, s.art, "find", "search", 16.0)
+        v.on_click(.Prompt("find"))
+        v.spacer("g3", .Fixed(12.0), .Hug)
+        icon(mut v, s.art, "more", "more", 17.0)
+        v.on_click(.Panel("edit"))
+        v.spacer("g4", .Fixed(15.0), .Hug)
+    }
+    v.rect("tab-line", ui.Box { h: .Fixed(1.0), style: edge })
+    v.row("breadcrumb", ui.Box { h: .Fixed(36.0), pad: ui.Insets.xy(20.0, 0.0), gap: 10.0, align: .Center }) { mut v =>
+        v.text("root", if s.demo { "Bloide" } else { std.path.file_name(s.root) ?? "Project" }, small)
+        v.on_click(.Panel("project"))
+        let parent = std.path.parent(b.path) ?? s.root.clone()
+        if parent.len() > s.root.len() {
+            icon(mut v, s.art, "first", "right", 11.0)
+            v.text("directory", parent[s.root.len() + 1..], small)
+        }
+        icon(mut v, s.art, "last", "right", 11.0)
+        v.text("name", name, small)
+    }
+    v.rect("path-line", ui.Box { h: .Fixed(1.0), style: edge })
+}

@@ -26,8 +26,8 @@ fn Runner.start(mut r: Runner, root: str, action: str) needs {
     std.sys.Process, std.sys.Fs, std.sys.Env
 } {
     if r.running { return }
-    if action != "check" && action != "run" && action != "test" {
-        r.output = "Expected check, run or test."
+    if action != "check" && action != "run" && action != "test" && action != "debug" {
+        r.output = "Expected check, run, debug or test."
         return
     }
     let .Some(program) = std.sys.which("blood", .BinaryOnly) else {
@@ -36,7 +36,11 @@ fn Runner.start(mut r: Runner, root: str, action: str) needs {
     }
     let cmd = std.sys.command(program)
     std.sys.in_dir(mut cmd, root)
-    std.sys.arg(mut cmd, action)
+    if action == "debug" {
+        std.sys.arg(mut cmd, "run")
+        std.sys.arg(mut cmd, "--dev")
+        std.sys.arg(mut cmd, "--symbols")
+    } else { std.sys.arg(mut cmd, action) }
     let child = std.sys.spawn_io(cmd, .{
         stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true,
     }) catch {
@@ -48,7 +52,7 @@ fn Runner.start(mut r: Runner, root: str, action: str) needs {
     let old = std.mem.replace(mut r.child, .Some(move child))
     match move old { .Some(c) => c.abort(), .None => () }
     r.running = true
-    r.output = "blood $action"
+    r.output = if action == "debug" { "blood run --dev --symbols" } else { "blood $action" }
     r.bytes.clear()
 }
 

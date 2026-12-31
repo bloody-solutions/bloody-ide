@@ -29,7 +29,8 @@ fetch() {
 
 # Blood v0.0.26. Keep the UI and its dependencies in a separate workspace.
 rev=5e39bf1df33b6f948a10ad29dc8060682bf0233d
-if [[ -n ${BLOOD_SOURCE:-} || ! -f "$stage/pkg/.$rev" ]]; then
+if [[ -n ${BLOOD_SOURCE:-} || ! -f "$stage/pkg/.$rev" ]] ||
+    ! cmp -s desktop/renderer.patch "$stage/pkg/.renderer.patch"; then
     rm -rf "$stage/pkg"
     if [[ -n ${BLOOD_SOURCE:-} ]]; then
         mkdir "$stage/pkg"
@@ -41,6 +42,9 @@ if [[ -n ${BLOOD_SOURCE:-} || ! -f "$stage/pkg/.$rev" ]]; then
         tar -xzf "$archive" -C "$stage" --strip-components=1 "blood-$rev"/pkg/{abi,color,gpu,motion,ui,verify}
     fi
     rm -rf "$stage"/pkg/abi/export_tests "$stage"/pkg/ui/{android,app,desktop,examples,terminal,web}
+    # Query the adapter already selected by the UI. Patch only the staged copy.
+    patch -sf -p1 -d "$stage/pkg/ui" < desktop/renderer.patch
+    cp desktop/renderer.patch "$stage/pkg/.renderer.patch"
     if [[ -z ${BLOOD_SOURCE:-} ]]; then touch "$stage/pkg/.$rev"; fi
 fi
 
@@ -70,15 +74,17 @@ CLANG
 fi
 
 # Refresh only generated package copies, retaining the incremental compiler store.
-rm -rf "$stage"/{app,editor,syntax}
-mkdir -p "$stage"/{app/src,editor}
+rm -rf "$stage"/{app,editor,syntax,engine,formatter}
+mkdir -p "$stage"/{app/src,editor,engine,formatter}
 cp desktop/workspace.blood "$stage/"
 cp desktop/package.blood "$stage/app/"
-cp desktop/src/*.blood "$stage/app/src/"
+cp desktop/src/*.blood wasm/src/{format,symbols,format_tests,symbols_tests}.blood "$stage/app/src/"
 cp -R browser/syntax "$stage/"
 # Native callers use plain Blood functions. Only the browser needs the Wasm ABI.
-for file in browser/host/blood-editor/*.blood; do
-    sed '/^@export(/d' "$file" > "$stage/editor/${file##*/}"
+for pair in browser/host/blood-editor:editor browser/host/blood-format:formatter browser/engine:engine; do
+    for file in "${pair%:*}"/*.blood; do
+        sed '/^@export(/d' "$file" > "$stage/${pair#*:}/${file##*/}"
+    done
 done
 cd "$stage"
 blood --db "$out/desktop-db" "${args[@]}"

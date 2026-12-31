@@ -5,7 +5,14 @@ enum Msg {
     Open(u64)
     Save
     Find
-    FocusFind
+    Prompt(str)
+    Panel(str)
+    ToggleSidebar
+    ToggleFolder(str)
+    CloseTab(u64)
+    Submit
+    Jump(u64)
+    Action(str)
     Query(str)
     Start(str)
     Trust
@@ -31,6 +38,7 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
     }
     match key {
         .Char { ch } => {
+            if mods.opt && mods.shift && (ch == 'f' || ch == 'F') { s.request = "format"; return }
             if !ctrl { return }
             match ch {
                 'a' => s.files[i].select(0, s.files[i].meta[0])
@@ -40,7 +48,13 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
                         s.files[i].dirty = true
                     }
                 }
-                'f' => cmds.send(.FocusFind)
+                'f' => cmds.send(.Prompt("find"))
+                'p' => cmds.send(.Prompt("file"))
+                'g' => cmds.send(.Prompt("go-line"))
+                '/' => s.request = "comment"
+                '[' => s.request = "outdent"
+                ']' => s.request = "indent"
+                ' ' => s.request = "complete"
                 's' => s.request = if mods.shift { "save-all" } else { "save" }
                 'q' => cmds.send(.Close)
                 _ => {}
@@ -49,9 +63,16 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
         .Backspace => s.files[i].command(if ctrl || mods.opt { 6 } else { 4 })
         .Delete => s.files[i].command(if ctrl || mods.opt { 7 } else { 5 })
         .Enter => s.files[i].command(3)
-        .Tab => s.files[i].command(10)
-        .Space => s.files[i].insert(" ")
-        .Escape => { s.pending = ""; s.closing = false }
+        .Tab => {
+            if ctrl && s.tabs.len() > 1 { cmds.send(.Open(s.tabs[1])) }
+            else if mods.shift { s.request = "outdent" }
+            else if s.files[i].meta[2] != s.files[i].meta[3] { s.request = "indent" }
+            else { s.files[i].command(10) }
+        }
+        .Space => { if ctrl { s.request = "complete" } else { s.files[i].insert(" ") } }
+        .F { n: 2 } => cmds.send(.Prompt("rename"))
+        .F { n: 12 } => s.request = if mods.shift { "references" } else { "definition" }
+        .Escape => cmds.send(.Cancel)
         .F { n: 5 } => cmds.send(.Start(if s.running { "stop" } else { "run" }))
         .F { n: 3 } => cmds.send(.Find)
         _ => {}
@@ -60,9 +81,10 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
 
 fn State.input(mut s: State, move ev: ui.InputEvent, cell: f32, mut cmds: ui.Cmds<Msg>) {
     let i = s.active
-    s.rows = std.num.max(1u32, (ev.rect.h / ROW).to_u32())
+    s.rows = std.num.max(1u32, (std.num.max(0.0f32, ev.rect.h - 8.0) / ROW).to_u32())
     s.cols = std.num.max(1u32, ((std.num.max(GUTTER, ev.rect.w) - GUTTER) / cell).to_u32())
     let was_dirty = s.files[i].dirty
+    let before = s.files[i].meta
     match move ev.kind {
         .Text { text } => s.files[i].insert(text)
         .Key { key, .. } => s.key(key, ev.mods, mut cmds)
@@ -76,13 +98,18 @@ fn State.input(mut s: State, move ev: ui.InputEvent, cell: f32, mut cmds: ui.Cmd
             return
         }
         .Down { .. } | .Move => {
-            let row = (std.num.max(0.0f32, ev.y) / ROW).to_u32()
+            let row = (std.num.max(0.0f32, ev.y - 8.0) / ROW).to_u32()
             let col = (std.num.max(0.0f32, ev.x - GUTTER) / cell + 0.5).to_u32()
             s.files[i].pointer(row, col, s.dragging || ev.mods.shift)
             s.dragging = true
         }
         .Up { .. } | .Cancel | .Blur => { s.dragging = false; return }
         _ => return
+    }
+    let after = s.files[i].meta
+    if before[0] != after[0] || before[4] != after[4] || before[5] != after[5] ||
+        (before[2] != before[3] && s.files[i].dirty) {
+        s.outline_due = std.perf.now_ns() + 300_000_000
     }
     if was_dirty != s.files[i].dirty { s.explorer_rev += 1 }
     s.files[i].reveal(s.rows, s.cols)
@@ -106,25 +133,94 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     let code = ui.key("root").child("body").child("main").child("code")
     match move msg {
         .Input(e, cell) => s.input(move e, cell, mut cmds)
-        .Open(i) => { s.open_index = .Some(i); cmds.focus(code) }
-        .Save => { s.request = "save"; cmds.focus(code) }
+        .Panel(name) => {
+            if name == "help" {
+                s.output = "Bloide   ·   Keyboard shortcuts\nCtrl+P  Go to file       Ctrl+G  Go to line       Ctrl+F  Find       F3  Next match\nCtrl+/  Comment          Alt+Shift+F  Format      Ctrl+Space  Complete\nF12  Definition          Shift+F12  References    F2  Rename\nCtrl+S  Save             Ctrl+Shift+S  Save all   F5  Run or stop"
+                s.menu = ""
+            } else if name == "output" {
+                s.output = if s.output.is_empty() { "Output\nNo command running. Use Check, Test or Run." } else { "" }
+                s.menu = ""
+            } else if name == "project" {
+                s.output = "Local workspace   ${s.root}\n${s.files.len()} files\nRenderer   ${s.renderer}\nCommands   blood check, blood test, blood run, blood run --dev --symbols"
+                s.menu = ""
+            } else {
+                s.menu = if name == s.menu { "" } else { move name }
+            }
+        }
+        .ToggleSidebar => { s.sidebar_hidden = !s.sidebar_hidden; s.menu = "" }
+        .ToggleFolder(folder) => s.toggle_folder(folder)
+        .CloseTab(i) => {
+            if s.files[i].dirty { s.status = "Save changes before closing this tab" }
+            else if s.tabs.len() < 2 { cmds.send(.Close) }
+            else {
+                let kept: Vec<u64> = []
+                for item in s.tabs { if item != i { kept.push(item) } }
+                s.tabs = move kept
+                if i == s.active { s.open_index = .Some(s.tabs[0]) }
+            }
+            cmds.focus(code)
+        }
+        .Open(i) => { s.menu = ""; s.open_index = .Some(i); cmds.focus(code) }
+        .Save => { s.menu = ""; s.request = "save"; cmds.focus(code) }
         .Query(q) => s.query = move q
-        .FocusFind => cmds.focus(ui.key("root").child("toolbar").child("query"))
+        .Prompt(mode) => {
+            s.menu = ""
+            if s.mode == "find" { s.last_query = s.query.clone() }
+            s.mode = move mode
+            s.query = if s.mode == "find" { s.last_query.clone() } else { "" }
+            cmds.focus(ui.key("root").child("toolbar").child("query"))
+        }
+        .Submit => {
+            if s.mode == "find" { cmds.send(.Find) }
+            else {
+                if s.mode == "file" { s.open_match() }
+                else { s.request = s.mode.clone() }
+                cmds.focus(code)
+            }
+        }
+        .Action(action) => {
+            s.menu = ""
+            if action == "scenery" { s.scenery = !s.scenery }
+            else if action == "undo" || action == "redo" {
+                let ch = if action == "undo" { 'z' } else { 'y' }
+                s.key(.Char { ch }, ui.Mods { ctrl: true }, mut cmds)
+                s.outline_due = std.perf.now_ns() + 300_000_000
+                s.explorer_rev += 1
+                s.files[s.active].reveal(s.rows, s.cols)
+            } else { s.request = move action }
+            cmds.focus(code)
+        }
+        .Jump(j) => {
+            if j < s.outline.len() && s.outline_due == 0 {
+                let pos = s.outline[j].start
+                s.files[s.active].select(pos, pos)
+                s.files[s.active].reveal(s.rows, s.cols)
+                cmds.focus(code)
+            }
+        }
         .Find => {
-            if s.files[s.active].find(s.query) {
+            if s.mode == "find" { s.last_query = s.query.clone() }
+            if s.files[s.active].find(s.last_query) {
                 s.files[s.active].reveal(s.rows, s.cols)
                 s.status = "Match"
             } else { s.status = "No match" }
             cmds.focus(code)
         }
-        .Start(action) => s.start(action)
+        .Start(action) => { s.menu = ""; s.start(action) }
         .Trust => {
             let action = std.mem.replace(mut s.pending, "")
             s.trusted = true
             s.start(action)
         }
         .HideOutput => s.output = ""
-        .Cancel => { s.pending = ""; s.closing = false; cmds.focus(code) }
+        .Cancel => {
+            s.pending = ""
+            s.closing = false
+            s.mode = "file"
+            s.menu = ""
+            s.query = ""
+            cmds.focus(code)
+        }
         .Close => { if s.ask_close() { cmds.quit() } }
         .SaveAndClose => s.request = "save-close"
         .Discard => cmds.quit()
@@ -135,17 +231,29 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
 fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let window = ui.Window.open(1120.0, 760.0, "Bloide", .Dark, .Standard { min_w_pt: 760.0, min_h_pt: 460.0 })
     if !window.is_open() {
-        std.sys.Stdio.eprintln("Bloide could not open the native window. Check your display and graphics driver.")
+        if std.sys.Env.var_non_empty("BLOIDE_TRY_GPU") is .None {
+            std.sys.Stdio.eprintln("Bloide could not open a window. Check the display connection and renderer.")
+        }
         return 2
     }
     defer window.close()
     s.host = window.host_handle()
+    s.renderer = renderer_name(s.host)
+    std.sys.Stdio.eprintln("Bloide renderer: ${s.renderer}")
+    s.art = artwork(mut window)
+    s.refresh_outline()
+    s.row_cache = new_row_cache()
+    defer drop_row_cache(s.row_cache)
     let scene = ui.Scene.new<Msg>(1120.0, 760.0)
     let runner = Runner {}
     defer runner.close()
     let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
     let first = true
     while !scene.quit {
+        if s.outline_due != 0 && std.perf.now_ns() >= s.outline_due {
+            s.refresh_outline()
+            scene.invalidate()
+        }
         if runner.poll() {
             s.output = runner.output.clone()
             s.running = runner.running
@@ -160,7 +268,12 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
             first = false
             scene.input_with(mut s, .Focus { id: ui.key("root").child("body").child("main").child("code") }, draw, on)
         }
-        let delay = if active || s.running { 16u64 } else { 250u64 }
+        // Keep polling responsive while a frame is waiting on the compositor.
+        // Idle windows sleep until the next input or outline deadline.
+        let delay = if window.has_pending_submit() { 4u64 }
+            else if active || s.running { 16u64 }
+            else if s.outline_due != 0 { 32u64 }
+            else { 250u64 }
         let n = window.poll_window(delay, mut events, mut scene, ui.OutlineText {})
         for j in 0..n {
             if events[j].kind == ui.engine.EV_QUIT {
@@ -172,10 +285,12 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
             if s.open_index is .Some(i) {
                 s.switch_to(i)
                 s.open_index = .None
+                if s.mode == "file" { s.query = "" }
                 scene.invalidate()
             }
             if s.clip != 0 {
                 s.clipboard(s.clip)
+                if s.clip != 'c' { s.outline_due = std.perf.now_ns() + 300_000_000 }
                 s.explorer_rev += 1
                 s.files[s.active].reveal(s.rows, s.cols)
                 s.clip = 0
@@ -186,10 +301,21 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
                 if action.starts_with("save") {
                     if s.save(action != "save") && action == "save-close" { return 0 }
                     s.closing = false
-                } else if action == "stop" || s.save(true) {
-                    if action == "stop" { runner.stop() } else { runner.start(s.root, action) }
-                    s.running = runner.running
-                    s.output = runner.output.clone()
+                } else if action == "new" || action == "newfolder" {
+                    s.create_entry(action == "newfolder")
+                    s.mode = "file"
+                    s.query = ""
+                } else if action == "stop" || action == "run" || action == "test" || action == "check" || action == "debug" {
+                    if action == "stop" || (s.trusted && s.save(true)) {
+                        if action == "stop" { runner.stop() } else { runner.start(s.root, action) }
+                        s.running = runner.running
+                        s.output = runner.output.clone()
+                    }
+                } else {
+                    let old = s.active
+                    s.edit_action(action)
+                    if old != s.active { s.remember_tab() }
+                    if s.mode != "find" { s.mode = "file"; s.query = "" }
                 }
                 scene.invalidate()
             }

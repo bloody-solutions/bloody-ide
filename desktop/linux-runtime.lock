@@ -50,3 +50,5 @@ e0c6b63ce4602a036a526f60fe5e6c1586710688058d98fc1001b9b3147b7efd https://deb.deb
 23a6f8a774d5dceda5f759b4ecdcdd652dfbefbf8271912e6a7ab0ee3250dc75 https://deb.debian.org/debian-security/pool/updates/main/libz/libzstd/libzstd1_1.5.7+dfsg-1+deb13u1_amd64.deb https://snapshot.debian.org/package/libzstd/1.5.7+dfsg-1+deb13u1/
 caf2f7d296b7522efe74e40a74bce762a3ce84c33b53b5e54e1248ac2e0a13a5 https://deb.debian.org/debian/pool/main/m/mesa/mesa-vulkan-drivers_25.0.7-2+deb13u1_amd64.deb https://snapshot.debian.org/package/mesa/25.0.7-2+deb13u1/
 c54f87069888f80ba4da586da6147d74c7598ccdd8b90906dbc4271fa414c738 https://deb.debian.org/debian/pool/main/libx/libx11/libx11-data_1.8.12-1_all.deb https://snapshot.debian.org/package/libx11/2:1.8.12-1/
+c1d97a5e32e2bc68e833b8abeae026b6306198e87ee4396a7ffecd4779caefbf https://deb.debian.org/debian/pool/main/libd/libdrm/libdrm-amdgpu1_2.4.124-2_amd64.deb https://snapshot.debian.org/package/libdrm/2.4.124-2/
+94497b7e17b6f574a0605b380d454e20d3f01a9c63b70c2a2263f679d30053e1 https://deb.debian.org/debian/pool/main/e/elfutils/libelf1t64_0.192-4_amd64.deb https://snapshot.debian.org/package/elfutils/0.192-4/

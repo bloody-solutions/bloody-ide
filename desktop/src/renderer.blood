@@ -1,0 +1,17 @@
+namespace studio
+
+// The first byte is wgpu-native v29's WGPUAdapterType. The remaining bytes
+// are the UTF-8 device name from this window's adapter.
+fn renderer_name(host: u64) -> str needs { ui.WindowHost } {
+    let bytes = [0u8; 1024]
+    let n = ui.WindowHost.renderer_info(host, mut bytes)
+    if n == 0 || n > bytes.len() { return "Unknown" }
+    let kind = match bytes[0] {
+        1 | 2 => "GPU"
+        3 => "CPU"
+        _ => "Unknown"
+    }
+    let name = std.text.from_utf8_slice(bytes[1..n]) ?? return kind
+    if name.is_empty() { return kind }
+    "$kind · $name"
+}

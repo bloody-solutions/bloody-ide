@@ -1,0 +1,79 @@
+--- a/host/abi.blood
++++ b/host/abi.blood
+@@ -469,0 +470 @@
++    fn renderer_info(host: u64, mut out: [u8]) -> u64 = "blood_ui_renderer_info"
+--- a/linux/shell_linux.c
++++ b/linux/shell_linux.c
+@@ -1076 +1076 @@
+-        if (!ok) fprintf(stderr, "ui linux: no Wayland (WAYLAND_DISPLAY) or X11 (DISPLAY) display to open a window on\n");
++        if (!ok && !(wl && *wl) && !(x && *x)) fprintf(stderr, "ui linux: no Wayland (WAYLAND_DISPLAY) or X11 (DISPLAY) display to open a window on\n");
+@@ -2049,0 +2050,8 @@
++#if UI_LINUX_HAS_WGPU
++uint64_t ui_gpu_renderer_info(const UiGpu *g, uint8_t *out, uint64_t cap);
++uint64_t blood_ui_renderer_info(uint64_t host, uint8_t *out, uint64_t cap) {
++    BORROW_SHELL(s, host);
++    return s ? ui_gpu_renderer_info(s->gpu, out, cap) : 0;
++}
++#endif
++
+--- a/linux/wgpu_linux.c
++++ b/linux/wgpu_linux.c
+@@ -798 +798 @@
+-            fprintf(stderr, "ui wgpu: no Vulkan graphics adapter; install a Vulkan driver and "
++            if (!getenv("BLOIDE_TRY_GPU")) fprintf(stderr, "ui wgpu: no Vulkan graphics adapter; install a Vulkan driver and "
+@@ -812,0 +813 @@
++    aopts.powerPreference = WGPUPowerPreference_HighPerformance;
+@@ -835,0 +837,13 @@
++    // A system ICD can silently return a CPU. Let the launcher try private
++    // hardware drivers before accepting a software renderer.
++    if (getenv("BLOIDE_REQUIRE_GPU")) {
++        WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
++        if (wgpuAdapterGetInfo(g->adapter, &info) == WGPUStatus_Success) {
++            bool software = info.adapterType == WGPUAdapterType_CPU;
++            wgpuAdapterInfoFreeMembers(info);
++            if (software) {
++                ui_gpu_destroy(g);
++                return NULL;
++            }
++        }
++    }
+@@ -904,0 +919,16 @@
++}
++
++// Read the adapter used to create this window's device. No second request.
++uint64_t ui_gpu_renderer_info(const UiGpu *g, uint8_t *out, uint64_t cap) {
++    if (!g || !g->adapter || !out || !cap) return 0;
++    WGPUAdapterInfo info = WGPU_ADAPTER_INFO_INIT;
++    if (wgpuAdapterGetInfo(g->adapter, &info) != WGPUStatus_Success) return 0;
++    WGPUStringView name = info.device;
++    if (!name.data || !name.length) name = info.description;
++    size_t n = name.data ? name.length : 0;
++    if (n == WGPU_STRLEN) n = strlen(name.data);
++    if (n >= cap) n = 0;
++    out[0] = (uint8_t)info.adapterType;
++    if (n) memcpy(out + 1, name.data, n);
++    wgpuAdapterInfoFreeMembers(info);
++    return 1 + n;
+@@ -1523 +1553 @@
+-            : (WGPUColor){ srgb_to_lin(22), srgb_to_lin(22), srgb_to_lin(24), 1.0 };
++            : (WGPUColor){ srgb_to_lin(6), srgb_to_lin(4), srgb_to_lin(9), 1.0 };
+--- a/linux/wayland_stubs.c
++++ b/linux/wayland_stubs.c
+@@ -5,0 +6,7 @@
++#endif
++
++#if !defined(UI_LINUX_HAS_SHELL) || !UI_LINUX_HAS_SHELL || !UI_LINUX_HAS_WGPU
++uint64_t blood_ui_renderer_info(uint64_t host, uint8_t *out, uint64_t cap) {
++    (void)host; (void)out; (void)cap;
++    return 0;
++}
+--- a/linux/shaders.wgsl.inc
++++ b/linux/shaders.wgsl.inc
+@@ -276,0 +277,7 @@
++    // Opaque panels and text highlights need only the exact sharp-rect
++    // coverage. Skip the rounded-rect SDF, border and shadow paths.
++    if (q.kind == 0u && all(q.radii == vec2<u32>(0u)) && q.border.x == 0u && all(q.shadow == vec2<u32>(0u))) {
++        let flat_fill = fill * (sharp_fill_cov(q.rect, pt) * clip_cov);
++        if (flat_fill.a <= 0.0005) { discard; }
++        return flat_fill;
++    }

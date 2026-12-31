@@ -4,14 +4,32 @@
 # All keyboard input goes to an isolated Xvfb server.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-archive=${1:-.build/Bloide-Linux-x86_64-v3.tar.gz}
+archive=${1:-.build/Bloide-Linux-x86_64-v4.tar.gz}
 mkdir -p .build
 work=$(mktemp -d "$PWD/.build/desktop test.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 tar -xzf "$archive" -C "$work"
-cd "$work/Bloide-v3"
+cd "$work/Bloide-v4"
 mkdir -m 700 "$work/home"
 { printf '%s\n' '// bloide smoke 123'; cat example/src/main.blood; } > "$work/expected"
+# Verify the explicit CPU option independently, even on a GPU-equipped runner.
+env -i HOME="$work/home" PATH=/usr/bin:/bin ./bloide --graphics --software example \
+    --headless-render "$work/frame.png" --frames 2 > "$work/render.log" 2>&1
+test -s "$work/frame.png"
+grep -F 'Bloide graphics: bundled CPU renderer' "$work/render.log"
+grep -F 'Bloide renderer: CPU' "$work/render.log"
+if grep -q 'retrying' "$work/render.log"; then exit 1; fi
+
+# Even a functioning loader may offer only a CPU adapter. Prove that
+# strict GPU mode rejects it rather than reporting hardware acceleration.
+status=0
+env -i HOME="$work/home" PATH=/usr/bin:/bin LD_LIBRARY_PATH="$PWD/runtime/mesa" \
+    VK_DRIVER_FILES="$PWD/runtime/mesa/lvp_icd.json" ./bloide --system-gpu example \
+    --headless-render "$work/unexpected.png" --frames 2 > "$work/strict.log" 2>&1 || status=$?
+test "$status" -eq 2
+test ! -e "$work/unexpected.png"
+if grep -q 'retrying' "$work/strict.log"; then exit 1; fi
+
 xvfb-run -a bash -eu <<'TEST'
 # Broken system Vulkan paths must fall back to the private driver. Do not
 # donate a system XKB path or a search path for libraries to the app.
@@ -28,7 +46,7 @@ cleanup() {
 trap cleanup EXIT
 for i in {1..200}; do
     kill -0 "$pid"
-    if grep -q 'retrying' ../app.log &&
+    if grep -q 'retrying' ../app.log && grep -q 'Bloide renderer:' ../app.log &&
         window=$(xdotool search --onlyvisible --name '^Bloide$'); then break; fi
     sleep .1
 done
@@ -44,7 +62,7 @@ for i in {1..100}; do
 done
 cmp ../expected example/src/main.blood
 kill -0 "$pid"
-if grep -q 'xkbcommon: ERROR' ../app.log; then exit 1; fi
+if grep -Eq 'xkbcommon: ERROR|ui linux: no Wayland|ui wgpu: no Vulkan|could not open a window' ../app.log; then exit 1; fi
 xdotool key ctrl+q
 for i in {1..50}; do
     if ! kill -0 "$pid" 2>/dev/null; then break; fi

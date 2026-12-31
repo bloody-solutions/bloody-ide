@@ -1,0 +1,91 @@
+namespace studio
+
+test "new source opens a dirty tab and Save creates it exclusively" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-create") { dir =>
+            std.sys.Fs.write_atomic(std.path.join(dir, "main.blood"), "namespace demo")?
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            let path = std.path.join(s.root, "stats.blood")
+            s.query = "  stats  "
+            s.create_entry(false)
+            assert s.active == 1 && s.tabs[0] == 1 && s.explorer_rev > 0
+            let revision = s.explorer_rev
+            assert s.files[1].path == path && s.files[1].fresh && s.changed()
+            assert (try std.sys.Fs.lstat(path)) is .Err(e) && e.kind is .NotFound
+            s.query = "stats.blood"
+            s.create_entry(false)
+            assert s.files.len() == 2 && s.explorer_rev == revision
+            s.files[1].insert("fn total() {}")
+            std.sys.Fs.write_atomic(path, "external")?
+            assert !s.save(false) && s.files[1].fresh && s.changed()
+            assert std.sys.Fs.read_text(path)? == "external"
+        }?
+    }
+}
+
+test "a folder replaced by a link while editing cannot redirect a new file" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-relink") { dir =>
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            let src = std.path.join(s.root, "src")
+            let moved = std.path.join(s.root, "moved")
+            std.sys.Fs.create_dir(src)?
+            s.query = "src/demo.blood"
+            s.create_entry(false)
+            assert s.active == 1 && s.files[1].fresh
+            std.sys.Fs.rename(src, moved)?
+            std.sys.Fs.symlink("moved", src)?
+            assert !s.save(false) && s.changed()
+            assert std.sys.Fs.list(moved)?.is_empty()
+        }?
+    }
+}
+
+test "new folders appear immediately and can hold a source file" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-folder") { dir =>
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            s.query = "  source  "
+            s.create_entry(true)
+            assert s.folders.len() == 1 && s.folders[0] == "source"
+            assert s.explorer_rev == 1 && s.active == 0
+            assert std.sys.Fs.lstat(std.path.join(dir, "source"))?.kind is .Dir
+            s.create_entry(true)
+            assert s.folders.len() == 1 && s.explorer_rev == 1
+            s.query = "source/math.blood"
+            s.create_entry(false)
+            assert s.active == 1 && s.files[1].fresh
+            s.files[1].insert("namespace maths")
+            assert s.save(false) && !s.files[1].fresh
+            assert std.sys.Fs.read_text(std.path.join(dir, "source/math.blood"))? == "namespace maths"
+        }?
+    }
+}
+
+test "create rejects invalid paths, existing entries and symbolic links" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-block") { dir =>
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            std.sys.Fs.create_dir(std.path.join(dir, "src"))?
+            std.sys.Fs.write_atomic(std.path.join(dir, "old.blood"), "untouched")?
+            std.sys.Fs.symlink("src", std.path.join(dir, "linked"))?
+            std.sys.Fs.symlink("missing", std.path.join(dir, "dangling.blood"))?
+            for name in ["", " ", ".", "..", ".env", ".git/config", "/tmp", "a/", "a\\b",
+                         "C:temp", "a\0b", "src/../other", "src/.hidden", "src/a/b",
+                         "../escape", "src//name", "target/new", "node_modules/new", "old.blood",
+                         "dangling.blood", "linked/new", "missing/new", "old.blood/new"] {
+                s.query = name.clone()
+                s.create_entry(false)
+                s.create_entry(true)
+                assert s.active == 0 && s.files.len() == 1 && s.folders.is_empty()
+                assert s.explorer_rev == 0 && !s.changed()
+            }
+            assert !safe_creation_parent(std.path.join(s.root, "linked/new.blood"))
+            assert std.sys.Fs.read_text(std.path.join(dir, "old.blood"))? == "untouched"
+        }?
+    }
+}

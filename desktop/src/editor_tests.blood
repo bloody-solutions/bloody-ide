@@ -79,3 +79,49 @@ test "opening another file keeps edits, save preserves CRLF and refuses external
         }?
     }
 }
+
+test "the recent tab list keeps buffer changes and ignores duplicate visits" {
+    let a = Buffer { path: "/app/src/main.blood" }
+    let b = Buffer { path: "/app/src/stats.blood" }
+    a.open("namespace demo")
+    b.open("fn count() {}")
+    let s = State { root: "/app" }
+    defer s.close()
+    s.files.push(move a)
+    s.files.push(move b)
+    s.remember_tab()
+    s.files[0].insert("// ")
+    s.query = "STATS"
+    s.open_match()
+    assert s.open_index is .Some(1)
+    provide { std.sys.Host } {
+        s.switch_to(1)
+        s.switch_to(1)
+        assert s.tabs.len() == 2 && s.tabs[1] == 0
+        assert s.outline.len() == 1 && s.outline[0].name == "count"
+        s.switch_to(0)
+        assert s.tabs[0] == 0 && s.tabs[1] == 1
+        assert s.files[0].dirty && s.files[0].slice(0, 3) == "// "
+    }
+}
+
+test "typing defers the outline and a stale entry cannot change the cursor" {
+    let b = Buffer { path: "main.blood" }
+    b.open("fn check() {}")
+    let s = State { root: "." }
+    defer s.close()
+    s.files.push(move b)
+    s.refresh_outline()
+    let w = ui.Scene.new<Msg>(1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let code = ui.key("root").child("body").child("main").child("code")
+    w.input_with(mut s, .Focus { id: code }, draw, on)
+    w.input_with(mut s, .Commit { text: "// note " }, draw, on)
+    assert s.outline_due != 0 && s.outline.len() == 1
+    let pos = s.files[0].meta[3]
+    let _ = on(mut s, .Jump(0), ui.Cmds.new<Msg>())
+    assert s.files[0].meta[3] == pos
+    s.refresh_outline()
+    assert s.outline.is_empty()
+}

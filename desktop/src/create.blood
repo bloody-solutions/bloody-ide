@@ -1,0 +1,67 @@
+namespace studio
+
+priv fn plain_entry(name: str) -> bool {
+    if name.is_empty() || name.len() > 255 || name.starts_with(".") ||
+        name.ends_with(".") || name.contains("..") || name.trim() != name { return false }
+    for ch in name.chars() {
+        if ch != '_' && ch != '-' && ch != '.' && ch != ' ' &&
+            !std.text.is_alphanumeric(std.text.Char(ch)) { return false }
+    }
+    true
+}
+
+// Project paths start at the resolved root. Recheck the parent on Save too,
+// since a directory can be replaced while its new buffer is open.
+fn safe_creation_parent(path: str) -> bool needs { std.sys.Fs } {
+    let parent = std.path.parent(path) ?? return false
+    let info = std.sys.Fs.lstat(parent) ?? return false
+    if !(info.kind is .Dir) { return false }
+    let resolved = std.sys.Fs.resolve(parent) ?? return false
+    resolved == parent
+}
+
+fn State.create_entry(mut s: State, folder: bool) needs { std.sys.Fs } {
+    let name = s.query.trim()
+    s.status = if folder { "Enter a folder name" } else { "Enter a file name, for example src/math.blood" }
+    if name.is_empty() || name.len() > 511 { return }
+    let parts = name.split("/")
+    if parts.len() > 2 || (folder && parts.len() != 1) { return }
+    for part in parts { if !plain_entry(part) { return } }
+    if (folder || parts.len() == 2) && (parts[0] == "target" || parts[0] == "node_modules") {
+        s.status = "Choose a folder shown in the project"
+        return
+    }
+    let leaf = parts[parts.len() - 1]
+    let relative = name.clone()
+    if !folder && !leaf.ends_with(".blood") {
+        if leaf.contains(".") || leaf.len() > 249 { s.status = "Choose a .blood file name"; return }
+        relative.push(".blood")
+    }
+    let path = std.path.join(s.root, relative)
+    if !safe_creation_parent(path) {
+        s.status = "Choose an existing project folder without symbolic links"
+        return
+    }
+    for file in s.files {
+        if file.path == path { s.status = "$relative is already in this project"; return }
+    }
+    match try std.sys.Fs.lstat(path) {
+        .Ok(_) => { s.status = "$relative already exists"; return }
+        .Err(e) => {
+            if !(e.kind is .NotFound) { s.status = "Cannot check $relative"; return }
+        }
+    }
+    if folder {
+        std.sys.Fs.create_dir(path) catch { _ => { s.status = "Cannot create $name"; return } }
+        s.folders.push(name.clone())
+        s.explorer_rev += 1
+        s.status = "Created folder $name"
+        return
+    }
+    let b = Buffer { path: move path, fresh: true, dirty: true }
+    b.open("")
+    let index = s.files.len()
+    s.files.push(move b)
+    s.switch_to(index)
+    s.status = "Save to create $relative"
+}

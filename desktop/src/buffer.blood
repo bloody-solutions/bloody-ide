@@ -37,6 +37,7 @@ fn Buffer.slice(b: Buffer, start: u32, end: u32) -> str {
 
 fn Buffer.save(mut b: Buffer) -> str needs { std.sys.Fs } {
     if b.fresh {
+        if !safe_creation_parent(b.path) { return "Cannot create file. Check the project folder" }
         let fd = std.sys.Fs.open(b.path, .CreateNew) ?? return "Cannot create ${b.path}"
         defer std.sys.Fs.close_quiet(move fd)
         let text = b.slice(0, b.meta[0])

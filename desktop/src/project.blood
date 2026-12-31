@@ -19,6 +19,20 @@ struct State {
     rows: u32 = 23
     cols: u32 = 90
     host: u64 = 0
+    renderer: str = "Unknown"
+    row_cache: u64 = 0
+    outline: Vec<Symbol> = []
+    outline_due: u64 = 0
+    tabs: Vec<u64> = []
+    mode: str = "file"
+    menu: str = ""
+    collapsed: Vec<str> = []
+    folders: Vec<str> = []
+    sidebar_hidden: bool = false
+    scenery: bool = true
+    demo: bool = false
+    last_query: str = ""
+    art: Artwork = Artwork {}
 }
 
 fn State.close(mut s: State) {
@@ -67,6 +81,13 @@ fn project(input: str) -> Option<State> needs { std.sys.Fs } {
     let root = if dir { path.clone() } else { std.path.parent(path) ?? return .None }
     let s = State { root: root.clone() }
     let paths: Vec<str> = []
+    if dir && root.ends_with("/example") {
+        let readme = std.path.join(root, "README.md")
+        let docs = std.sys.Fs.list(root) ?? return .None
+        for item in docs {
+            if item.kind is .File && item.name == "README.md" { paths.push(readme.clone()) }
+        }
+    }
     if dir { sources(root, 0, mut paths) } else { paths.push(path.clone()) }
     std.slice.sort(mut paths.view_of_mut())
     for name in paths {
@@ -82,6 +103,16 @@ fn project(input: str) -> Option<State> needs { std.sys.Fs } {
         s.status = "New file. Save to create main.blood"
     }
     if !s.files[s.active].load() { return .None }
+    s.tabs.push(s.active)
+    if root.ends_with("/example") && s.files[s.active].path.ends_with("/src/main.blood") {
+        for i in 0..s.files.len() {
+            if s.files[i].path.ends_with("/src/catalog.blood") {
+                s.demo = true
+                s.tabs.push(i)
+                break
+            }
+        }
+    }
     .Some(move s)
 }
 
@@ -89,6 +120,8 @@ fn State.switch_to(mut s: State, i: u64) needs { std.sys.Fs } {
     if s.files[i].load() {
         s.explorer_rev += 1
         s.active = i
+        s.remember_tab()
+        s.refresh_outline()
         s.status = "Ready"
     } else {
         s.status = "Cannot open file. Check access, UTF-8 and the 32 MiB limit"
@@ -108,4 +141,28 @@ fn State.clipboard(mut s: State, ch: u32) needs { ui.WindowHost } {
     if ui.engine.host_clipboard_write(s.host, s.files[s.active].slice(a, z)) {
         if ch == 'x' { s.files[s.active].command(4) }
     } else { s.status = "Clipboard unavailable" }
+}
+
+// Keep a short list of recently visited buffers. Evicting a tab never
+// unloads a document, its undo history or an unsaved change.
+fn State.remember_tab(mut s: State) {
+    let next: Vec<u64> = [s.active]
+    for i in s.tabs {
+        if i != s.active && next.len() < 6 { next.push(i) }
+    }
+    s.tabs = move next
+}
+
+fn State.open_match(mut s: State) {
+    let query = std.text.ascii_lower_str(s.query)
+    if query.is_empty() { return }
+    for i in 0..s.files.len() {
+        let path = s.files[i].path
+        let relative = path[std.num.min(s.root.len(), path.len())..].clone()
+        if std.text.ascii_lower_str(relative).contains(query) {
+            s.open_index = .Some(i)
+            return
+        }
+    }
+    s.status = "No matching file"
 }
