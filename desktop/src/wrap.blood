@@ -1,0 +1,163 @@
+namespace studio
+
+// Keep the editor's positions in UTF-16. Painting, navigation and hit tests
+// all use the same half-open ranges. Only the final slice owns the EOL.
+@derive(Copy, Eq)
+struct VisualLine {
+    number: u32
+    origin: u32
+    start: u32
+    end: u32
+    limit: u32
+}
+
+fn VisualLine.contains(r: VisualLine, pos: u32) -> bool {
+    r.start <= pos && (pos < r.end || (pos == r.end && r.end == r.limit))
+}
+
+priv fn Buffer.safe_offset(b: Buffer, pos: u32) -> u32 {
+    if pos == 0 || pos >= b.meta[0] { return pos }
+    let unit = [0u16]
+    let _ = editor.read(b.handle, pos, mut unit)
+    if std.utf16.is_low_surrogate(unit[0]) { pos - 1 } else { pos }
+}
+
+fn Buffer.segment(b: Buffer, line: [u32; 3], offset: u32, columns: u32) -> VisualLine {
+    let a = line[1] + std.num.min(offset, line[2] - line[1])
+    let width = std.num.max(2u32, columns)
+    let z = line[2]
+    if z - a > width {
+        // For minified input use a grid so jumping to either end costs O(1).
+        if z - line[1] > 65536 {
+            let next = ((a - line[1] + 1) / width + 1) * width
+            z = b.safe_offset(std.num.min(line[2], line[1] + next))
+        } else {
+            let units = Vec.filled<u16>(width.to_u64() + 1, 0u16)
+            let _ = editor.read(b.handle, a, mut units.view_of_mut())
+            z = a + width
+            if std.utf16.is_low_surrogate(units[width.to_u64()]) { z -= 1 }
+            let at = z - a
+            while at > width / 3 {
+                let c = units[at.to_u64() - 1]
+                if c == 32 || c == 9 { z = a + at; break }
+                at -= 1
+            }
+        }
+    }
+    VisualLine { number: line[0], origin: line[1], start: a, end: z, limit: line[2] }
+}
+
+fn Buffer.first_visible(b: Buffer, cols: u32) -> VisualLine {
+    let line = b.line(std.num.min(b.top, b.meta[1] - 1), true)
+    let offset = if b.wrap_offset < line[2] - line[1] { b.safe_offset(line[1] + b.wrap_offset) - line[1] } else { 0u32 }
+    b.segment(line, offset, cols)
+}
+
+fn Buffer.next_visual(b: Buffer, r: VisualLine, cols: u32) -> VisualLine {
+    if r.end < r.limit { return b.segment([r.number, r.origin, r.limit], r.end - r.origin, cols) }
+    if r.number == b.meta[1] { return r }
+    b.segment(b.line(r.number, true), 0, cols)
+}
+
+// Locate a single row without enumerating the rest of the document.
+fn Buffer.visual_at(b: Buffer, pos: u32, cols: u32) -> VisualLine {
+    let line = b.line(pos, false)
+    let width = std.num.max(2u32, cols)
+    let offset = if line[2] - line[1] > 65536 { b.safe_offset(pos - (pos - line[1]) % width) - line[1] } else { 0u32 }
+    let r = b.segment(line, offset, cols)
+    while r.end < r.limit && pos >= r.end { r = b.next_visual(r, cols) }
+    r
+}
+
+fn Buffer.previous_visual(b: Buffer, r: VisualLine, cols: u32) -> VisualLine {
+    if r.start == 0 { return r }
+    b.visual_at(r.start - 1, cols)
+}
+
+fn Buffer.wrap_scroll(mut b: Buffer, forward: bool, rows: u32, cols: u32) {
+    if rows == 0 { return }
+    let r = b.first_visible(cols)
+    for i in 0..rows {
+        let next = if forward { b.next_visual(r, cols) } else { b.previous_visual(r, cols) }
+        if next == r { break }
+        r = next
+    }
+    b.top = r.number - 1
+    b.wrap_offset = r.start - r.origin
+}
+
+fn Buffer.wrap_reveal(mut b: Buffer, rows: u32, cols: u32) {
+    b.left = 0
+    let pos = b.meta[3]
+    let first = b.first_visible(cols)
+    let r = first
+    if pos >= first.start {
+        for i in 0..rows {
+            if r.contains(pos) { return }
+            if r.end == b.meta[0] { break }
+            r = b.next_visual(r, cols)
+        }
+    }
+    r = b.visual_at(pos, cols)
+    if pos >= first.start {
+        // Gather at most one screen of context, scanning each source line once.
+        let left = std.num.max(1u32, rows) - 1
+        while left > 0 && r.start > 0 {
+            if r.start == r.origin {
+                r = b.previous_visual(r, cols)
+                left -= 1
+            } else if r.limit - r.origin > 65536 {
+                r = b.previous_visual(r, cols)
+                left -= 1
+            } else {
+                let piece = b.segment([r.number, r.origin, r.limit], 0, cols)
+                let starts: Vec<VisualLine> = []
+                while piece.start < r.start {
+                    starts.push(piece)
+                    piece = b.next_visual(piece, cols)
+                }
+                let count = std.num.min(left, starts.len().to_u32())
+                r = starts[starts.len() - count.to_u64()]
+                left -= count
+            }
+        }
+    }
+    b.top = r.number - 1
+    b.wrap_offset = r.start - r.origin
+}
+
+fn State.reveal(mut s: State) {
+    if s.prefs.wrap { s.files[s.active].wrap_reveal(s.rows, s.cols) }
+    else { s.files[s.active].reveal(s.rows, s.cols) }
+}
+
+fn State.hit_row(s: State, row: u32, col: u32, hover: bool = false) -> (u32, u32) {
+    if !s.prefs.wrap { return (row, col) }
+    let b = s.files[s.active]
+    let r = b.first_visible(s.cols)
+    for i in 0..row {
+        let next = b.next_visual(r, s.cols)
+        if next == r { return (b.meta[1] - b.top, col) }
+        r = next
+    }
+    if hover && col >= r.end - r.start { return (b.meta[1] - b.top, 0u32) }
+    (r.number - 1 - b.top, r.start - r.origin + std.num.min(col, r.end - r.start))
+}
+
+fn Buffer.wrap_key(mut b: Buffer, direction: u32, extend: bool, rows: u32, cols: u32) {
+    let pos = b.meta[3]
+    let r = b.visual_at(pos, cols)
+    let col = pos - r.start
+    let count = if direction >= 6 { rows } else { 1u32 }
+    if direction != 4 && direction != 5 {
+        for i in 0..count {
+            let next = if direction == 2 || direction == 6 { b.previous_visual(r, cols) } else { b.next_visual(r, cols) }
+            if next == r { break }
+            r = next
+        }
+    }
+    let last = if r.end == r.limit { r.end } else { r.end - 1 }
+    let at = if direction == 4 { r.start } else if direction == 5 { last } else { std.num.min(r.start + col, last) }
+    at = b.safe_offset(at)
+    b.select(if extend { b.meta[2] } else { at }, at)
+}

@@ -1,0 +1,169 @@
+namespace studio
+
+test "settings persist all nine controls and restore the active palette" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-preferences") { dir =>
+            std.sys.Fs.write_atomic(std.path.join(dir, "main.blood"), "namespace demo\n")?
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            s.restore_session(dir)
+            let cmds = ui.Cmds.new<Msg>()
+            s.configure(.Show, mut cmds)
+            s.configure(.Choose(0), mut cmds)
+            s.configure(.Apply(1), mut cmds)
+            s.configure(.Choose(1), mut cmds)
+            s.configure(.Apply(10), mut cmds)
+            s.configure(.Choose(2), mut cmds)
+            s.configure(.Apply(0), mut cmds)
+            for i in 3..9u32 { s.configure(.Choose(i), mut cmds) }
+            s.configure(.Dismiss, mut cmds)
+            assert s.prefs_due > 0 && !s.changed()
+            s.store_session()
+            assert s.prefs_due == 0
+            let .Some(p) = project(dir) else { assert false; return }
+            defer p.close()
+            p.restore_session(dir)
+            assert p.prefs.colour == "blood" && p.art.theme_id == 1 && p.palette().paper == 0x0a0a0a
+            assert p.code_size.to_u32() == 20 && p.row_height == ROW + 4.0 && p.prefs.indent == 2
+            assert !p.prefs.format_on_save && !p.prefs.lines && p.prefs.wrap && !p.prefs.minimap
+            assert !p.prefs.motion && !p.prefs.button_sounds && !p.settings.open
+        }?
+    }
+}
+
+test "v6 sessions with midnight and no preferences recover drafts with web defaults" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-legacy") { dir =>
+            std.sys.Fs.write_atomic(std.path.join(dir, "main.blood"), "old")?
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            s.restore_session(dir)
+            let key = std.json.encode(s.workspace_key())
+            let json = "{\"project\":$key,\"active\":\"main.blood\",\"tabs\":[\"main.blood\"],"
+            json.push("\"size\":22,\"midnight\":true,\"sidebar_hidden\":true,\"live\":false,")
+            json.push("\"files\":[{\"name\":\"main.blood\",\"caret\":3,\"anchor\":1,\"top\":0,\"left\":0,")
+            json.push("\"draft\":true,\"fresh\":false,\"base\":\"old\",\"text\":\"new\"}]}")
+            let f = std.sys.AtomicFile.create(s.session_file, 384)?
+            f.write_all(json) catch { _ => { f.abort(); assert false; return } }
+            f.commit()?
+            s.restore_session(dir)
+            assert s.sidebar_hidden && !s.live && s.code_size.to_u32() == 22
+            assert s.changed() && s.files[0].slice(0, 3) == "new" && s.files[0].meta[2] == 1
+            assert s.dracula() && s.prefs.indent == 4 && s.prefs.format_on_save
+            assert s.prefs.lines && !s.prefs.wrap && s.prefs.minimap && s.prefs.motion && s.prefs.button_sounds
+        }?
+    }
+}
+
+test "Ctrl comma opens settings, isolates typing and restores editing on Escape" {
+    let b = Buffer { path: "main.blood" }
+    b.open("hello")
+    let s = State { root: "." }
+    s.files.push(move b)
+    s.tabs.push(0)
+    defer s.close()
+    let w = ui.Scene.new<Msg>(1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Focus { id: code_id() }, draw, on)
+    w.input_with(mut s, .Key { key: .Char { ch: ',' }, mods: ui.Mods { ctrl: true } }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.settings.open && !s.settings.expanded && s.dracula()
+    let e = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, a: 0, b: 97, mods: 0, t_ns: 0 }
+    assert !s.fast_event(e, mut w)
+    w.input_with(mut s, .Commit { text: "ignored" }, draw, on)
+    w.input_with(mut s, .Key { key: .Delete }, draw, on)
+    w.input_with(mut s, .Key { key: .Char { ch: 's' }, mods: ui.Mods { ctrl: true } }, draw, on)
+    assert !s.changed() && s.request.is_empty() && s.files[0].meta[3] == 0
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    w.input_with(mut s, .Key { key: .Down }, draw, on)
+    assert s.settings.expanded && s.settings.choice == 1 && s.dracula()
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    assert s.settings.open && !s.settings.expanded && s.dracula()
+    w.input_with(mut s, .Key { key: .Tab }, draw, on)
+    assert s.settings.field == 1 && s.settings.keyboard && !s.changed()
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert !s.settings.open
+    w.input_with(mut s, .Commit { text: "ok " }, draw, on)
+    assert s.files[0].slice(0, 8) == "ok hello"
+}
+
+test "theme and indent choices affect the current editor immediately" {
+    let b = Buffer { path: "main.blood" }
+    b.open("fn f() {}")
+    let s = State { root: "." }
+    s.files.push(move b)
+    s.tabs.push(0)
+    defer s.close()
+    let cmds = ui.Cmds.new<Msg>()
+    s.configure(.Heartbeat, mut cmds)
+    assert s.heartbeat && s.palette().paper == 0x000000
+    s.configure(.Show, mut cmds)
+    s.configure(.Choose(0), mut cmds)
+    s.configure(.Step(true), mut cmds)
+    s.configure(.Step(true), mut cmds)
+    s.configure(.Focus(true), mut cmds)
+    assert !s.settings.expanded && s.settings.field == 1 && s.setting_value(0) == 2
+    assert s.prefs.colour == "light" && s.art.theme_id == 2 && !s.heartbeat
+    assert s.palette().paper == 0xfcfcfe && tone(.Keyword, s.prefs.colour) == 0xb62167
+    s.configure(.Choose(2), mut cmds)
+    s.configure(.Apply(2), mut cmds)
+    s.configure(.Dismiss, mut cmds)
+    s.key(.Tab, ui.Mods {}, mut cmds)
+    assert s.prefs.indent == 8 && s.files[0].slice(0, 10) == "        fn"
+}
+
+test "format on save uses the chosen indent and can be disabled for literal saves" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-autoformat") { dir =>
+            let path = std.path.join(dir, "main.blood")
+            std.sys.Fs.write_atomic(path, "")?
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            let cmds = ui.Cmds.new<Msg>()
+            s.configure(.Choose(2), mut cmds)
+            s.configure(.Apply(0), mut cmds)
+            s.files[0].insert("fn f(){\nlet x=2\n}")
+            assert s.save(false) && !s.changed()
+            let formatted = "fn f() {\n  let x = 2\n}\n"
+            assert std.sys.Fs.read_text(path)? == formatted
+            assert s.files[0].slice(0, s.files[0].meta[0]) == formatted
+            s.configure(.Choose(3), mut cmds)
+            assert !s.prefs.format_on_save
+            s.files[0].select(0, s.files[0].meta[0])
+            s.files[0].insert("fn g(){}")
+            assert s.save(true) && !s.changed()
+            assert std.sys.Fs.read_text(path)? == "fn g(){}"
+        }?
+    }
+}
+
+test "settings clicks choose a theme, toggle formatting and dismiss without editing behind the panel" {
+    let b = Buffer { path: "main.blood" }
+    b.open("hello")
+    let s = State { root: "." }
+    s.files.push(move b)
+    s.tabs.push(0)
+    defer s.close()
+    let w = ui.Scene.new<Msg>(1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = on(mut s, .Setting(.Show), ui.Cmds.new<Msg>())
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 700.0, y: 215.0 }, draw, on)
+    w.input_with(mut s, .Up { x: 700.0, y: 215.0 }, draw, on)
+    assert s.settings.expanded && s.settings.field == 0
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 700.0, y: 307.0 }, draw, on)
+    w.input_with(mut s, .Up { x: 700.0, y: 307.0 }, draw, on)
+    assert !s.settings.expanded && s.prefs.colour == "light"
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 748.0, y: 360.0 }, draw, on)
+    w.input_with(mut s, .Up { x: 748.0, y: 360.0 }, draw, on)
+    assert !s.prefs.format_on_save && s.settings.open
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 912.0, y: 300.0 }, draw, on)
+    w.input_with(mut s, .Up { x: 912.0, y: 300.0 }, draw, on)
+    assert !s.settings.open && !s.changed() && s.files[0].meta[3] == 0
+}

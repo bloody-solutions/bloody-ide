@@ -11,7 +11,10 @@ test "session restores a draft, selection, tab order and preferences without tou
             let .Some(s) = project(root) else { assert false; return }
             defer s.close()
             s.restore_session(dir)
-            s.midnight = true
+            s.prefs.colour = "light"
+            s.prefs.indent = 8
+            s.prefs.wrap = true
+            s.prefs.minimap = false
             s.sidebar_hidden = true
             s.live = false
             s.code_size = 21.8
@@ -26,7 +29,7 @@ test "session restores a draft, selection, tab order and preferences without tou
             defer p.close()
             p.restore_session(dir)
             assert p.tabs.len() == 2 && p.tabs[0] == 1 && p.tabs[1] == 0 && p.active == 0
-            assert p.midnight && p.sidebar_hidden && !p.live && p.row_height == ROW + 5.0
+            assert p.prefs.colour == "light" && p.prefs.indent == 8 && p.prefs.wrap && !p.prefs.minimap && p.sidebar_hidden && !p.live && p.row_height == ROW + 5.0
             assert p.files[1].dirty && p.files[1].slice(0, 9) == "// draft\n"
             assert p.files[1].meta[2] == 8 && p.files[1].meta[3] == 3
             assert std.sys.Fs.read_text(main)? == "namespace demo\n"
@@ -37,7 +40,7 @@ test "session restores a draft, selection, tab order and preferences without tou
             let .Some(q) = project(root) else { assert false; return }
             defer q.close()
             q.restore_session(dir)
-            assert !q.changed() && q.midnight && q.tabs.len() == 2
+            assert !q.changed() && q.prefs.colour == "light" && q.tabs.len() == 2
         }?
     }
 }

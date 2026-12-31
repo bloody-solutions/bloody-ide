@@ -1,0 +1,80 @@
+namespace studio
+
+// Same short, original UI effects as browser/host/{arcade,pulse}.js.
+// PCM is copied synchronously. The optional audio client, its connection
+// and all device writes run outside the editor's frame loop.
+priv const AUDIO_RATE: u64 = 24000
+priv const AUDIO_TAU: f64 = 6.283185307179586
+
+fn cue_samples(name: str) -> Vec<f32> {
+    let (begin, end, ms) = match name {
+        "files" => (780.0f64, 495.0f64, 82u64)
+        "search" => (580.0f64, 1120.0f64, 94u64)
+        "snips" => (920.0f64, 615.0f64, 71u64)
+        "issues" => (370.0f64, 175.0f64, 114u64)
+        "terminal" => (280.0f64, 565.0f64, 89u64)
+        "help" => (740.0f64, 935.0f64, 117u64)
+        "settings" => (485.0f64, 335.0f64, 83u64)
+        "runMenu" => (680.0f64, 480.0f64, 60u64)
+        "run" => (220.0f64, 1120.0f64, 185u64)
+        "debug" => (880.0f64, 245.0f64, 212u64)
+        "stop" => (310.0f64, 115.0f64, 105u64)
+        "continueRun" => (340.0f64, 790.0f64, 106u64)
+        _ => return []
+    }
+    let count = ms * AUDIO_RATE / 1000
+    let rate = AUDIO_RATE.to_f64()
+    let steps = std.f64.round(ms.to_f64() / 12.0)
+    let phase = 0.0f64
+    let clip = Vec.filled<f32>(count, 0.0)
+    for i in 0..count {
+        let t = i.to_f64() / (count - 1).to_f64()
+        let hz = begin + (end - begin) * std.f64.round(t * steps) / steps
+        phase += AUDIO_TAU * hz / rate
+        let pulse = std.f64.sin(phase) + 0.26 * std.f64.sin(3.0 * phase)
+        let strike = 0.55 * std.f64.sin(2.71 * phase) * std.f64.exp(-8.0 * t)
+        let envelope = std.num.min(1.0f64, i.to_f64() / (rate * 0.0015)) * (1.0 - t) * (1.0 - t)
+        clip[i] = (0.054 * envelope * std.f64.round((pulse + strike) * 8.0) / 8.0).to_f32()
+    }
+    move clip
+}
+
+priv fn valve(mut clip: [f32], first: u64, hz: f64, decay: f64, level: f64) {
+    let rate = AUDIO_RATE.to_f64()
+    let count = std.f64.round(4.5 * decay * rate).to_u64()
+    let high = 1.0 - std.f64.exp(-AUDIO_TAU * 210.0 / rate)
+    let low = 1.0 - std.f64.exp(-AUDIO_TAU * 46.0 / rate)
+    let air = 0.0f64
+    let bass = 0.0f64
+    let seed = first + 17
+    for i in 0..count {
+        let t = i.to_f64() / rate
+        seed = (seed * 48271) % 2147483647
+        air += high * (seed.to_f64() / 1073741824.0 - 1.0 - air)
+        bass += low * (air - bass)
+        let noise = (air - bass) / std.f64.sqrt(high)
+        let attack = 1.0 - std.f64.exp(-t / 0.005)
+        let tail = std.num.min(1.0f64, (count - 1 - i).to_f64() / (rate * 0.02))
+        let envelope = attack * attack * std.f64.exp(-t / decay) * tail
+        let phase = AUDIO_TAU * hz * (t + 0.008 * (1.0 - std.f64.exp(-t / 0.017)))
+        let thud = std.f64.sin(phase) + 0.33 * std.f64.sin(phase * 1.83)
+        clip[first + i] = (level * envelope * (thud + 0.42 * noise)).to_f32()
+    }
+}
+
+fn beat_samples() -> Vec<f32> {
+    let pcm = Vec.filled<f32>(AUDIO_RATE, 0.0)
+    valve(mut pcm.view_of_mut(), 0, 57.0, 0.044, 0.125)
+    valve(mut pcm.view_of_mut(), AUDIO_RATE / 4, 75.0, 0.031, 0.088)
+    move pcm
+}
+
+fn play_sound(name: str) needs { ui.WindowHost } {
+    let clip = cue_samples(name)
+    if !clip.is_empty() { let _ = ui.WindowHost.bloide_audio(0, clip.view_of()) }
+}
+
+fn set_heartbeat(enabled: bool) needs { ui.WindowHost } {
+    let clip = if enabled { beat_samples() } else { [] }
+    let _ = ui.WindowHost.bloide_audio(1, clip.view_of())
+}

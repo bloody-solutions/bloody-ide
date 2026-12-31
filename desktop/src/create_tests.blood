@@ -60,7 +60,7 @@ test "new folders appear immediately and can hold a source file" {
             assert s.active == 1 && s.files[1].fresh
             s.files[1].insert("namespace maths")
             assert s.save(false) && !s.files[1].fresh
-            assert std.sys.Fs.read_text(std.path.join(dir, "source/math.blood"))? == "namespace maths"
+            assert std.sys.Fs.read_text(std.path.join(dir, "source/math.blood"))? == "namespace maths\n"
         }?
     }
 }

@@ -13,6 +13,7 @@ fn palette_items() -> Vec<PaletteItem> {
     let source = shared_commands()
     source.push("\n")
     source.push("""
+    native|settings|Editor settings|Ctrl ,
     native|newfolder|New folder|
     native|save-all|Save all|Ctrl Shift S
     native|close-current|Close tab|Ctrl W
@@ -34,6 +35,7 @@ fn command_for(action: str) -> Msg {
     match action {
         "new" | "newfolder" | "open" | "import" | "rename-file" | "delete" |
         "download" | "export" | "find" | "search" | "rename" | "palette" => .Prompt(action.clone())
+        "settings" | "theme" => .Setting(.Show)
         "files" => .Prompt("file")
         "goto" => .Prompt("go-line")
         "run" | "check" | "test" | "debug" | "stop" => .Start(action.clone())

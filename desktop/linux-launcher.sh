@@ -79,7 +79,7 @@ if [ "$system" = true ]; then
     if [ "$diagnostics" = true ]; then export VK_LOADER_DEBUG="${VK_LOADER_DEBUG:-error,warn}"; fi
     export BLOIDE_REQUIRE_GPU=1
     sys_loader=$loader
-    paths='$ORIGIN'"${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    paths='$ORIGIN:$ORIGIN/audio'"${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     if [ -d /run/opengl-driver ]; then
         paths="$paths:/run/opengl-driver/lib"
         for icd in /run/opengl-driver/share/vulkan/icd.d/*.json; do
@@ -112,7 +112,7 @@ fi
 # No system driver paths, filters or implicit layers for the private ICDs.
 unset VK_ICD_FILENAMES VK_ADD_DRIVER_FILES VK_LOADER_DRIVERS_SELECT VK_LOADER_DRIVERS_DISABLE
 export VK_LOADER_LAYERS_DISABLE='~implicit~'
-paths='$ORIGIN:$ORIGIN/mesa'
+paths='$ORIGIN:$ORIGIN/mesa:$ORIGIN/audio'
 if [ "$drm" = true ]; then
     drivers=
     for icd in "$mesa"/*_icd.json; do

@@ -1,0 +1,155 @@
+namespace studio
+
+// Break before a word where possible, keeping UTF-8 scalar boundaries even
+// in a generated signature with no whitespace.
+priv fn card_lines(mut v: ui.View<Msg>, text: str, width: f32, font: ui.Font, limit: u64) -> Vec<str> {
+    let result: Vec<str> = []
+    let i = 0u64
+    while i < text.len() && result.len() < limit {
+        if text.byte(i) == ' ' || text.byte(i) == 10 { i += 1; continue }
+        let end = std.text.find_byte_in(text, i, std.num.min(i + 360, text.len()), 10)
+        end = std.text.floor_char_boundary(text, end)
+        if v.measure_text(text[i..end], font) > width {
+            let a = i
+            let z = end
+            while z > a + 1 {
+                let mid = std.text.floor_char_boundary(text, (a + z) / 2)
+                if mid <= a { break }
+                if v.measure_text(text[i..mid], font) <= width { a = mid }
+                else { z = mid }
+            }
+            end = std.num.max(a, i + std.text.scalar_len(text.byte(i)))
+            let j = end
+            while j > i && text.byte(j-1) != ' ' { j -= 1 }
+            if j > i + (end-i)/3 { end = j }
+        }
+        let line = text[i..end].trim().clone()
+        if result.len() + 1 == limit && end < text.len() { line.push("…") }
+        result.push(move line)
+        i = end
+    }
+    move result
+}
+
+priv fn card_kind(info: HoverInfo) -> str {
+    if !info.kind.is_empty() { return info.kind.clone() }
+    let parts = info.origin.split("·")
+    if parts.len() > 1 {
+        if parts[0].trim() == "Blood" { return parts[1].trim().clone() }
+        return parts[0].trim().clone()
+    }
+    if info.signature.starts_with("namespace ") { "namespace" } else { "Blood" }
+}
+
+priv fn card_ink(s: State, kind: str) -> u32 {
+    match kind {
+        "function" | "method" | "fn" => tone(.Function, s.prefs.colour)
+        "struct" | "type" | "primitive type" => tone(.Type, s.prefs.colour)
+        "property" | "variable" | "parameter" => tone(.Parameter, s.prefs.colour)
+        _ => s.palette().accent
+    }
+}
+
+struct CardLayout {
+    rect: ui.Rect = ui.Rect.zero()
+    kind: str = ""
+    source: str = ""
+    lines: Vec<str> = []
+    docs: Vec<str> = []
+}
+
+fn card_layout(s: State, mut v: ui.View<Msg>) -> CardLayout {
+    let h = s.hover
+    let info = h.info
+    if info.signature.is_empty() || h.file != s.active || h.width < 160.0 || h.height < 80.0 { return CardLayout {} }
+    let kind = card_kind(info)
+    let name = std.text.ascii_upper_str(kind)
+    let source = if info.origin.is_empty() { "Blood" } else { "Blood 0.0.26" }
+    if info.target is .Some(loc) && loc.file < s.files.len() {
+        let path = source_path(s.root, s.files[loc.file].path)
+        let line = s.files[loc.file].line(loc.pos, false)[0]
+        source = "$path · $line"
+    }
+    let signature = if info.owner.is_empty() { info.signature.clone() } else { "${info.owner}.${info.signature}" }
+    let c = s.palette()
+    let gothic = s.dracula()
+    let size = if gothic { 14.0f32 } else { 13.5 }
+    let mono = ui.Font.sized(size, s.art.mono)
+    let normal = ui.Font.sized(13.0, s.art.regular)
+    let small = ui.Font.sized(11.5, s.art.mono)
+    let max_w = std.num.min(415.0f32, h.width - 12.0)
+    let content = std.num.max(v.measure_text(signature, mono), v.measure_text(info.docs, normal))
+    content = std.num.max(content, v.measure_text(name, small) + v.measure_text(source, small) + 32.0)
+    let width = std.num.min(max_w, std.num.max(252.0f32, content + 30.0))
+    let lines = card_lines(mut v, signature, width - 29.0, mono, 5)
+    let docs = card_lines(mut v, info.docs, width - 29.0, normal, 6)
+    let link = info.target is .Some
+    let body = 47.0f32 + 20.0 * lines.len().to_f32() + 19.0 * docs.len().to_f32()
+    let footer = if link { 33.0f32 } else { 0.0 }
+    let height = std.num.min(h.height - 8.0, body + footer)
+    let x = std.num.max(4.0f32, std.num.min(h.x - 12.0, h.width - width - 6.0))
+    let below = h.y + 0.5 * s.row_height
+    let y = if below + height <= h.height - 4.0 { below }
+        else { std.num.max(4.0f32, h.y - height - 0.5 * s.row_height) }
+    CardLayout { rect: ui.Rect.new(x, y, width, height), kind: move kind, source: move source,
+        lines: move lines, docs: move docs }
+}
+
+fn hover_view(s: State, mut v: ui.View<Msg>, layout: CardLayout) {
+    if layout.rect.w <= 0.0 { return }
+    let kind = layout.kind
+    let name = std.text.ascii_upper_str(kind)
+    let source = layout.source
+    let lines = layout.lines
+    let docs = layout.docs
+    let x = layout.rect.x
+    let y = layout.rect.y
+    let width = layout.rect.w
+    let height = layout.rect.h
+    let info = s.hover.info
+    let c = s.palette()
+    let gothic = s.dracula()
+    let size = if gothic { 14.0f32 } else { 13.5 }
+    let card = v.style(ui.Style {
+        bg: .Some(rgb(c.panel)), border: .Some(rgb(if gothic { 0x573139 } else { c.rule })), border_w: 1.0,
+        gradient: if gothic { .Some(ui.Gradient { from: rgb(0x180e16), to: rgb(0x0d0b10) }) } else { .None },
+        radius: if gothic { 2.0 } else { 5.0 }, shadow_alpha: 0.40, shadow_blur: 24.0, shadow_dy: 10.0, clip_children: true
+    })
+    let head = label(mut v, card_ink(s, kind), 11.0, s.art.mono)
+    let details = label(mut v, c.sub, 13.0, s.art.regular)
+    let origin = label(mut v, if gothic { 0xba9c8b } else { c.dim }, 11.5, s.art.mono)
+    v.col("hover", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y } }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(width), h: .Fixed(height), style: card }) { mut v =>
+            v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(14.0, 10.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.row("top", ui.Box { h: .Fixed(17.0), align: .Center, gap: 12.0 }) { mut v =>
+                    v.text("kind", name, head)
+                    v.space()
+                    v.text_box("origin", source, .Hug, .Hug, origin)
+                }
+                v.spacer("gap", .Hug, .Fixed(6.0))
+                let lexer = syntax.start("blood")
+                for i in 0..lines.len() {
+                    let row = CodeRow { text: lines[i].clone(), marks: RowMarks { size, palette: c.id } }
+                    syntax.lex_line(mut lexer, row.text, mut row.spans)
+                    v.row_ix(i, ui.Box { h: .Fixed(20.0), align: .Center }) { mut v => row.tokens(mut v, s.art) }
+                }
+                v.spacer("space", .Hug, .Fixed(5.0))
+                for i in 0..docs.len() {
+                    v.text_box("doc$i", docs[i], .Fill, .Fixed(19.0), details)
+                }
+            }
+            if info.target is .Some {
+                let rule = fill(mut v, if gothic { 0x472932 } else { c.line })
+                v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule })
+                let jump = label(mut v, c.accent, 12.0, s.art.regular)
+                let hint = label(mut v, c.dim, 11.5, s.art.regular)
+                let over = v.style(ui.Style { hover_bg: .Some(rgb(c.hover)) })
+                v.row("definition", ui.Box { h: .Fixed(32.0), style: over, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                    v.text("jump", "Go to definition", jump)
+                    v.space()
+                    v.text("hint", "Ctrl + click", hint)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,49 @@
+namespace studio
+
+test "wrapped rows and hit tests agree on words, hover gaps and empty lines" {
+    let b = Buffer { path: "main.blood" }
+    b.open("alpha bravo charlie\n\nend")
+    let s = State { root: ".", rows: 2, cols: 9 }
+    s.files.push(move b)
+    defer s.close()
+    s.prefs.wrap = true
+    let a = s.files[0].first_visible(9)
+    assert a.start == 0 && a.end == 6 && !a.contains(6)
+    let hit = s.hit_row(1, 2, true)
+    assert hit.0 == 0 && hit.1 == 8
+    s.hover_at(hit.0, hit.1, 80.0, 60.0)
+    assert s.hover.start == 6 && s.hover.end == 11
+    assert s.hit_row(0, 7, true).0 == 3
+    assert s.hit_row(2, 1).1 == 13
+    assert s.hit_row(3, 0).0 == 1
+    assert s.hit_row(4, 0).0 == 2
+    s.files[0].pointer(hit.0, hit.1, false)
+    assert s.files[0].meta[3] == 8
+    s.files[0].wrap_key(3, true, 2, 9)
+    s.reveal()
+    assert s.files[0].meta[2] == 8 && s.files[0].meta[3] == 14
+    assert s.files[0].top == 0 && s.files[0].wrap_offset == 6
+    s.files[0].wrap_scroll(true, 3, 9)
+    assert s.files[0].top == 2
+    s.files[0].wrap_scroll(false, 4, 9)
+    assert s.files[0].top == 0 && s.files[0].wrap_offset == 0
+}
+
+test "wrapping keeps surrogate pairs intact and reveals the end of minified input" {
+    let b = Buffer { path: "main.blood" }
+    b.open("abc🌻here")
+    defer editor.destroy(b.handle)
+    let a = b.first_visible(4)
+    assert a.end == 3
+    let next = b.next_visual(a, 4)
+    assert next.start == 3 && next.end == 7
+    let long = "ABCDEFGHIJ".repeat(7000)
+    b.insert(long)
+    b.select(b.meta[0], b.meta[0])
+    b.wrap_reveal(4, 32)
+    assert b.wrap_offset > 69000 && b.left == 0
+    b.wrap_scroll(true, 3, 32)
+    assert b.first_visible(32).contains(b.meta[0])
+    b.wrap_scroll(false, 2, 32)
+    assert !b.first_visible(32).contains(b.meta[0])
+}

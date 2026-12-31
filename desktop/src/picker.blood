@@ -132,7 +132,7 @@ priv fn State.prompt_picker(mut s: State, mode: str) {
 priv fn State.after_picker_edit(mut s: State) {
     s.explorer_rev += 1
     s.outline_due = std.perf.now_ns() + 260_000_000
-    s.files[s.active].reveal(s.rows, s.cols)
+    s.reveal()
 }
 
 priv fn find_from(b: Buffer, pattern: [u16], from: u32, backwards: bool, p: Picker) -> i32 {
@@ -201,7 +201,7 @@ priv fn State.find_text(mut s: State, backwards: bool, replace: bool, all: bool)
         return
     }
     s.files[i].select(hit.to_u32(), hit.to_u32() + pattern.len().to_u32())
-    s.files[i].reveal(s.rows, s.cols)
+    s.reveal()
     s.status = if replace { "Replaced" } else { "Match" }
 }
 
@@ -283,7 +283,7 @@ fn State.picker_action(mut s: State, action: str) needs { std.sys.Fs } {
     if here.file == file && here.pos != end { s.record_location(here) }
     if s.active != file || end > s.files[file].meta[0] { return }
     s.files[file].select(start, end)
-    s.files[file].reveal(s.rows, s.cols)
+    s.reveal()
 }
 
 fn State.suggest(mut s: State, move choices: Vec<str>) {
@@ -513,11 +513,11 @@ priv fn picker_hint(s: State) -> str {
 }
 
 priv fn picker_button(mut v: ui.View<Msg>, s: State, key: str, text: str, move action: PickMsg, primary: bool) {
-    let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    let font = ui.Font.sized(13.0, s.art.regular)
     let button = v.style(ui.Style {
-        color: .Some(rgb(if primary { 0xfff4ea } else { 0xe3dee8 })),
-        bg: .Some(rgb(if primary { 0xa60027 } else if s.midnight { 0x0b0e1c } else { 0x0c090f })),
-        hover_bg: .Some(rgb(if primary { 0xd00034 } else if s.midnight { 0x292242 } else { 0x320d1a })),
+        color: .Some(rgb(if primary { 0xfff4ea } else { s.palette().text })),
+        bg: .Some(rgb(if primary { 0xa60027 } else { s.palette().panel })),
+        hover_bg: .Some(rgb(if primary { 0xd00034 } else { s.palette().tint })),
         border: if primary { .Some(rgb(ROSE)) } else { .None }, border_w: if primary { 1.0 } else { 0.0 },
         font, pad: ui.Insets.xy(10.0, 8.0)
     })
@@ -526,9 +526,9 @@ priv fn picker_button(mut v: ui.View<Msg>, s: State, key: str, text: str, move a
 
 priv fn picker_prompt(s: State, mut v: ui.View<Msg>) {
     let field = v.style(ui.Style {
-        bg: .Some(rgb(if s.midnight { 0x040513 } else { 0x040305 })),
-        color: .Some(rgb(if s.query.is_empty() { 0x928994 } else { 0xe3dee8 })),
-        border: .Some(rgb(if s.midnight { 0xae88ff } else { 0xfa123f })), border_w: 1.0,
+        bg: .Some(rgb(s.palette().paper)),
+        color: .Some(rgb(if s.query.is_empty() { s.palette().muted } else { s.palette().text })),
+        border: .Some(rgb(s.palette().accent)), border_w: 1.0,
         font: ui.Font.sized(14.0, s.art.mono), pad: ui.Insets.xy(9.0, 5.0)
     })
     let label = match s.mode {
@@ -550,9 +550,9 @@ priv fn picker_prompt(s: State, mut v: ui.View<Msg>) {
     }
     if s.mode == "find" {
         let replacement = v.style(ui.Style {
-            bg: .Some(rgb(if s.midnight { 0x040513 } else { 0x040305 })),
-            color: .Some(rgb(if s.picker.replacement.is_empty() { 0x928994 } else { 0xe3dee8 })),
-            border: .Some(rgb(if s.midnight { 0x282744 } else { 0x2a1c29 })), border_w: 1.0,
+            bg: .Some(rgb(s.palette().paper)),
+            color: .Some(rgb(if s.picker.replacement.is_empty() { s.palette().muted } else { s.palette().text })),
+            border: .Some(rgb(s.palette().line)), border_w: 1.0,
             font: ui.Font.sized(14.0, s.art.mono), pad: ui.Insets.xy(9.0, 5.0)
         })
         v.spacer("between", .Hug, .Fixed(6.0))
@@ -574,14 +574,14 @@ priv fn picker_results(s: State, mut v: ui.View<Msg>, count: u64) {
     let selected = s.picker.index
     let visible = std.num.min(num, count)
     let start = s.picker.first_visible(count)
-    let mono = label(mut v, 0xe3dee8, 13.0, if s.mode == "complete" { s.art.mono } else { ui.FACE_REGULAR })
-    let dim = label(mut v, 0xa397a9, 11.0, s.art.mono)
+    let mono = label(mut v, s.palette().text, 13.0, if s.mode == "complete" { s.art.mono } else { s.art.regular })
+    let dim = label(mut v, s.palette().dim, 11.0, s.art.mono)
     if num == 0 {
         let info = if s.mode == "search" && !s.picker.searched { "Press Enter to search" } else { "No matches" }
         v.row("hint", ui.Box { h: .Fixed(33.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => v.text("hint", info, dim) }
         return
     }
-    let tint = if s.midnight { 0x292242u32 } else { 0x320d1au32 }
+    let tint = s.palette().tint
     let hover = v.style(ui.Style { hover_bg: .Some(rgb(tint)), clip_children: true })
     let current = fill(mut v, tint)
     let mark = s.mode == "complete" || s.picker.navigated || s.mode == "search" || s.mode == "references"
@@ -596,8 +596,8 @@ priv fn picker_results(s: State, mut v: ui.View<Msg>, count: u64) {
             v.on_click(.Pick(.Choose(j)))
             if s.mode == "file" {
                 if item.text == "package.blood" { icon(mut v, s.art, "icon", "package", 15.0) }
-                else if vial && !s.art.vial.is_none() {
-                    v.image("vial", ui.Size { w: 13.35, h: 17.0 }, s.art.vial)
+                else if vial && !s.badge().is_none() {
+                    v.image("vial", ui.Size { w: 13.35, h: 17.0 }, s.badge())
                 } else { icon(mut v, s.art, "icon", "readme", 15.0) }
             }
             if s.mode == "references" || s.mode == "search" {
@@ -612,8 +612,8 @@ priv fn picker_results(s: State, mut v: ui.View<Msg>, count: u64) {
 }
 
 priv fn picker_header(s: State, mut v: ui.View<Msg>) {
-    let heading = label(mut v, if s.midnight { 0xe4ddff } else { 0xf6e5d2 }, if s.art.title == ui.FACE_USER { 18.0 } else { 14.0 }, s.art.title)
-    let dim = label(mut v, 0xa397a9, 11.0, s.art.mono)
+    let heading = label(mut v, s.cream(), if s.heading_face() == ui.FACE_USER { 18.0 } else { 14.0 }, s.heading_face())
+    let dim = label(mut v, s.palette().dim, 11.0, s.art.mono)
     let n = s.picker.rows.len()
     v.row("title", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), gap: 8.0 }) { mut v =>
         let title = picker_title(s)
@@ -655,7 +655,7 @@ fn picker_view(s: State, mut v: ui.View<Msg>) {
     let top = if popup { if notice { 194.0f32 } else { 146.0f32 } } else { 64.0f32 }
     let pad = ui.Insets { top, right: if popup { 18.0 } else { 0.0 } }
     let panel = v.style(ui.Style {
-        bg: .Some(rgb(if s.midnight { 0x0b0e1c } else { 0x0c090f })), border: .Some(rgb(0x6b3b40)),
+        bg: .Some(rgb(s.palette().panel)), border: .Some(rgb(if s.dracula() { 0x6b3b40 } else { s.palette().rule })),
         border_w: 1.0, shadow_alpha: 0.8, shadow_blur: 43.0, shadow_dy: 14.0
     })
     let backdrop = v.style(ui.Style { overlay: true, blocks_input: modal })

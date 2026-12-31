@@ -44,13 +44,13 @@ priv fn materialise_edits(input: [u16], base: u32, edits: [WhitespaceEdit]) -> V
 
 // 0 indent, 1 outdent, 2 toggle comments. The editor decides which lines
 // participate and whether all nonblank lines already start with //.
-fn adjust_lines(mut b: Buffer, op: u32) {
+fn adjust_lines(mut b: Buffer, op: u32, indent: u32 = 4) {
     if op > 2 || b.handle == 0 { return }
     let a = std.num.min(b.meta[2], b.meta[3])
     let z = std.num.max(b.meta[2], b.meta[3])
     let rows = b.line(z, false)[0] - b.line(a, false)[0] + 1
     let plan = Vec.filled<u32>(5 * rows.to_u64(), 0u32)
-    let count = editor.command(b.handle, op, 4, [a, z], mut plan.view_of_mut()).to_u64()
+    let count = editor.command(b.handle, op, indent, [a, z], mut plan.view_of_mut()).to_u64()
     if count == 0 || count > plan.len() { return }
     let edits = Vec.with_capacity<WhitespaceEdit>(count / 5)
     let i = 0u64
@@ -87,7 +87,7 @@ priv fn analyse_format(input: [u16]) -> Option<Vec<u32>> {
     .Some(move spans)
 }
 
-fn format_buffer(mut b: Buffer, selected: bool) -> str {
+fn format_buffer(mut b: Buffer, selected: bool, indent: u32 = 4) -> str {
     if !b.path.ends_with(".blood") { return "Choose a Blood source file." }
     if b.handle == 0 || b.meta[0] > 1_500_000 { return "File unavailable or too large to format." }
     let ranges: Vec<u32> = []
@@ -106,13 +106,13 @@ fn format_buffer(mut b: Buffer, selected: bool) -> str {
     let manifest = b.path == "package.blood" || b.path == "workspace.blood" ||
         b.path.ends_with("/package.blood") || b.path.ends_with("/workspace.blood")
     let plan = Vec.filled<u32>(std.num.max(128u64, spans.len()), 0u32)
-    let n = formatter.layout(input, spans, 4, manifest, ranges, mut plan.view_of_mut()).to_u64()
+    let n = formatter.layout(input, spans, indent, manifest, ranges, mut plan.view_of_mut()).to_u64()
     if n == 0 || (n-1) % 4 != 0 || n-1 > 4 * (input.len()+1) { return "Cannot format this source safely." }
     if n == 1 { return "" }
     let count = n - 1
     if count > plan.len() {
         plan = Vec.filled<u32>(count, 0u32)
-        let _ = formatter.layout(input, spans, 4, manifest, ranges, mut plan.view_of_mut())
+        let _ = formatter.layout(input, spans, indent, manifest, ranges, mut plan.view_of_mut())
     }
     let edits = Vec.with_capacity<WhitespaceEdit>(count / 4)
     let size = input.len()

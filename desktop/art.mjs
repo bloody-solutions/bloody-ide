@@ -27,6 +27,7 @@ function save(name, rgba, opacity = 1) {
 
 for (const [file, url, w, h] of [
   ['heart', heart.rest, 56, 56],
+  ['pulse', heart.beat, 56 * 9, 56],
   ['vial', keep.vial, 11, 14],
   ['castle', keep.fortress, 256, 256],
 ]) {
@@ -42,7 +43,13 @@ for (const [file, url, w, h] of [
     if (src[offset] !== 0) throw Error('Unexpected PNG filter');
     src.copy(rgba, y * stride, offset + 1, offset + 1 + stride);
   }
-  if (file === 'castle') {
+  if (file === 'pulse') {
+    for (let frame = 0; frame < 9; frame++) {
+      const part = await sharp(rgba, { raw: { width: w, height: h, channels: 4 } })
+        .extract({ left: frame * 56, top: 0, width: 56, height: 56 }).raw().toBuffer();
+      save('beat-' + frame, part);
+    }
+  } else if (file === 'castle') {
     const enlarged = await sharp(rgba, { raw: { width: w, height: h, channels: 4 } })
       .resize(452, 452, { kernel: 'nearest' }).raw().toBuffer();
     // Match the web's moon and stonework on the linear-light native canvas.
@@ -54,6 +61,11 @@ async function vector(name, svg, w, h, opacity = 1) {
   const rgba = await sharp(svg, { density: 288 }).resize(w, h).ensureAlpha().raw().toBuffer();
   if (rgba.length !== w * h * 4) throw Error('Unexpected artwork size for ' + name);
   save(name, rgba, opacity);
+}
+for (const [variant, colour] of [['blood', '#ff4258'], ['light', '#c62a4d']]) {
+  const logo = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 32">
+    <path fill="${colour}" d="M10.9 1.4a1.27 1.27 0 0 1 2.2 0L22 16.3a11.5 11.5 0 1 1-20 0Z"/></svg>`;
+  await vector('drop-' + variant, Buffer.from(logo), 48, 64);
 }
 await vector('crest', decode(heart.crest), 64, 68);
 await vector('blade', decode(gothic.blade), 80, 392, 0.5);
@@ -116,6 +128,12 @@ for (const [name, id] of Object.entries(names)) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"
     fill="none" stroke="${colour}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${shapes}</svg>`;
   await vector('icon-' + name, Buffer.from(svg), 48, 48);
+  for (const [prefix, plain, accent] of [['blood', '#aaa7a5', '#ff4258'], ['light', '#616277', '#c62a4d']]) {
+    const tint = name === 'files' || name === 'file' ? accent
+      : name === 'shield-ok' ? (prefix === 'light' ? '#007552' : '#53dbaa')
+      : name === 'stop' || name === 'play' ? '#fff' : plain;
+    await vector(prefix + '-' + name, Buffer.from(svg.replace(colour, tint)), 48, 48);
+  }
 }
 
 const font = new URL('node_modules/@fontsource/unifrakturcook/', host);

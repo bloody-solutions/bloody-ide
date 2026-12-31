@@ -10,6 +10,13 @@ priv const ICON_NAMES: [str; 47] = [
 ]
 
 struct Artwork {
+    theme_id: u32 = 0
+    regular: u8 = ui.FACE_REGULAR
+    semibold: u8 = ui.FACE_SEMIBOLD
+    brand: u8 = ui.FACE_SEMIBOLD
+    beats: Vec<ui.ImageId> = []
+    blood: ui.ImageId = ui.ImageId.none()
+    light: ui.ImageId = ui.ImageId.none()
     heart: ui.ImageId = ui.ImageId.none()
     crest: ui.ImageId = ui.ImageId.none()
     vial: ui.ImageId = ui.ImageId.none()
@@ -32,15 +39,25 @@ fn sprite(mut window: ui.Window, dir: str, file: str, w: u64, h: u64) -> ui.Imag
 fn artwork(mut window: ui.Window) -> Artwork needs { ui.WindowHost, std.sys.Env, std.sys.Fs } {
     let art = Artwork {}
     if std.sys.Env.var_non_empty("BLOIDE_ASSETS") is .Some(dir) {
+        art.blood = sprite(mut window, dir, "drop-blood.rgba", 48, 64)
+        art.light = sprite(mut window, dir, "drop-light.rgba", 48, 64)
+        for i in 0..9u64 {
+            art.beats.push(sprite(mut window, dir, "beat-$i.rgba", 56, 56))
+        }
         art.heart = sprite(mut window, dir, "heart.rgba", 56, 56)
         art.crest = sprite(mut window, dir, "crest.rgba", 64, 68)
         art.vial = sprite(mut window, dir, "vial.rgba", 11, 14)
         art.castle = sprite(mut window, dir, "castle.rgba", 452, 452)
         art.blade = sprite(mut window, dir, "blade.rgba", 80, 392)
         art.divider = sprite(mut window, dir, "divider.rgba", 352, 28)
-        for name in ICON_NAMES {
-            art.icons.push(sprite(mut window, dir, "icon-${name}.rgba", 48, 48))
+        for variant in ["icon", "blood", "light"] {
+            for name in ICON_NAMES {
+                art.icons.push(sprite(mut window, dir, "${variant}-${name}.rgba", 48, 48))
+            }
         }
+        if window.font(ui.FACE_USER + 3, std.path.join(dir, "inter-400.ttf"), 0) { art.regular = ui.FACE_USER + 3 }
+        if window.font(ui.FACE_USER + 4, std.path.join(dir, "inter-600.ttf"), 2) { art.semibold = ui.FACE_USER + 4 }
+        if window.font(ui.FACE_USER + 5, std.path.join(dir, "anton.ttf"), 0) { art.brand = ui.FACE_USER + 5 }
         if window.font(ui.FACE_USER, std.path.join(dir, "title.woff2"), 3) { art.title = ui.FACE_USER }
         if window.font(ui.FACE_USER + 1, std.path.join(dir, "openmono-kinky-400.ttf"), 0) { art.mono = ui.FACE_USER + 1 }
         if window.font(ui.FACE_USER + 2, std.path.join(dir, "openmono-kinky-400i.ttf"), 0) { art.italic = ui.FACE_USER + 2 }
@@ -48,10 +65,22 @@ fn artwork(mut window: ui.Window) -> Artwork needs { ui.WindowHost, std.sys.Env,
     move art
 }
 
+fn State.badge(s: State) -> ui.ImageId {
+    if s.dracula() { s.art.vial } else if s.art.theme_id == 2 { s.art.light } else { s.art.blood }
+}
+
+fn State.heart_frame(s: State) -> ui.ImageId {
+    if s.prefs.motion && s.beat < s.art.beats.len() && !s.art.beats[s.beat].is_none() {
+        return s.art.beats[s.beat]
+    }
+    s.art.heart
+}
+
 fn icon(mut v: ui.View<Msg>, art: Artwork, key: str, name: str, size: f32) {
-    for i in 0..art.icons.len() {
-        if ICON_NAMES[i] == name && !art.icons[i].is_none() {
-            v.image(key, ui.Size { w: size, h: size }, art.icons[i])
+    for i in 0..ICON_NAMES.len() {
+        let index = i + art.theme_id.to_u64() * ICON_NAMES.len()
+        if ICON_NAMES[i] == name && index < art.icons.len() && !art.icons[index].is_none() {
+            v.image(key, ui.Size { w: size, h: size }, art.icons[index])
             return
         }
     }

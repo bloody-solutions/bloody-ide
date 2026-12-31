@@ -1,0 +1,82 @@
+namespace studio
+
+priv fn map_example() -> State {
+    let b = Buffer { path: "src/main.blood" }
+    b.open("fn compute() -> u32 { 42 }\n".repeat(399))
+    let s = State { root: ".", rows: 20 }
+    s.files.push(move b)
+    s.tabs.push(0)
+    s.map.viewport = 1280.0
+    s.prefs.minimap = true
+    s.prefs.wrap = false
+    move s
+}
+
+test "minimap follows the web breakpoint and yields to wrap and the right scrollbar" {
+    let s = map_example()
+    defer s.close()
+    assert map_width(s, 800.0) == 127.0
+    s.map.viewport = 1180.0
+    assert map_width(s, 800.0) == 0.0
+    s.map.viewport = 1181.0
+    s.prefs.wrap = true
+    assert map_width(s, 800.0) == 0.0
+    s.prefs.wrap = false
+    s.prefs.minimap = false
+    assert map_width(s, 800.0) == 0.0
+    s.prefs.minimap = true
+    let ev = ui.InputEvent {
+        kind: .Down { button: .Left, clicks: 1 }, x: 797.0, y: 180.0, time_ns: 1, mods: ui.Mods {},
+        rect: ui.Rect { x: 0.0, y: 0.0, w: 800.0, h: 420.0 }
+    }
+    assert !s.minimap_input(ev) && !s.map.drag
+    ev.x = 700.0
+    ev.y = 216.0
+    assert s.minimap_input(ev) && s.map.drag && s.files[0].top == 190
+    ev.kind = .Move
+    ev.x = 400.0
+    ev.y = 610.0
+    assert s.minimap_needs_move(ev) && s.minimap_input(ev) && s.files[0].top == 380
+    ev.y = -10.0
+    assert s.minimap_input(ev) && s.files[0].top == 0
+    ev.kind = .Up { button: .Left }
+    assert s.minimap_input(ev) && !s.map.drag && !s.map.over
+    assert !s.changed() && s.files[0].meta[3] == 0
+}
+
+test "minimap paints the current syntax colours and a bounded sample of large documents" {
+    let s = map_example()
+    defer s.close()
+    let b = s.files[0]
+    let m = map_bitmap(b, 132)
+    assert m.stride > 1 && m.pixels.len() == 119 * 132 * 4
+    assert !m.paint(b, "light", 0) && m.cursor == m.stride
+    assert m.paint(b, "light", 1_000_000_000_000_000_000)
+    let offset = 4u64 * (8 * 119 + 2)
+    let ink = tone(.Keyword, "light")
+    assert m.pixels[offset] == ((ink >> 16) & 255).to_u8()
+    assert m.pixels[offset + 1] == ((ink >> 8) & 255).to_u8()
+    assert m.pixels[offset + 2] == (ink & 255).to_u8()
+    assert m.pixels[offset + 3] == 157 && m.pixels[offset - 1] == 0
+}
+
+test "minimap scroll and caret changes reuse the bitmap, edits wait for a typing pause" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let s = map_example()
+        defer s.close()
+        let w = ui.Window.headless(.Dark)
+        defer s.release_minimap(mut w)
+        let now = std.perf.now_ns()
+        assert s.update_minimap(mut w, 1280.0, 420.0, now)
+        while s.map.due != 0 { let _ = s.update_minimap(mut w, 1280.0, 420.0, s.map.due) }
+        s.files[0].top = 9
+        s.files[0].select(2, 4)
+        assert !s.update_minimap(mut w, 1280.0, 420.0, now)
+        s.change_rev += 1
+        assert !s.update_minimap(mut w, 1280.0, 420.0, now)
+        assert s.map.due == now + 220_000_000
+        s.prefs.minimap = false
+        assert s.update_minimap(mut w, 1280.0, 420.0, now)
+        assert s.map.due == 0 && s.map.work is .None
+    }
+}

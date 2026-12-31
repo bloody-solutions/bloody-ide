@@ -4,13 +4,18 @@
 # All keyboard input goes to an isolated Xvfb server.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-archive=${1:-.build/Bloide-Linux-x86_64-v6.tar.gz}
+archive=${1:-.build/Bloide-Linux-x86_64-v7.tar.gz}
 mkdir -p .build
 work=$(mktemp -d "$PWD/.build/desktop test.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 tar -xzf "$archive" -C "$work"
-cd "$work/Bloide-v6"
-mkdir -m 700 "$work/home"
+cd "$work/Bloide-v7"
+mkdir -m 700 "$work/home" "$work/run"
+# The packaged editor reads this catalogue directly, including receivers.
+grep -q $'^std[.]sys[.]Stdio[.]write_out\t' runtime/hover.idx
+grep -q $'^#Vec[.]push\t' runtime/hover.idx
+grep -q $'^@derive\t' runtime/hover.idx
+test -s runtime/audio/libpulse-simple.so.0
 # Use the packaged loader and libraries only, from a path containing spaces.
 # No host Blood toolchain is installed or available on PATH.
 (
@@ -43,7 +48,10 @@ if grep -q 'retrying' "$work/strict.log"; then exit 1; fi
 xvfb-run -a bash -eu <<'TEST'
 # Broken system Vulkan paths must fall back to the private driver. Do not
 # donate a system XKB path or a search path for libraries to the app.
-env -i PATH=/usr/bin:/bin HOME="$PWD/../home" DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+# Point audio at an unavailable endpoint so the settings cue cannot reach
+# the host session or trigger a local PulseAudio daemon in a clean HOME.
+env -i PATH=/usr/bin:/bin HOME="$PWD/../home" XDG_RUNTIME_DIR="$PWD/../run" \
+    PULSE_SERVER=tcp:127.0.0.1:0 DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
     XKB_CONFIG_ROOT=/missing XLOCALEDIR=/missing FONTCONFIG_FILE=/missing \
     VK_DRIVER_FILES=/missing/no-driver.json VK_LOADER_DRIVERS_DISABLE='*' \
     ./bloide > ../app.log 2>&1 &
@@ -62,6 +70,9 @@ for i in {1..200}; do
 done
 test -n "${window:-}"
 xdotool windowfocus --sync "$window"
+# Choose Light and turn off format on save so both text comparisons
+# exercise exact edits. No sound server is running in this session.
+xdotool key --clearmodifiers --delay 100 ctrl+comma Return Down Down Return Tab Tab Tab space Escape
 xdotool key --clearmodifiers ctrl+Home
 xdotool type --delay 35 '// bloide smoke 123'
 xdotool key Return
@@ -80,9 +91,17 @@ for i in {1..50}; do
 done
 if kill -0 "$pid" 2>/dev/null; then exit 1; fi
 wait "$pid"
+check_preferences() {
+    local state=(../home/.local/state/bloide/session-*.json)
+    test "${#state[@]}" -eq 1
+    grep -Eq '"colour"[[:space:]]*:[[:space:]]*"light"' "${state[0]}"
+    grep -Eq '"format_on_save"[[:space:]]*:[[:space:]]*false' "${state[0]}"
+}
+check_preferences
 # A fresh process must restore the caret after the newline, not silently
 # replace the project on boot or put the next insert back at byte zero.
-env -i PATH=/usr/bin:/bin HOME="$PWD/../home" DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
+env -i PATH=/usr/bin:/bin HOME="$PWD/../home" XDG_RUNTIME_DIR="$PWD/../run" \
+    PULSE_SERVER=tcp:127.0.0.1:0 DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" \
     ./bloide --software > ../app.log 2>&1 &
 pid=$!
 window=
@@ -110,5 +129,6 @@ for i in {1..50}; do
 done
 if kill -0 "$pid" 2>/dev/null; then exit 1; fi
 wait "$pid"
-echo 'Bloide saved the exact edit, reopened at the saved caret and resumed typing.'
+check_preferences
+echo 'Bloide restored the theme, save preference and caret, then saved the exact resumed edit.'
 TEST

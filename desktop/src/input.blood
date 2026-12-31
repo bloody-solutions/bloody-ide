@@ -63,10 +63,12 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
             return
         }
         let head = s.files[i].meta[3]
-        editor.navigate(h, direction, mods.shift, ctrl || mods.opt, s.rows, mut s.files[i].meta)
+        if s.prefs.wrap && direction >= 2 && !ctrl && !mods.opt {
+            s.files[i].wrap_key(direction, mods.shift, s.rows, s.cols)
+        } else { editor.navigate(h, direction, mods.shift, ctrl || mods.opt, s.rows, mut s.files[i].meta) }
         // The scroll thumb and wheel can move the viewport without moving
         // the caret. Home at byte zero must still take us back to the top.
-        if head == s.files[i].meta[3] { s.files[i].reveal(s.rows, s.cols) }
+        if head == s.files[i].meta[3] { s.reveal() }
         return
     }
     match key {
@@ -85,6 +87,7 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
                         s.files[i].dirty = true
                     }
                 }
+                ',' => cmds.send(.Setting(.Show))
                 'f' => cmds.send(.Prompt(if mods.shift { "search" } else { "find" }))
                 'h' => cmds.send(.Prompt("replace"))
                 'p' => cmds.send(.Prompt(if mods.shift { "palette" } else { "file" }))
@@ -107,10 +110,10 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
                 _ => {}
             }
         }
-        .Backspace => s.files[i].command(if ctrl || mods.opt { 6 } else { 4 })
+        .Backspace => s.files[i].command(if ctrl || mods.opt { 6 } else { 4 }, s.prefs.indent)
         .Delete => {
             if mods.shift && !ctrl && s.files[i].meta[2] != s.files[i].meta[3] { s.clip = 'x' }
-            else { s.files[i].command(if ctrl || mods.opt { 7 } else { 5 }) }
+            else { s.files[i].command(if ctrl || mods.opt { 7 } else { 5 }, s.prefs.indent) }
         }
         .Insert => {
             if ctrl { s.clip = 'c' }
@@ -120,14 +123,15 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
                 s.status = if s.input_state.overwrite { "Overwrite" } else { "Insert" }
             }
         }
-        .Enter => { if ctrl { cmds.send(.Start("run")) } else { s.files[i].command(3) } }
+        .Enter => { if ctrl { cmds.send(.Start("run")) } else { s.files[i].command(3, s.prefs.indent) } }
         .Tab => {
             if ctrl { s.next_tab(mods.shift, mut cmds) }
             else if mods.shift { s.request = "outdent" }
             else if s.files[i].meta[2] != s.files[i].meta[3] { s.request = "indent" }
-            else { s.files[i].command(10) }
+            else { s.files[i].command(10, s.prefs.indent) }
         }
         .Space => { if ctrl { s.request = "complete" } else { s.typed(" ") } }
+        .F { n: 1 } => s.hover_caret()
         .F { n: 2 } => cmds.send(.Prompt("rename"))
         .F { n: 3 } => { if mods.shift { cmds.send(.Pick(.Previous)) } else { cmds.send(.Find) } }
         .F { n: 5 } => cmds.send(.Start(if mods.shift { "stop" } else if ctrl { "run" } else { "debug" }))
@@ -187,6 +191,7 @@ priv fn State.thumb_event(mut s: State, e: ui.InputEvent) -> bool {
         if !(e.kind is .Move) { return false }
     }
     let thumb = scroll_thumb(s.files[i].meta[1], s.rows, s.files[i].top, e.rect.h)
+    s.files[i].wrap_offset = 0
     if thumb.limit == 0 { s.input_state.thumb = false; return false }
     if !s.input_state.thumb {
         s.hide_hover()
@@ -225,9 +230,13 @@ priv fn State.wheel(mut s: State, x: f32, y: f32, precise: bool, cell: f32, mods
     if !sideways && y != 0.0 {
         let last = s.files[i].meta[1] - std.num.min(s.rows, s.files[i].meta[1])
         let step = if precise { s.row_height } else { 24.0 }
-        s.files[i].top = scroll_axis(s.files[i].top, last, y, step, mut s.input_state.wheel_y)
+        if s.prefs.wrap {
+            let at = scroll_axis(256, 512, y, step, mut s.input_state.wheel_y)
+            if at > 256 { s.files[i].wrap_scroll(true, at - 256, s.cols) }
+            else if at < 256 { s.files[i].wrap_scroll(false, 256 - at, s.cols) }
+        } else { s.files[i].top = scroll_axis(s.files[i].top, last, y, step, mut s.input_state.wheel_y) }
     }
-    if dx != 0.0 {
+    if dx != 0.0 && !s.prefs.wrap {
         let last = s.files[i].horizontal_limit(s.rows, s.cols)
         s.files[i].left = scroll_axis(s.files[i].left, last, dx, cell, mut s.input_state.wheel_x)
     }
@@ -257,8 +266,12 @@ priv fn State.pointer_event(mut s: State, x: f32, y: f32, cell: f32, mods: ui.Mo
     let col = (std.num.max(0.0f32, x - s.input_state.gutter) / cell + 0.5).to_u32()
     if clicks == 0 {
         if !s.dragging || s.input_state.drag_file != i { return }
-        if y < 8.0 && s.files[i].top > 0 { s.files[i].top -= 1 }
-        s.files[i].pointer(row, col, true)
+        if y < 8.0 {
+            if s.prefs.wrap { s.files[i].wrap_scroll(false, 1, s.cols) }
+            else if s.files[i].top > 0 { s.files[i].top -= 1 }
+        }
+        let hit = s.hit_row(row, col)
+        s.files[i].pointer(hit.0, hit.1, true)
         if s.input_state.clicks > 1 {
             let range = s.files[i].unit_range(s.input_state.clicks)
             if range.0 < s.input_state.drag_start { s.files[i].select(s.input_state.drag_end, range.0) }
@@ -269,14 +282,15 @@ priv fn State.pointer_event(mut s: State, x: f32, y: f32, cell: f32, mods: ui.Mo
     s.close_picker()
     s.dragging = false
     // The final 18px are padding inside the code cell in the web editor.
-    if x < s.input_state.gutter - 18.0 && row + s.files[i].top < s.files[i].meta[1] {
-        let start = s.files[i].line(row + s.files[i].top, true)[1]
+    let hit = s.hit_row(row, col)
+    if x < s.input_state.gutter - 18.0 && hit.0 + s.files[i].top < s.files[i].meta[1] {
+        let start = s.files[i].line(hit.0 + s.files[i].top, true)[1]
         s.files[i].select(start, start)
         cmds.send(.Action("breakpoint"))
         return
     }
     if mods.ctrl || mods.cmd { s.input_state.clicked_from = .Some(s.location()) }
-    s.files[i].pointer(row, col, mods.shift)
+    s.files[i].pointer(hit.0, hit.1, mods.shift)
     if mods.ctrl || mods.cmd { s.request = "definition"; return }
     s.input_state.drag_file = i
     s.input_state.clicks = clicks
@@ -292,7 +306,8 @@ priv fn State.pointer_event(mut s: State, x: f32, y: f32, cell: f32, mods: ui.Mo
 fn State.input(mut s: State, move ev: ui.InputEvent, cell: f32, mut cmds: ui.Cmds<Msg>) {
     let i = s.active
     s.rows = std.num.max(1u32, (std.num.max(0.0f32, ev.rect.h - 8.0) / s.row_height).to_u32())
-    s.cols = std.num.max(1u32, ((std.num.max(s.input_state.gutter, ev.rect.w) - s.input_state.gutter) / cell).to_u32())
+    s.cols = std.num.max(1u32, ((std.num.max(s.input_state.gutter, ev.rect.w - map_width(s, ev.rect.w)) - s.input_state.gutter) / cell).to_u32())
+    if s.minimap_input(ev) { return }
     if s.thumb_event(ev) { return }
     let was_dirty = s.files[i].dirty
     let before = s.files[i].meta
@@ -319,7 +334,8 @@ fn State.input(mut s: State, move ev: ui.InputEvent, cell: f32, mut cmds: ui.Cmd
                 if ev.x >= s.input_state.gutter && ev.y >= 8.0 && ev.x < ev.rect.w && ev.y < ev.rect.h {
                     s.hover.width = ev.rect.w
                     s.hover.height = ev.rect.h
-                    s.hover_at(((ev.y - 8.0) / s.row_height).to_u32(), ((ev.x - s.input_state.gutter) / cell).to_u32(), ev.x, ev.y, true)
+                    let hit = s.hit_row(((ev.y - 8.0) / s.row_height).to_u32(), ((ev.x - s.input_state.gutter) / cell).to_u32(), true)
+                    s.hover_at(hit.0, hit.1, ev.x, ev.y, true)
                 } else { s.hide_hover() }
                 return
             }
@@ -334,5 +350,5 @@ fn State.input(mut s: State, move ev: ui.InputEvent, cell: f32, mut cmds: ui.Cmd
         if s.picker.open && s.mode == "complete" { s.update_completion() }
     }
     if was_dirty != s.files[i].dirty { s.explorer_rev += 1 }
-    if before != after { s.files[i].reveal(s.rows, s.cols) }
+    if before != after { s.reveal() }
 }

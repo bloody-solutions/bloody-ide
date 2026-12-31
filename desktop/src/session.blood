@@ -9,6 +9,7 @@ struct DeskFile {
     anchor: u32
     top: u32
     left: u32
+    wrap_offset: u32 = 0
     draft: bool = false
     fresh: bool = false
     base: str = ""
@@ -22,7 +23,7 @@ struct DeskSession {
     tabs: Vec<str> = []
     files: Vec<DeskFile> = []
     size: u32 = 16
-    midnight: bool = false
+    prefs: Preferences = Preferences {}
     sidebar_hidden: bool = false
     live: bool = true
 }
@@ -67,9 +68,11 @@ fn State.restore_session(mut s: State, dir: str) needs { std.sys.Fs } {
     let p = std.json.decode<DeskSession>(json) ?? return
     if p.project != key || p.files.len() > 2048 || p.tabs.len() > 2048 { return }
     s.session_seen = .Some(st)
-    s.code_size = std.num.max(11u32, std.num.min(30u32, p.size)).to_f32() + 0.8
-    s.row_height = ROW + (s.code_size - CODE_SIZE)
-    s.midnight = p.midnight
+    s.font_size(p.size)
+    s.prefs = p.prefs.snapshot()
+    s.prefs.colour = theme_name(s.palette().id)
+    if s.prefs.indent != 2 && s.prefs.indent != 8 { s.prefs.indent = 4 }
+    s.art.theme_id = s.palette().id
     s.sidebar_hidden = p.sidebar_hidden
     s.live = p.live
     let conflict = false
@@ -90,7 +93,7 @@ fn State.restore_session(mut s: State, dir: str) needs { std.sys.Fs } {
         // Only load the current file, visible tabs with a saved position,
         // and actual drafts. Never open an arbitrary path from a snapshot.
         if !f.draft && f.name != p.active && !p.tabs.contains(f.name) { continue }
-        if !f.draft && f.caret == 0 && f.top == 0 && f.name != p.active { continue }
+        if !f.draft && f.caret == 0 && f.top == 0 && f.wrap_offset == 0 && f.name != p.active { continue }
         if !s.files[i].load() { if f.draft { conflict = true }; continue }
         if f.draft {
             if s.files[i].fresh != f.fresh || (!f.fresh && s.files[i].saved != f.base) {
@@ -105,7 +108,10 @@ fn State.restore_session(mut s: State, dir: str) needs { std.sys.Fs } {
         let count = s.files[i].meta[0]
         s.files[i].select(std.num.min(f.anchor, count), std.num.min(f.caret, count))
         s.files[i].top = std.num.min(f.top, s.files[i].meta[1] - 1)
-        s.files[i].left = std.num.min(f.left, count)
+        if s.prefs.wrap {
+            let line = s.files[i].line(s.files[i].top, true)
+            if f.wrap_offset < line[2] - line[1] { s.files[i].wrap_offset = f.wrap_offset }
+        } else { s.files[i].left = std.num.min(f.left, count) }
     }
     let open: Vec<u64> = []
     for path in p.tabs {
@@ -136,14 +142,14 @@ fn State.store_session(mut s: State) needs { std.sys.Fs } {
     }
     let data = DeskSession {
         project: s.workspace_key(), active: source_path(s.root, s.files[s.active].path),
-        size: s.code_size.to_u32(), midnight: s.midnight, sidebar_hidden: s.sidebar_hidden, live: s.live
+        size: s.code_size.to_u32(), prefs: s.prefs.snapshot(), sidebar_hidden: s.sidebar_hidden, live: s.live
     }
     for i in s.tabs { data.tabs.push(source_path(s.root, s.files[i].path)) }
     let remaining = 6_000_000u64
     for b in s.files {
         if b.handle == 0 { continue }
         let f = DeskFile {
-            name: source_path(s.root, b.path), caret: b.meta[3], anchor: b.meta[2], top: b.top, left: b.left
+            name: source_path(s.root, b.path), caret: b.meta[3], anchor: b.meta[2], top: b.top, left: b.left, wrap_offset: b.wrap_offset
         }
         if b.dirty && !s.discarded {
             if b.saved.len() + b.meta[0].to_u64() > remaining { return }

@@ -12,6 +12,7 @@ struct Buffer {
     dirty: bool = false
     top: u32 = 0
     left: u32 = 0
+    wrap_offset: u32 = 0
 }
 
 // The lexer accepts short language names such as "js" and "py". Both
@@ -111,11 +112,11 @@ fn Buffer.insert(mut b: Buffer, text: str) {
     b.change(a, z, units, a + units.len().to_u32())
 }
 
-fn Buffer.command(mut b: Buffer, op: u32) {
+fn Buffer.command(mut b: Buffer, op: u32, indent: u32 = 4) {
     let a = std.num.min(b.meta[2], b.meta[3])
     let z = std.num.max(b.meta[2], b.meta[3])
     let plan = [0u32; 5]
-    if editor.command(b.handle, op, 4, [a, z], mut plan) != 5 { return }
+    if editor.command(b.handle, op, indent, [a, z], mut plan) != 5 { return }
     let text = ""
     if op == 3 { text = "\n" }
     text.push(" ".repeat(plan[2].to_u64()))

@@ -1,0 +1,141 @@
+namespace studio
+
+priv fn Preferences.checked(p: Preferences, field: u32) -> bool {
+    match field {
+        3 => p.format_on_save, 4 => p.lines, 5 => p.wrap,
+        6 => p.minimap, 7 => p.motion, 8 => p.button_sounds, _ => false
+    }
+}
+
+priv fn settings_panel(s: State, mut v: ui.View<Msg>, h: f32, row: f32, select: f32) {
+    let c = s.palette()
+    let gothic = s.dracula()
+    let border = if gothic { 0x73453bu32 } else { c.rule }
+    let frame = v.style(ui.Style {
+        bg: .Some(rgb(c.panel)), border: .Some(rgb(border)), border_w: 1.0,
+        gradient: if gothic { .Some(ui.Gradient { from: rgb(0x190e16), to: rgb(0x0d090e) }) } else { .None },
+        radius: if gothic { 2.0 } else { 4.0 }, shadow_alpha: 0.62, shadow_blur: 24.0, shadow_dy: 9.0
+    })
+    let rule = fill(mut v, c.line)
+    let normal = label(mut v, c.text, 13.0, s.art.regular)
+    let small = label(mut v, c.dim, 11.45, s.art.regular)
+    let title = label(mut v, c.heading, if gothic { 24.0 } else { 16.0 }, s.heading_face())
+    let close = label(mut v, c.dim, 19.0, s.art.regular)
+    let top = if gothic { 70.0f32 } else { 60.0 }
+    let labels = ["Theme", "Font size", "Indent size", "Format on save", "Line numbers",
+        "Word wrap", "Minimap", "Dracula animations", "Dracula button sounds"]
+    let hover = v.style(ui.Style { hover_bg: .Some(rgb(c.hover)) })
+    v.col("card", ui.Box { w: .Fixed(440.0), h: .Fixed(h), pad: ui.Insets.xy(23.0, 0.0), style: frame }) { mut v =>
+        v.row("top", ui.Box { h: .Fixed(top - 14.0), align: .Center, pad: ui.Insets { top: 6.0 } }) { mut v =>
+            v.text("title", "Editor settings", title)
+            v.space()
+            v.row("dismiss", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: hover }) { mut v =>
+                v.text("icon", "×", close)
+            }
+            v.on_click(.Setting(.Dismiss))
+            v.describe_click_label("Close settings")
+        }
+        let edge = fill(mut v, if gothic { 0x442730 } else { c.panel })
+        v.rect("edge", ui.Box { h: .Fixed(1.0), style: edge })
+        v.spacer("gap", .Hug, .Fixed(13.0))
+        for i in 0..9u64 {
+            let field = i.to_u32()
+            let chosen = s.settings.field == field && s.settings.expanded
+            let focus = s.settings.field == field && s.settings.keyboard
+            let shade = if focus { fill(mut v, c.hover) } else { hover }
+            v.rect("line$i", ui.Box { h: .Fixed(1.0), style: rule })
+            v.row_ix(i, ui.Box { h: .Fixed((if field < 3 { select } else { row }) - 1.0), align: .Center, style: shade }) { mut v =>
+                v.text("label", labels[i], normal)
+                v.space()
+                if field < 3 {
+                    let control = v.style(ui.Style {
+                        bg: .Some(rgb(c.paper)), border: .Some(rgb(if chosen { c.accent } else { c.rule })),
+                        border_w: 1.0, radius: 6.0
+                    })
+                    v.row("select", ui.Box { w: .Fixed(if field == 0 { 127.0 } else { 85.0 }),
+                        h: .Fixed(std.num.min(34.0f32, select - 4.0)), align: .Center, style: control,
+                        pad: ui.Insets { left: 13.0, right: 6.0 } }) { mut v =>
+                        v.text("value", setting_text(field, s.setting_value(field)), normal)
+                        v.space()
+                        v.text("arrow", "⌄", label(mut v, c.text, 16.0, ui.FACE_SEMIBOLD))
+                    }
+                } else {
+                    let on = s.prefs.checked(field)
+                    let check = v.style(ui.Style {
+                        bg: .Some(rgb(if on { c.primary } else if c.id == 2 { 0xffffff } else { 0x383838 })),
+                        border: if on { .None } else { .Some(rgb(0x868686)) },
+                        border_w: if on { 0.0 } else { 1.0 }, radius: 2.0
+                    })
+                    v.row("tick", ui.Box { w: .Fixed(13.0), h: .Fixed(13.0), align: .Center, justify: .Center, style: check }) { mut v =>
+                        if on {
+                            let yes = label(mut v, 0xffffff, 14.0, ui.FACE_SEMIBOLD)
+                            v.text("mark", "✓", yes)
+                        }
+                    }
+                    v.spacer("gap", .Fixed(3.0), .Hug)
+                }
+            }
+            v.on_click(.Setting(.Choose(field)))
+            v.describe_click_label(labels[i])
+        }
+        v.text_box("heart", "Click the heart beside Bloide to toggle heartbeat sound in Blood Dracula.", .Fill, .Fixed(20.0), small)
+        v.text_box("wrap", "The minimap hides when lines wrap or space is limited.", .Fill, .Fixed(20.0), small)
+    }
+    v.on_input_masked(ui.InputMask.of(.Down)) { move ev => .Take }
+}
+
+fn settings_view(s: State, mut v: ui.View<Msg>) {
+    if !s.settings.open { return }
+    let c = s.palette()
+    let bg = v.style(ui.Style { overlay: true, blocks_input: true })
+    let dim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x08080f, 0.76)) })
+    let compact = v.height() < 554.0
+    let row = if compact { 29.0f32 } else { 37.75 }
+    let select = if compact { 37.0f32 } else { 51.0 }
+    let head = if s.dracula() { 70.0f32 } else { 60.0 }
+    let h = head + select * 3.0 + row * 6.0 + (if compact { 50.0f32 } else { 65.0 })
+    let top = std.num.max(0.0f32, (v.height() - h) / 2.0)
+    v.stack("settings", ui.Box { h: .Fill, style: bg }) { mut v =>
+        v.rect("away", ui.Box { h: .Fill, style: dim })
+        v.on_click(.Setting(.Escape))
+        v.col("place", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top } }) { mut v =>
+            settings_panel(s, mut v, h, row, select)
+        }
+        if s.settings.expanded {
+            let field = s.settings.field
+            let count = if field == 1 { 27u32 } else { 3u32 }
+            let visible = std.num.min(count, if compact { 7u32 } else { 10u32 })
+            let selected = s.settings.choice
+            let first = std.num.min(count - visible, selected - std.num.min(selected, visible / 2))
+            let width = if field == 0 { 127.0f32 } else { 85.0 }
+            let left = v.width() / 2.0 + 197.0 - width
+            let y = top + head + select * (field + 1).to_f32() - 3.0
+            let panel = v.style(ui.Style { bg: .Some(rgb(c.panel)), border: .Some(rgb(c.rule)),
+                border_w: 1.0, radius: 4.0, shadow_alpha: 0.6, shadow_blur: 16.0, shadow_dy: 4.0 })
+            let hover = v.style(ui.Style { hover_bg: .Some(rgb(c.hover)) })
+            let chosen = fill(mut v, c.tint)
+            let normal = label(mut v, c.text, 13.0, s.art.regular)
+            v.col("options", ui.Box { h: .Fill, pad: ui.Insets { top: y, left } }) { mut v =>
+                v.col("list", ui.Box { w: .Fixed(width), pad: ui.Insets.all(2.0), style: panel }) { mut v =>
+                    for n in first..first + visible {
+                        v.row_ix(n.to_u64(), ui.Box { h: .Fixed(26.0), align: .Center,
+                            pad: ui.Insets { left: 9.0 }, style: if selected == n { chosen } else { hover } }) { mut v =>
+                            v.text("name", setting_text(field, n), normal)
+                        }
+                        v.on_click(.Setting(.Apply(n)))
+                    }
+                }
+            }
+            v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+                if e.kind is .Wheel { dy, .. } { .Send(.Setting(.Step(dy > 0.0))) } else { .Pass }
+            }
+        }
+        v.key(.Escape, ui.Mods {}, .Setting(.Escape))
+        v.key(.Tab, ui.Mods {}, .Setting(.Focus(true)))
+        v.key(.Tab, ui.Mods { shift: true }, .Setting(.Focus(false)))
+        v.key(.Up, ui.Mods {}, .Setting(.Step(false)))
+        v.key(.Down, ui.Mods {}, .Setting(.Step(true)))
+        v.key(.Enter, ui.Mods {}, .Setting(.Accept))
+        v.key(.Space, ui.Mods {}, .Setting(.Accept))
+    }
+}

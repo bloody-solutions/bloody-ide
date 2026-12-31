@@ -31,7 +31,8 @@ fetch() {
 rev=5e39bf1df33b6f948a10ad29dc8060682bf0233d
 if [[ -n ${BLOOD_SOURCE:-} || ! -f "$stage/pkg/.$rev" ]] ||
     [[ ! -d "$stage/pkg/zip" ]] || ! cmp -s desktop/input.patch "$stage/pkg/.input.patch" ||
-    ! cmp -s desktop/renderer.patch "$stage/pkg/.renderer.patch"; then
+    ! cmp -s desktop/renderer.patch "$stage/pkg/.renderer.patch" ||
+    ! cmp -s desktop/audio.patch "$stage/pkg/.audio.patch"; then
     rm -rf "$stage/pkg"
     if [[ -n ${BLOOD_SOURCE:-} ]]; then
         mkdir "$stage/pkg"
@@ -46,9 +47,14 @@ if [[ -n ${BLOOD_SOURCE:-} || ! -f "$stage/pkg/.$rev" ]] ||
     # Query the adapter already selected by the UI. Patch only the staged copy.
     patch -sf -p1 -d "$stage/pkg/ui" < desktop/renderer.patch
     patch -sf -p1 -d "$stage/pkg/ui" < desktop/input.patch
+    patch -sf -p1 -d "$stage/pkg/ui" < desktop/audio.patch
+    cp desktop/audio.patch "$stage/pkg/.audio.patch"
     cp desktop/input.patch "$stage/pkg/.input.patch"
     cp desktop/renderer.patch "$stage/pkg/.renderer.patch"
     if [[ -z ${BLOOD_SOURCE:-} ]]; then touch "$stage/pkg/.$rev"; fi
+fi
+if ! cmp -s desktop/audio.h "$stage/pkg/ui/linux/bloide_audio.h"; then
+    cp desktop/audio.h "$stage/pkg/ui/linux/bloide_audio.h"
 fi
 
 # On Linux, BLOIDE_FETCH_WGPU=1 keeps the renderer next to the executable.

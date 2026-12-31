@@ -21,18 +21,8 @@ fn fill(mut v: ui.View<Msg>, colour: u32) -> ui.StyleId {
     v.style(ui.Style { bg: .Some(rgb(colour)), clip_children: true })
 }
 
-fn tone(t: syntax.Tone) -> u32 {
-    match t {
-        .Operator => 0xfd7ed0
-        .Keyword => 0xff1646
-        .Type => 0x5ce8ff
-        .Parameter | .Property => 0xffca91
-        .StringLit => 0xffec89
-        .Number | .Constant => 0xc793ff
-        .Function => 0x43fa7f
-        .Comment => COMMENT
-        _ => INK
-    }
+fn State.gutter_width(s: State, width: f32) -> f32 {
+    if s.prefs.lines { gutter(width) } else { 34.0 }
 }
 
 fn cell_width(s: State, mut v: ui.View<Msg>) -> f32 {
@@ -44,31 +34,32 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let height = v.height()
     let cell = cell_width(s, mut v)
     let panel = fill(mut v, s.surface())
-    let canvas = fill(mut v, 0x040305)
-    let muted = label(mut v, s.cream(), 18.0, s.art.title)
-    let normal = label(mut v, INK, 14.0, ui.FACE_SEMIBOLD)
-    let mono = label(mut v, INK, 14.0, s.art.mono)
-    let tab = v.style(ui.Style { bg: .Some(rgb(0x360f1d)), radius: 2.0 })
+    let c = s.palette()
+    let canvas = fill(mut v, c.paper)
+    let muted = label(mut v, s.cream(), 18.0, s.heading_face())
+    let normal = label(mut v, c.text, 14.0, s.art.semibold)
+    let mono = label(mut v, c.text, 14.0, s.art.mono)
+    let tab = v.style(ui.Style { bg: .Some(rgb(c.tint)), radius: 2.0 })
     let button = v.style(ui.Style {
-        bg: .Some(rgb(0x1b1019)), hover_bg: .Some(rgb(0x41172b)), color: .Some(rgb(0xf6e6cd)),
-        radius: 3.0, pad: ui.Insets.xy(12.0, 7.0), font: ui.Font.sized(if s.art.title == ui.FACE_USER { 17.0 } else { 13.0 }, s.art.title)
+        bg: .Some(rgb(c.panel)), hover_bg: .Some(rgb(c.hover)), color: .Some(rgb(c.text)),
+        radius: 3.0, pad: ui.Insets.xy(12.0, 7.0), font: ui.Font.sized(if s.heading_face() == ui.FACE_USER { 17.0 } else { 13.0 }, s.heading_face())
     })
     let run = v.style(ui.Style {
         bg: .Some(rgb(0xbd0031)), hover_bg: .Some(rgb(0xf40542)), color: .Some(rgb(0xffffff)),
-        radius: 3.0, pad: ui.Insets.xy(17.0, 7.0), font: ui.Font.sized(if s.art.title == ui.FACE_USER { 17.0 } else { 13.0 }, s.art.title)
+        radius: 3.0, pad: ui.Insets.xy(17.0, 7.0), font: ui.Font.sized(if s.heading_face() == ui.FACE_USER { 17.0 } else { 13.0 }, s.heading_face())
     })
     let b = s.files[s.active]
     let loc = b.line(b.meta[3], false)
     let prompt = s.closing || s.resetting || !s.pending.is_empty()
     let console = s.panel
     let empty = s.arranged && s.tabs.is_empty()
-    let paper = if s.midnight { fill(mut v, 0x040513) } else { canvas }
+    let paper = canvas
     let extra = (if prompt { 48.0f32 } else { 0.0 })
     let console_height = std.num.min(380.0f32, std.num.max(115.0f32, height * 0.30))
     let budget = 174.0f32 + extra + (if console { console_height } else { 0.0 })
     let rows = std.num.max(1u32, (std.num.max(0.0f32, height - budget) / s.row_height).to_u32())
     let editor_width = width - sidebar_width(s, width)
-    let cols = std.num.max(1u32, (std.num.max(0.0f32, editor_width - gutter(width)) / cell).to_u32())
+    let cols = std.num.max(1u32, (std.num.max(0.0f32, editor_width - s.gutter_width(width) - map_width(s, editor_width)) / cell).to_u32())
     v.stack("window", ui.Box { h: .Fill }) { mut v =>
         v.col("root", ui.Box { h: .Fill, style: canvas }) { mut v =>
             toolbar(s, mut v, width)
@@ -94,35 +85,37 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 sidebar(s, mut v, width, height - extra - 85.0)
                 v.col("main", ui.Box { h: .Fill, style: canvas }) { mut v =>
                     file_strip(s, mut v, editor_width)
+                    let card = card_layout(s, mut v)
                     v.stack("code", ui.Box { h: .Fill, style: paper }) { mut v =>
                         if empty {
                             v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 16.0 }) { mut v =>
-                                if !s.art.heart.is_none() { v.image("heart", ui.Size { w: 72.0, h: 72.0 }, s.art.heart) }
+                                if s.dracula() && !s.heart_frame().is_none() { v.image("heart", ui.Size { w: 72.0, h: 72.0 }, s.heart_frame()) }
                                 v.button_styled("files", "Go to file    Ctrl P", button, .Prompt("file"))
                                 v.button_styled("new", "New file    Ctrl N", button, .Prompt("new"))
                             }
                         } else {
-                            if s.scenery && !s.art.castle.is_none() {
+                            if s.dracula() && s.scenery && !s.art.castle.is_none() {
                                 let size = std.num.min(520.0f32, editor_width * 0.46)
                                 v.col("sky", ui.Box { h: .Fill, align: .End, justify: .End }) { mut v =>
                                     v.image("castle", ui.Size { w: size, h: size }, s.art.castle)
                                 }
                             }
-                            v.col("rows", ui.Box { h: .Fill }) { mut v =>
+                            v.col("rows", ui.Box { w: .Fixed(editor_width - map_width(s, editor_width)), h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                                 v.spacer("pad", .Hug, .Fixed(8.0))
                                 code_rows(b, mut v, rows + 1, cols + 1, cell, s.row_cache, s)
                             }
                             let thumb = scroll_thumb(b.meta[1], rows, b.top, height - budget + 8.0)
                             if thumb.limit != 0 {
                                 let track = v.style(ui.Style {
-                                    bg: .Some(rgb(if s.input_state.thumb { 0x935369 } else { 0x432633 })),
+                                    bg: .Some(rgb(if s.input_state.thumb { 0x935369 } else { if s.dracula() { 0x432633 } else { c.rule } })),
                                     hover_bg: .Some(rgb(0x714055)), radius: 3.0
                                 })
                                 v.row("track", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { top: thumb.top, right: 1.0 } }) { mut v =>
                                     v.rect("thumb", ui.Box { w: .Fixed(6.0), h: .Fixed(thumb.length), style: track })
                                 }
                             }
-                            hover_view(s, mut v)
+                            minimap(s, mut v, rows, height - budget + 8.0)
+                            hover_view(s, mut v, card)
                         }
                     }
                     let mask = ui.InputMask.of(.Down).with(.Wheel).with(.Key).with(.Text).with(.Blur).with(.Up).with(.Cancel)
@@ -132,11 +125,18 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                             if ev.kind is .Key { key, .. } { .Send(.MenuKey(key)) }
                             else if ev.kind is .Down { .Send(.Cancel) } else { .Take }
                         } else if empty { .Pass }
+                        else if !s.dragging && card.rect.contains(ev.x, ev.y) && (ev.kind is .Move || ev.kind is .Leave) {
+                            if s.hover.retiring { .Send(.HoldHover) } else { .Take }
+                        } else if card.rect.contains(ev.x, ev.y) && ev.kind is .Down {
+                            if ev.y >= card.rect.bottom() - 33.0 && s.hover.info.target is .Some(loc) &&
+                                ev.kind is .Down { button: .Left, .. } { .Send(.Follow(loc)) }
+                            else { .Take }
+                        }
                         else if ev.kind is .Move && !s.needs_move(ev, cell) { .Take }
                         else { .Send(.Input(move ev, cell)) }
                     }
                     if console {
-                        let action = v.style(ui.Style { hover_bg: .Some(rgb(0x29121f)), color: .Some(rgb(GOLD)), font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets.xy(6.0, 4.0) })
+                        let action = v.style(ui.Style { hover_bg: .Some(rgb(c.hover)), color: .Some(rgb(c.brass)), font: ui.Font.sized(13.0, s.art.regular), pad: ui.Insets.xy(6.0, 4.0) })
                         v.col("output", ui.Box { h: .Fixed(console_height), pad: ui.Insets.xy(16.0, 6.0), gap: 4.0, style: panel }) { mut v =>
                             v.row("head", ui.Box { h: .Fixed(31.0), align: .Center, gap: 7.0 }) { mut v =>
                                 icon(mut v, s.art, "shell", "terminal", 16.0)
@@ -157,13 +157,13 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            let bar = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(0x100910), to: rgb(if s.midnight { 0x040513 } else { 0x040305 }) }) })
-            let border = fill(mut v, 0x440b19)
+            let bar = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(if s.dracula() { 0x100910 } else { c.head }), to: rgb(c.head) }) })
+            let border = fill(mut v, if s.dracula() { 0x440b19 } else { c.line })
             v.rect("bottom-edge", ui.Box { h: .Fixed(1.0), style: border })
-            let gothic = label(mut v, s.cream(), 16.0, s.art.title)
-            let gold = label(mut v, GOLD, 15.0, s.art.title)
+            let gothic = label(mut v, s.cream(), 16.0, s.heading_face())
+            let gold = label(mut v, c.brass, 15.0, s.heading_face())
             let info = label(mut v, s.cream(), 11.5, s.art.mono)
-            let adapter = label(mut v, if s.renderer.starts_with("GPU") { 0x4eff99 } else { 0xff748c }, 11.5, s.art.mono)
+            let adapter = label(mut v, if s.renderer.starts_with("GPU") { if c.id == 2 { 0x007552 } else { 0x4eff99 } } else { if c.id == 2 { c.accent } else { 0xff748c } }, 11.5, s.art.mono)
             v.row("status", ui.Box { h: .Fixed(29.0), style: bar, align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 11.0 }) { mut v =>
                 icon(mut v, s.art, "sidebar", "panel", 15.0)
                 v.on_click(.ToggleSidebar)
@@ -176,7 +176,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 let note = if s.status == "Ready" { "Local workspace" } else if s.status == "Saved" { "Saved locally" } else { s.status.clone() }
                 v.text_box("status", note, .Fill, .Hug, if note.len() < 22 { gold } else { info })
                 v.on_click(.Save)
-                if width >= 1180.0 && note.len() < 25 && !s.art.divider.is_none() {
+                if s.dracula() && width >= 1180.0 && note.len() < 25 && !s.art.divider.is_none() {
                     v.image("divider", ui.Size { w: 180.0, h: 16.0 }, s.art.divider)
                     v.space()
                 }
@@ -189,16 +189,19 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 v.on_click(.Panel("project"))
                 v.text("loc", "Ln ${loc[0]}, Col ${b.meta[3] - loc[1] + 1}", info)
                 v.on_click(.Prompt("go-line"))
-                if width >= 1000.0 { v.text("spaces", "Spaces 4", info) }
+                if width >= 1000.0 { v.text("spaces", "Spaces ${s.prefs.indent}", info); v.on_click(.Setting(.Show)) }
                 if width > 860.0 { v.text("encoding", if b.crlf { "UTF-8   CRLF" } else { "UTF-8   LF" }, info) }
-                if !s.art.vial.is_none() { v.image("vial", ui.Size { w: 11.0, h: 15.0 }, s.art.vial) }
+                if !s.badge().is_none() { v.image("vial", ui.Size { w: 11.0, h: 15.0 }, s.badge()) }
                 v.text("language", if b.path.ends_with(".md") { "Markdown" } else { "Blood" }, gothic)
                 v.on_click(.Panel("about"))
             }
         }
         menu_view(s, mut v)
         picker_view(s, mut v)
+        settings_view(s, mut v)
     }
+    if s.settings.open { return }
+    v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Setting(.Show))
     v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Save)
     v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Prompt("find"))
     v.key(.Char { ch: 'p' }, ui.Mods { cmd: true }, .Prompt("file"))

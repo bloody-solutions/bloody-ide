@@ -1,0 +1,223 @@
+namespace studio
+
+// Geometry and timing follow browser/host/minimap.js. The texture is independent
+// of the viewport, so moving the caret or scrolling only moves the overlay.
+struct MapState {
+    viewport: f32 = 0.0
+    file: u64 = 0
+    revision: u64 = 0
+    height: u32 = 0
+    colour: str = ""
+    image: ui.ImageId = ui.ImageId.none()
+    due: u64 = 0
+    drag: bool = false
+    over: bool = false
+    work: Option<MapBitmap> = .None
+}
+
+priv const MAP_WIDTH: u32 = 119
+priv const MAP_MARGIN: f32 = 8.0
+priv const MAP_LIMIT: u32 = 1_500_000
+
+fn map_width(s: State, editor_width: f32) -> f32 {
+    if !s.prefs.minimap || s.prefs.wrap || s.map.viewport <= 1180.0 || editor_width < 300.0 ||
+        s.active >= s.files.len() || s.files[s.active].meta[0] > MAP_LIMIT { return 0.0 }
+    MAP_WIDTH.to_f32() + MAP_MARGIN
+}
+
+priv fn map_extent(lines: u32, height: f32) -> f32 {
+    std.num.min(lines.to_f32() * 3.35, std.num.max(1.0f32, height - 20.0))
+}
+
+// A large document is sampled at the canvas resolution. Retain at most the
+// bitmap and one 80-column row, never a copy of the complete source or AST.
+struct MapBitmap {
+    pixels: Vec<u8>
+    row_h: f32
+    stride: u32
+    light: bool = false
+    cursor: u32 = 0
+    lexer: syntax.Lexer
+    spans: Vec<syntax.Span> = []
+}
+
+fn map_bitmap(b: Buffer, height: u32) -> MapBitmap {
+    let count = std.num.max(1u32, b.meta[1])
+    let row_h = map_extent(count, height.to_f32() + MAP_MARGIN) / count.to_f32()
+    let stride = std.num.max(1u32, std.f32.ceil(0.55 / row_h).to_u32())
+    MapBitmap {
+        pixels: Vec.filled<u8>(height.to_u64() * MAP_WIDTH.to_u64() * 4, 0), row_h, stride, lexer: b.lexer()
+    }
+}
+
+priv fn MapBitmap.mark(mut m: MapBitmap, a: u32, end: u32, colour: u32) {
+    let left = 2.0f32 + a.to_f32() * 1.7
+    if left >= MAP_WIDTH.to_f32() || end <= a { return }
+    let right = std.num.min(MAP_WIDTH.to_f32(), std.num.max(left + 1.0, 2.0f32 + end.to_f32() * 1.7 - 0.4))
+    let top = 8.0f32 + m.cursor.to_f32() * m.row_h
+    let bottom = top + std.num.max(0.5f32, m.row_h * 0.56)
+    for row in top.to_u32()..std.f32.ceil(bottom).to_u32() {
+        let y = row.to_f32()
+        let dy = std.num.min(y + 1.0, bottom) - std.num.max(y, top)
+        for col in left.to_u32()..std.f32.ceil(right).to_u32() {
+            let at = (row.to_u64() * MAP_WIDTH.to_u64() + col.to_u64()) * 4
+            if at + 3 >= m.pixels.len() { return }
+            let x = col.to_f32()
+            let dx = std.num.min(x + 1.0, right) - std.num.max(x, left)
+            // Canvas uses a 76% alpha sRGB blend. Approximate it on the GPU's
+            // linear surface and honour partial pixels on both axes.
+            let coverage = dx * dy
+            let opacity = if m.light { 1.0f32 - (1.0 - 0.76 * coverage) * (1.0 - 0.76 * coverage) }
+                else { 0.55f32 * coverage * coverage }
+            let alpha = (255.0 * opacity + 0.5).to_u32().to_u8()
+            if alpha <= m.pixels[at + 3] { continue }
+            m.pixels[at] = ((colour >> 16) & 255).to_u8()
+            m.pixels[at + 1] = ((colour >> 8) & 255).to_u8()
+            m.pixels[at + 2] = (colour & 255).to_u8()
+            m.pixels[at + 3] = alpha
+        }
+    }
+}
+
+priv fn MapBitmap.line(mut m: MapBitmap, b: Buffer, colour: str) {
+    let bounds = b.line(m.cursor, true)
+    let stop = std.num.min(bounds[2], bounds[1] + 80)
+    let text = b.slice(bounds[1], stop)
+    syntax.lex_line(mut m.lexer, text, mut m.spans)
+    let bytes: [u8] = text
+    let col = 0u32
+    for span in m.spans {
+        if col >= 69 { break }
+        let ink = tone(span.tone, colour)
+        let first = col
+        for i in span.start..span.end {
+            let code = bytes[i]
+            if code >= 128 && code < 192 { continue }
+            if code <= 32 {
+                if col > first { m.mark(first, col, ink) }
+                col += 1
+                first = col
+            } else { col += if code >= 240 { 2u32 } else { 1u32 } }
+        }
+        if col > first { m.mark(first, col, ink) }
+    }
+}
+
+fn MapBitmap.paint(mut m: MapBitmap, b: Buffer, colour: str, until: u64) -> bool {
+    m.light = colour == "light"
+    while m.cursor < b.meta[1] {
+        m.line(b, colour)
+        m.cursor += m.stride
+        if m.cursor < b.meta[1] && std.perf.now_ns() >= until { return false }
+    }
+    true
+}
+
+fn State.release_minimap(mut s: State, mut window: ui.Window) needs { ui.WindowHost } {
+    window.release_image(s.map.image)
+    s.map = MapState {}
+}
+
+fn State.update_minimap(mut s: State, mut window: ui.Window, width: f32, height: f32, now: u64) -> bool needs { ui.WindowHost } {
+    s.map.viewport = width
+    if map_width(s, width - sidebar_width(s, width)) == 0.0 || height < 30.0 || s.tabs.is_empty() {
+        if s.map.file == 0 { return false }
+        s.release_minimap(mut window)
+        return true
+    }
+    let b = s.files[s.active]
+    let h = std.num.min(4096.0f32, height - MAP_MARGIN).to_u32()
+    let layout = s.map.file != b.handle || s.map.height != h || s.map.colour != s.prefs.colour
+    if layout || s.map.revision != s.change_rev {
+        if s.map.file != b.handle { s.map.drag = false; s.map.over = false }
+        if layout {
+            window.release_image(s.map.image)
+            s.map.image = ui.ImageId.none()
+            s.map.file = b.handle
+            s.map.height = h
+            s.map.colour = s.prefs.colour.clone()
+        }
+        s.map.revision = s.change_rev
+        s.map.work = .None
+        s.map.due = if layout { now } else { now + 220_000_000 }
+    }
+    if s.map.due == 0 || s.map.due > now { return false }
+    let bitmap = std.mem.replace(mut s.map.work, .None) ?? map_bitmap(b, h)
+    if !bitmap.paint(b, s.map.colour, std.perf.now_ns() + 3_000_000) {
+        s.map.work = .Some(move bitmap)
+        s.map.due = std.perf.now_ns() + 1_000_000
+        return layout
+    }
+    s.map.due = 0
+    s.map.image = window.replace_image(s.map.image, bitmap.pixels.view_of(), MAP_WIDTH.to_u64(), h.to_u64())
+    true
+}
+
+fn minimap(s: State, mut v: ui.View<Msg>, rows: u32, height: f32) {
+    let width = v.width()
+    if map_width(s, width - sidebar_width(s, width)) == 0.0 || height < 30.0 { return }
+    let b = s.files[s.active]
+    let lines = std.num.max(1u32, b.meta[1])
+    let scale = map_extent(lines, height) / lines.to_f32()
+    let top = std.num.min(lines, b.top).to_f32() * scale + 4.0
+    let visible = std.num.min(height - 8.0 - top, std.num.min(rows, lines).to_f32() * scale + 6.0)
+    // Match the web overlay's 9%/19% sRGB mix on a linear-light surface.
+    let hot = s.map.over || s.map.drag
+    let alpha = if s.prefs.colour == "light" { if hot { 0.27f32 } else { 0.13f32 } }
+        else if s.prefs.colour == "blood" { if hot { 0.045f32 } else { 0.016f32 } }
+        else { if hot { 0.036f32 } else { 0.012f32 } }
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(theme(s.prefs.colour).dim, alpha)) })
+    v.row("map-area", ui.Box {
+        h: .Fill, justify: .End, pad: ui.Insets { top: MAP_MARGIN, right: MAP_MARGIN }
+    }) { mut v =>
+        v.stack("minimap", ui.Box { w: .Fixed(MAP_WIDTH.to_f32()), h: .Fill }) { mut v =>
+            if s.map.file == b.handle && !s.map.image.is_none() {
+                v.image("code", ui.Size { w: MAP_WIDTH.to_f32(), h: height - MAP_MARGIN }, s.map.image)
+            }
+            v.col("viewport", ui.Box { h: .Fill, pad: ui.Insets { top } }) { mut v =>
+                v.rect("shade", ui.Box { h: .Fixed(visible), style: shade })
+            }
+        }
+    }
+}
+
+priv fn State.in_minimap(s: State, ev: ui.InputEvent) -> bool {
+    let width = map_width(s, ev.rect.w)
+    width > 0.0 && ev.x >= ev.rect.w - width && ev.x < ev.rect.w - MAP_MARGIN &&
+        ev.y >= MAP_MARGIN && ev.y < ev.rect.h && !s.picker.open && s.menu.is_empty()
+}
+
+fn State.minimap_needs_move(s: State, ev: ui.InputEvent) -> bool {
+    s.map.drag || s.map.over != s.in_minimap(ev)
+}
+
+fn State.minimap_input(mut s: State, ev: ui.InputEvent) -> bool {
+    if s.dragging || s.input_state.thumb { return false }
+    if ev.kind is .Cancel || ev.kind is .Blur || ev.kind is .Leave {
+        s.map.over = false
+        if !(ev.kind is .Leave) { s.map.drag = false }
+        return false
+    }
+    if ev.kind is .Up {
+        let handled = s.map.drag
+        s.map.drag = false
+        s.map.over = s.in_minimap(ev)
+        return handled
+    }
+    if !(ev.kind is .Move || ev.kind is .Down) { return false }
+    s.map.over = s.in_minimap(ev)
+    if !s.map.over && !s.map.drag { return false }
+    s.hide_hover()
+    if ev.kind is .Down { button: .Left, .. } {
+        s.map.drag = true
+        s.input_state.wheel_y = 0.0
+    }
+    if s.map.drag {
+        let i = s.active
+        let lines = s.files[i].meta[1]
+        let last = lines - std.num.min(lines, s.rows)
+        let target = (ev.y - 16.0) * lines.to_f32() / map_extent(lines, ev.rect.h) - s.rows.to_f32() / 2.0
+        s.files[i].top = std.num.max(0.0f32, std.num.min(last.to_f32(), target + 0.5)).to_u32()
+    }
+    true
+}

@@ -93,16 +93,16 @@ fn sidebar_width(s: State, width: f32) -> f32 {
     rail + std.num.min(285.0f32, std.num.max(204.0f32, width * 0.19))
 }
 
-priv fn sidebar_tint(s: State) -> u32 { if s.midnight { 0x292242 } else { 0x320d1a } }
-priv fn sidebar_accent(s: State) -> u32 { if s.midnight { 0xae88ff } else { 0xfa123f } }
+priv fn sidebar_tint(s: State) -> u32 { s.tint() }
+priv fn sidebar_accent(s: State) -> u32 { s.palette().accent }
 
 priv fn activity_bar(s: State, mut v: ui.View<Msg>, width: f32, height: f32) {
     let size = if width <= 880.0 { 35.0f32 } else { 39.0 }
-    let left = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(0x0b060d), to: rgb(0x150b12) }) })
-    let right = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(0x150b12), to: rgb(0x0b060d) }) })
-    let plain = v.style(ui.Style { hover_bg: .Some(rgb(0x281620)), radius: 4.0 })
-    let chosen = v.style(ui.Style { bg: .Some(rgb(sidebar_tint(s))), hover_bg: .Some(rgb(0x471027)),
-        radius: 4.0, border: .Some(rgb(0x91624a)), border_w: 1.0 })
+    let left = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(s.palette().rail), to: rgb(if s.dracula() { 0x150b12 } else { s.palette().rail }) }) })
+    let right = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(if s.dracula() { 0x150b12 } else { s.palette().rail }), to: rgb(s.palette().rail) }) })
+    let plain = v.style(ui.Style { hover_bg: .Some(rgb(s.palette().hover)), radius: 4.0 })
+    let chosen = v.style(ui.Style { bg: .Some(rgb(sidebar_tint(s))), hover_bg: .Some(rgb(s.palette().tint)),
+        radius: 4.0, border: .Some(rgb(if s.dracula() { 0x91624a } else { s.palette().rule })), border_w: 1.0 })
     let gap = std.num.min(12.0f32, std.num.max(1.0f32, (height - 273.0) / 10.0))
     let sword = std.num.min(127.4f32, std.num.max(0.0f32, height - 273.0 - 10.0 * gap))
     v.stack("rail", ui.Box { w: .Fixed(rail_width(width) - 1.0), h: .Fill }) { mut v =>
@@ -111,18 +111,18 @@ priv fn activity_bar(s: State, mut v: ui.View<Msg>, width: f32, height: f32) {
             v.rect("right", ui.Box { w: .Fill, h: .Fill, style: right })
         }
         v.col("actions", ui.Box { h: .Fill, pad: ui.Insets.xy(0.0, gap), gap, align: .Center }) { mut v =>
-            side_control(mut v, s.art, if s.sidebar_hidden { "files-muted" } else if s.midnight { "files-purple" } else { "files" }, "Toggle explorer", .ToggleSidebar, size, if s.sidebar_hidden { plain } else { chosen })
+            side_control(mut v, s.art, if s.sidebar_hidden { "files-muted" } else { "files" }, "Toggle explorer", .ToggleSidebar, size, if s.sidebar_hidden { plain } else { chosen })
             side_control(mut v, s.art, "search", "Find in file", .Prompt("find"), size, plain)
             side_control(mut v, s.art, "braces", "Commands", .Prompt("palette"), size, plain)
             side_control(mut v, s.art, "shield", "Check project", .Start("check"), size, plain)
             side_control(mut v, s.art, "terminal", "Output", .Panel("output"), size, plain)
             v.col("blade", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                if sword > 1.0 && !s.art.blade.is_none() {
+                if s.dracula() && sword > 1.0 && !s.art.blade.is_none() {
                     v.image("sword", ui.Size { w: sword / 4.9, h: sword }, s.art.blade)
                 }
             }
             side_control(mut v, s.art, "book", "Keyboard shortcuts", .Panel("help"), size, plain)
-            side_control(mut v, s.art, "settings", "View options", .Panel("view-menu"), size, plain)
+            side_control(mut v, s.art, "settings", "Editor settings", .Setting(.Show), size, plain)
         }
     }
 }
@@ -137,7 +137,7 @@ priv fn tree_file(s: State, mut v: ui.View<Msg>, i: u64, depth: u64, hover: ui.S
     let file = s.files[i]
     let name = std.path.file_name(file.path) ?? file.path.clone()
     let current = i == s.active && !s.tabs.is_empty()
-    let colour = if current { 0xffffffu32 } else { 0xe3dee8u32 }
+    let colour = if current { s.palette().text } else { s.palette().sub }
     let style = label(mut v, colour, 13.5, s.art.mono)
     let inset = std.num.min(depth, 7u64)
     let short = tree_name(name, 20u64 - 2u64 * inset)
@@ -150,9 +150,9 @@ priv fn tree_file(s: State, mut v: ui.View<Msg>, i: u64, depth: u64, hover: ui.S
         v.spacer("indent", .Fixed(43.0 + 13.0 * inset.to_f32()), .Hug)
         if name == "package.blood" || name == "workspace.blood" {
             icon(mut v, s.art, "manifest", "package", 16.0)
-        } else if name.ends_with(".blood") && !s.art.vial.is_none() {
+        } else if name.ends_with(".blood") && !s.badge().is_none() {
             v.col("badge", ui.Box { w: .Fixed(16.0), align: .Center }) { mut v =>
-                v.image("vial", ui.Size { w: 13.35, h: 17.0 }, s.art.vial)
+                v.image("vial", ui.Size { w: 13.35, h: 17.0 }, s.badge())
             }
         } else { icon(mut v, s.art, "doc", "readme", 16.0) }
         v.spacer("gap", .Fixed(9.0), .Hug)
@@ -182,11 +182,11 @@ priv fn branch(s: State, mut v: ui.View<Msg>, groups: [ExplorerGroup], index: u6
 }
 
 priv fn explorer_files(s: State, mut v: ui.View<Msg>, tree: ExplorerTree, height: f32, hover: ui.StyleId) {
-    let selected = v.style(ui.Style { bg: .Some(rgb(sidebar_tint(s))), hover_bg: .Some(rgb(0x441225)), clip_children: true })
+    let selected = v.style(ui.Style { bg: .Some(rgb(sidebar_tint(s))), hover_bg: .Some(rgb(s.palette().tint)), clip_children: true })
     let project = std.path.file_name(s.root) ?? "Bloide"
     let title = if s.demo || project == "example" { "BLOIDE" } else { std.text.ascii_upper_str(project) }
-    let name = label(mut v, 0xe3dee8, 13.5, s.art.mono)
-    let root = label(mut v, 0xe3dee8, 14.0, s.art.mono)
+    let name = label(mut v, s.palette().text, 13.5, s.art.mono)
+    let root = label(mut v, s.palette().text, 14.0, s.art.mono)
     v.scroll("files", ui.Box { h: .Fixed(height) }) { mut v =>
         v.row("project", ui.Box { h: .Fixed(31.0), gap: 9.0, style: hover, align: .Center, pad: ui.Insets { left: 14.0 } }) { mut v =>
             v.on_click(.ToggleFolder(""))
@@ -201,12 +201,12 @@ priv fn explorer_outline(s: State, mut v: ui.View<Msg>, height: f32, hover: ui.S
     v.row("outline-title", ui.Box { h: .Fixed(45.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), gap: 6.0, style: hover }) { mut v =>
         v.on_click(.ToggleFolder("/"))
         icon(mut v, s.art, "arrow", if s.collapsed.contains("/") { "outline-closed" } else { "outline" }, 16.0)
-        v.text("heading", "Outline", heading)
+        v.text("heading", if s.dracula() { "Outline" } else { "OUTLINE" }, heading)
     }
     if height <= 0.0 { return }
     let fn_style = label(mut v, sidebar_accent(s), 18.0, s.art.italic)
-    let name = label(mut v, 0xe3dee8, 13.5, s.art.mono)
-    let number = label(mut v, 0xa397a9, 11.0, s.art.mono)
+    let name = label(mut v, s.palette().text, 13.5, s.art.mono)
+    let number = label(mut v, s.palette().dim, 11.0, s.art.mono)
     v.scroll("outline", ui.Box { h: .Fixed(height) }) { mut v =>
         for j in 0..s.outline.len() {
             let symbol = s.outline[j]
@@ -224,38 +224,46 @@ priv fn explorer_outline(s: State, mut v: ui.View<Msg>, height: f32, hover: ui.S
 }
 
 fn sidebar(s: State, mut v: ui.View<Msg>, width: f32, height: f32) {
-    let border = fill(mut v, if s.midnight { 0x282744 } else { 0x2a1c29 })
+    let border = fill(mut v, s.palette().line)
     let bar = rail_width(width)
     let rail = std.f32.to_bits(height).to_u64() * 8 + (if s.sidebar_hidden { 1u64 } else { 0u64 }) +
-        (if s.midnight { 2u64 } else { 0u64 }) + (if width <= 880.0 { 4u64 } else { 0u64 })
+        (s.palette().id.to_u64() * 2) + (if width <= 880.0 { 4u64 } else { 0u64 })
     v.col_rev("activity", rail, ui.Box { w: .Fixed(bar - 1.0), h: .Fill }) { mut v => activity_bar(s, mut v, width, height) }
     v.rect("rail-divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: border })
     if s.sidebar_hidden { return }
-    let surface = fill(mut v, if s.midnight { 0x0b0e1c } else { 0x0c090f })
+    let surface = fill(mut v, s.palette().side)
     let pane = sidebar_width(s, width) - bar - 1.0
     let revision = (s.explorer_rev << 32) | (height.to_u64() << 16) | (pane * 100.0).to_u64()
-    v.col_rev("explorer", revision, ui.Box { w: .Fixed(pane), h: .Fill, style: surface, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
-        let hover = v.style(ui.Style { hover_bg: .Some(rgb(0x19141c)), clip_children: true })
-        let heading = label(mut v, if s.midnight { 0xe4ddff } else { 0xf6e5d2 }, if s.art.title == ui.FACE_USER { 18.0 } else { 14.0 }, s.art.title)
-        let tree = explorer_tree(s)
+    v.col("explorer", ui.Box { w: .Fixed(pane), h: .Fill, style: surface, pad: ui.Insets { bottom: 8.0 } }) { mut v =>
+        let hover = v.style(ui.Style { hover_bg: .Some(rgb(s.palette().hover)), clip_children: true })
+        let heading = label(mut v, s.cream(), if s.heading_face() == ui.FACE_USER { 18.0 } else { 11.0 }, if s.dracula() { s.heading_face() } else { s.art.mono })
         let items = if s.collapsed.contains("/") { 0.0f32 } else { s.outline.len().to_f32() * 31.0 }
         let symbols = std.num.min(height * 0.30, items)
-        let list = std.num.min(tree.rows.to_f32() * 31.0, std.num.max(31.0f32, height - 118.0 - symbols))
-        let pulse = std.num.min(80.0f32, std.num.max(0.0f32, (height - 118.0 - list - symbols) * 0.7))
         v.row("heading", ui.Box { h: .Fixed(45.0), pad: ui.Insets.xy(12.0, 0.0), gap: 6.0, align: .Center }) { mut v =>
-            v.text("title", "Explorer", heading)
+            v.text("title", if s.dracula() { "Explorer" } else { "EXPLORER" }, heading)
             v.space()
             side_control(mut v, s.art, "new", "New file", .Prompt("new"), 26.0, hover)
             side_control(mut v, s.art, "newfolder", "Open ZIP project", .Prompt("import"), 26.0, hover)
             side_control(mut v, s.art, "archive", "Export ZIP project", .Prompt("export"), 26.0, hover)
         }
-        explorer_files(s, mut v, tree, list, hover)
-        v.col("pulse", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
-            if pulse > 1.0 && !s.art.heart.is_none() {
-                v.image("heart", ui.Size { w: pulse, h: pulse }, s.art.heart)
+        // Keep the animated heart outside the retained tree. Stepping
+        // through a beat must never sort the project or rebuild its rows.
+        v.col_rev("tree", revision, ui.Box { h: .Hug }) { mut v =>
+            let tree = explorer_tree(s)
+            let list = std.num.min(tree.rows.to_f32() * 31.0, std.num.max(31.0f32, height - 118.0 - symbols))
+            explorer_files(s, mut v, tree, list, hover)
+        }
+        let clip = v.style(ui.Style { clip_children: true })
+        v.col("pulse", ui.Box { h: .Fill, align: .Center, justify: .Center, style: clip }) { mut v =>
+            if s.dracula() && !s.art.heart.is_none() {
+                v.image("heart", ui.Size { w: 80.0, h: 80.0 }, s.heart_frame())
+                v.on_click(.Setting(.Heartbeat))
+                v.describe_click_label("Toggle heartbeat sound in Explorer")
             }
         }
-        explorer_outline(s, mut v, symbols, hover, heading)
+        v.col_rev("symbols", revision, ui.Box { h: .Fixed(symbols + 45.0) }) { mut v =>
+            explorer_outline(s, mut v, symbols, hover, heading)
+        }
     }
     v.rect("explorer-divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: border })
 }

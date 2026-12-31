@@ -1,0 +1,33 @@
+namespace studio
+
+test "Dracula effects are short, bounded and silent at both ends" {
+    assert cue_samples("save").is_empty()
+    for key in ["files", "search", "snips", "issues", "terminal", "help", "settings",
+                "runMenu", "run", "debug", "stop", "continueRun"] {
+        let pcm = cue_samples(key)
+        assert pcm.len() >= 1440 && pcm.len() <= 5088
+        assert pcm[0] == 0.0 && pcm[pcm.len() - 1] == 0.0
+        let signal = false
+        for sample in pcm {
+            assert std.f32.abs(sample) < 0.15
+            if std.f32.abs(sample) > 0.01 { signal = true }
+        }
+        assert signal
+    }
+}
+
+test "the optional pulse contains two impacts and a rest on a one second clock" {
+    let pcm = beat_samples()
+    assert pcm.len() == 24000 && pcm[0] == 0.0 && pcm[6000] == 0.0
+    let first = false
+    let second = false
+    for i in 0..pcm.len() {
+        let value = std.f32.abs(pcm[i])
+        assert value < 0.5
+        if value > 0.01 {
+            if i < 6000 { first = true } else { second = true }
+        }
+        if i >= 9600 { assert value == 0.0 }
+    }
+    assert first && second
+}

@@ -1,0 +1,8 @@
+--- a/host/abi.blood
++++ b/host/abi.blood
+@@ -470,0 +471 @@
++    fn bloide_audio(looping: u64, data: [f32]) -> u64 = "blood_ui_bloide_audio"
+--- a/linux/wayland_stubs.c
++++ b/linux/wayland_stubs.c
+@@ -6,0 +7 @@
++#include "bloide_audio.h"

@@ -1,12 +1,15 @@
 namespace studio
 
 enum Msg {
+    Setting(Setting)
     Input(ui.InputEvent, f32)
     Pick(PickMsg)
     DragTab(u64, ui.DragEvent)
     ScrollTabs(u64, u64, bool)
     ResetExample
     MenuHover(str)
+    HoldHover
+    Follow(Location)
     MenuCommand(str)
     MenuKey(ui.KeyIn)
     Open(u64)
@@ -40,6 +43,7 @@ fn State.start(mut s: State, action: str) {
 }
 
 fn State.ask_close(mut s: State) -> bool {
+    s.settings = Settings {}
     if !s.changed() { return true }
     s.menu = ""
     s.close_picker()
@@ -111,6 +115,37 @@ fn State.show_panel(mut s: State, name: str) {
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     let code = code_id()
+    if s.settings.open && !(msg is .Setting || msg is .Close) {
+        if msg is .Cancel { s.configure(.Escape, mut cmds) }
+        if msg is .Input(e, _) {
+            if e.kind is .Key { key, .. } {
+                match key {
+                    .Escape => s.configure(.Escape, mut cmds)
+                    .Tab => s.configure(.Focus(!e.mods.shift), mut cmds)
+                    .Up | .Down => s.configure(.Step(key is .Down), mut cmds)
+                    .Enter | .Space => s.configure(.Accept, mut cmds)
+                    _ => {}
+                }
+            }
+        }
+        return move cmds
+    }
+    if s.dracula() && s.prefs.button_sounds {
+        match msg {
+            .Setting(.Show) => s.sound = "settings"
+            .ToggleSidebar => s.sound = "files"
+            .Panel(id) => {
+                if id == "output" { s.sound = "terminal" }
+                else if id == "help" { s.sound = "help" }
+            }
+            .Prompt(id) => {
+                if id == "find" || id == "search" { s.sound = "search" }
+                else if id == "palette" { s.sound = "snips" }
+            }
+            .Start(id) => s.sound = if id == "check" { "issues" } else if s.jobs.paused && id == "debug" { "continueRun" } else { id.clone() }
+            _ => {}
+        }
+    }
     if s.arranged && s.tabs.is_empty() {
         let needs_file = match msg {
             .Prompt(id) => id == "find" || id == "rename" || id == "rename-file" || id == "delete" || id == "download" || id == "go-line"
@@ -124,10 +159,16 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         if needs_file { s.status = "Open a file first"; return move cmds }
     }
-    if !(msg is .Input) { s.hide_hover() }
+    if !(msg is .Input || msg is .HoldHover) { s.hide_hover() }
     match move msg {
+        .Setting(change) => s.configure(change, mut cmds)
         .Input(e, cell) => s.input(move e, cell, mut cmds)
         .Panel(name) => { s.close_picker(); s.show_panel(name); cmds.focus(code) }
+        .HoldHover => { s.hover.retiring = false; s.hover.due = 0 }
+        .Follow(target) => {
+            s.follow_symbol(target, s.location())
+            cmds.focus(code)
+        }
         .MenuHover(name) => {
             if !s.menu.is_empty() { s.menu = move name; s.menu_pick = 0 }
         }
@@ -167,15 +208,15 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             match action {
                 "example" => { s.resetting = true; s.pending = "" }
                 "scenery" => s.scenery = !s.scenery
-                "theme" => { s.midnight = !s.midnight; s.explorer_rev += 1 }
+                "theme" | "settings" => cmds.send(.Setting(.Show))
                 "live" => {
                     s.live = !s.live
                     s.status = if s.live { "Automatic checks enabled" } else { "Automatic checks disabled" }
                     s.check_due = if s.live && s.bundled { std.perf.now_ns() + 1 } else { 0 }
                 }
                 "zoom-in" | "zoom-out" | "zoom-reset" => {
-                    s.code_size = if action == "zoom-in" { std.num.min(30.8f32, s.code_size + 1.0) }
-                        else if action == "zoom-out" { std.num.max(11.8f32, s.code_size - 1.0) }
+                    s.code_size = if action == "zoom-in" { std.num.min(36.8f32, s.code_size + 1.0) }
+                        else if action == "zoom-out" { std.num.max(10.8f32, s.code_size - 1.0) }
                         else { CODE_SIZE }
                     s.row_height = ROW + (s.code_size - CODE_SIZE)
                     s.prefs_due = std.perf.now_ns() + 420_000_000
@@ -193,7 +234,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                     s.key(.Char { ch }, ui.Mods { ctrl: true }, mut cmds)
                     s.outline_due = std.perf.now_ns() + 300_000_000
                     s.explorer_rev += 1
-                    s.files[s.active].reveal(s.rows, s.cols)
+                    s.reveal()
                 }
                 _ => s.request = move action
             }
@@ -206,7 +247,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 s.record_location(here)
                 s.remember_tab()
                 s.files[s.active].select(pos, pos)
-                s.files[s.active].reveal(s.rows, s.cols)
+                s.reveal()
                 cmds.focus(code)
             }
         }
@@ -253,6 +294,8 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
     s.renderer = renderer_name(s.host)
     std.sys.Stdio.eprintln("Bloide renderer: ${s.renderer}")
     s.art = artwork(mut window)
+    s.art.theme_id = s.palette().id
+    defer s.release_minimap(mut window)
     s.refresh_outline()
     s.row_cache = new_row_cache()
     defer drop_row_cache(s.row_cache)
@@ -260,7 +303,10 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
     defer s.store_session()
     let scene = ui.Scene.new<Msg>(1120.0, 760.0)
     let dir = std.sys.Env.var_non_empty("BLOIDE_ASSETS") ?? ""
+    if dir.starts_with("/") { s.hover.library_path = std.path.join(dir, "hover.idx") }
     s.bundled = bundled_worker(dir)
+    let heartbeat = false
+    defer set_heartbeat(false)
     let tx = Transport {}
     defer tx.close()
     let runner = Runner {}
@@ -291,9 +337,24 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
             s.running = runner.running
             scene.invalidate()
         }
+        if !s.sound.is_empty() { play_sound(s.sound); s.sound = "" }
+        if heartbeat != s.heartbeat { heartbeat = s.heartbeat; set_heartbeat(heartbeat) }
+        if s.dracula() && s.prefs.motion && now >= s.pulse_due {
+            // Use the site's nine keyframes and hold the final pose at rest.
+            // Sample elapsed time to avoid drifting after a missed frame.
+            if s.beat_start == 0 { s.beat_start = now }
+            let phase = (now - s.beat_start) % 1_000_000_000
+            let ends = [80u64, 140, 250, 340, 440, 520, 580, 630, 1000]
+            s.beat = 0
+            while phase >= ends[s.beat] * 1_000_000 { s.beat += 1 }
+            s.pulse_due = now - phase + ends[s.beat] * 1_000_000
+            scene.invalidate()
+        }
+        let map_height = if scene.rect_of(code_id()) is .Some(area) { area.h } else { scene.vp().h - 166.0 }
+        if s.update_minimap(mut window, scene.vp().w, map_height, now) { scene.invalidate() }
         if s.update_blink(now, scene.focused() == code_id()) { scene.invalidate() }
         let frame = scene.step_host_with(s, mut window, draw)
-        s.input_state.gutter = gutter(scene.vp().w)
+        s.input_state.gutter = s.gutter_width(scene.vp().w)
         let active = scene.wants_frame()
         if !(frame is .Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
             let _ = window.present(mut scene, frame, active)
@@ -310,6 +371,8 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
             else if s.outline_due != 0 || s.hover.due != 0 || (s.check_due != 0 && !s.running) { 32u64 }
             else { 250u64 }
         if s.blink_due > now { delay = std.num.min(delay, 1 + (s.blink_due - now) / 1_000_000) }
+        if s.map.due > now { delay = std.num.min(delay, 1 + (s.map.due - now) / 1_000_000) }
+        if s.pulse_due > now { delay = std.num.min(delay, 1 + (s.pulse_due - now) / 1_000_000) }
         let n = window.poll_window(delay, mut events, mut scene, ui.OutlineText {})
         for j in 0..n {
             if events[j].kind == ui.engine.EV_QUIT {
@@ -334,7 +397,7 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
                 s.clipboard(s.clip)
                 if s.clip != 'c' { s.outline_due = std.perf.now_ns() + 300_000_000 }
                 s.explorer_rev += 1
-                s.files[s.active].reveal(s.rows, s.cols)
+                s.reveal()
                 s.clip = 0
                 scene.invalidate()
             }

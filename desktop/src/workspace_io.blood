@@ -160,7 +160,9 @@ priv fn State.enter_project(mut s: State, target: str, show_path: bool) needs { 
     next.row_height = s.row_height
     next.code_size = s.code_size
     next.scenery = s.scenery
-    next.midnight = s.midnight
+    next.prefs = s.prefs.snapshot()
+    next.map = std.mem.replace(mut s.map, MapState {})
+    next.hover.library_path = s.hover.library_path.clone()
     next.bundled = s.bundled
     next.live = s.live
     next.rows = s.rows

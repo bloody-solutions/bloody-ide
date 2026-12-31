@@ -1,0 +1,14 @@
+e7958777b0e3586349c57ac759a95b68f80d28e5bd1c4225705198b39b436115 https://deb.debian.org/debian/pool/main/liba/libasyncns/libasyncns0_0.8-6+b5_amd64.deb https://snapshot.debian.org/package/libasyncns/0.8-6/
+89fc4d34fc7a28ad6f0fcd0c561ab253b9dedf6f77f5a000b47c276c8295bf67 https://deb.debian.org/debian/pool/main/libc/libcap2/libcap2_2.75-10+deb13u1+b3_amd64.deb https://snapshot.debian.org/package/libcap2/1:2.75-10+deb13u1/
+bbcb711daff7e104b5f80f9b05475b6142674bfe65518a36a56e96a91068a3f5 https://deb.debian.org/debian/pool/main/d/dbus/libdbus-1-3_1.16.2-2_amd64.deb https://snapshot.debian.org/package/dbus/1.16.2-2/
+658b9f77d35638caf75dfaea4f6d5cde196104d5662f0776e23d7cc450bd4cb5 https://deb.debian.org/debian/pool/main/f/flac/libflac14_1.5.0+ds-2_amd64.deb https://snapshot.debian.org/package/flac/1.5.0+ds-2/
+3867319c9fbbc8cc25f2d1dc1d75d13548c84c37fa709c1ac9ca02ac051b63ab https://deb.debian.org/debian/pool/main/l/lame/libmp3lame0_3.100-6+b3_amd64.deb https://snapshot.debian.org/package/lame/3.100-6/
+31fa6ef638f1fdbe198faee0b6fe50d9dd468077f8247cc3dbf6b2250abb6101 https://deb.debian.org/debian/pool/main/m/mpg123/libmpg123-0t64_1.32.10-1+deb13u1_amd64.deb https://snapshot.debian.org/package/mpg123/1.32.10-1+deb13u1/
+911aec914f5bda0788164ff8068b682537378bf8d407b1d6c1b377522f96b83b https://deb.debian.org/debian/pool/main/libo/libogg/libogg0_1.3.5-3+b2_amd64.deb https://snapshot.debian.org/package/libogg/1.3.5-3/
+794056db33d71b2ac4bd8b5a4eb23b627bcb8a49d123c33b6e841a996253a067 https://deb.debian.org/debian/pool/main/o/opus/libopus0_1.5.2-2_amd64.deb https://snapshot.debian.org/package/opus/1.5.2-2/
+786aca79119cb249562708fd24dcdf817604cfe75bbfcb8cda3464042e17f40e https://deb.debian.org/debian/pool/main/p/pulseaudio/libpulse0_17.0+dfsg1-2+b1_amd64.deb https://snapshot.debian.org/package/pulseaudio/17.0+dfsg1-2/
+d92263a045554e6f39c6b1c2ee4cca44a3248d9b9339301ff195969bf84b75eb https://deb.debian.org/debian/pool/main/libs/libsndfile/libsndfile1_1.2.2-2+deb13u1_amd64.deb https://snapshot.debian.org/package/libsndfile/1.2.2-2+deb13u1/
+ab0d4127b5e46e6f8c015a1db15a62ba9ae274cdefa150083adf90ada0600ea1 https://deb.debian.org/debian/pool/main/s/systemd/libsystemd0_257.13-1~deb13u1_amd64.deb https://snapshot.debian.org/package/systemd/257.13-1~deb13u1/
+0465f7f602f7b00965e58e7273b5876060ab7946f0452a9f95d979046932cc42 https://deb.debian.org/debian/pool/main/libv/libvorbis/libvorbis0a_1.3.7-3_amd64.deb https://snapshot.debian.org/package/libvorbis/1.3.7-3/
+5fbbf06a5b196235aa2753cd12bbe7f843328571d368f15b1c337578e29f73a2 https://deb.debian.org/debian/pool/main/libv/libvorbis/libvorbisenc2_1.3.7-3_amd64.deb https://snapshot.debian.org/package/libvorbis/1.3.7-3/
+b5a3fd3bf8c8fd0364bfb9bea00dcba7fc301229bd02dded084632d31f5b0fb3 https://deb.debian.org/debian/pool/main/libx/libx11/libx11-6_1.8.12-1_amd64.deb https://snapshot.debian.org/package/libx11/2:1.8.12-1/

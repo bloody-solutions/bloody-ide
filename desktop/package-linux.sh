@@ -4,7 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin=${1:-"$root/.build"}
-out=${2:-"$root/.build/Bloide-Linux-x86_64-v6.tar.gz"}
+out=${2:-"$root/.build/Bloide-Linux-x86_64-v7.tar.gz"}
 cache=${BLOIDE_DEB_CACHE:-"$root/.build/debian"}
 [[ $(uname -sm) == 'Linux x86_64' && -x "$bin/bloide" && -f "$bin/libwgpu_native.so" ]] || {
     echo 'Build on Linux x86-64 with BLOIDE_FETCH_WGPU=1 bash desktop/build.sh release first.' >&2
@@ -13,7 +13,7 @@ cache=${BLOIDE_DEB_CACHE:-"$root/.build/debian"}
 mkdir -p "$cache" "$(dirname "$out")"
 tmp=$(mktemp -d "$(dirname "$out")/.bloide.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
-app=$tmp/Bloide-v6
+app=$tmp/Bloide-v7
 lib=$app/runtime
 notices=$app/licences
 mkdir -p "$lib" "$notices" "$tmp/sysroot"
@@ -40,8 +40,30 @@ for face in openmono-kinky-400 openmono-kinky-400i; do
     "${BLOIDE_PYTHON:-python3}" -m fontTools.ttLib.woff2 decompress -q \
         "$root/browser/host/fonts/$face.woff2" -o "$lib/$face.ttf"
 done
+# Freeze Inter at the weights used in Pages. The native text API takes
+# regular font files and does not expose variable font axes.
+inter="$root/browser/host/node_modules/@fontsource-variable/inter"
+cp "$inter/LICENSE" "$notices/Inter.txt"
+cp "$root/browser/host/fonts/anton-OFL.txt" "$notices/Anton-OFL.txt"
+"${BLOIDE_PYTHON:-python3}" - "$lib" "$inter/files/inter-latin-wght-normal.woff2" "$root/browser/host/fonts/anton.woff2" <<'PY'
+from fontTools.ttLib import TTFont
+from fontTools.varLib.instancer import instantiateVariableFont
+from pathlib import Path
+import sys
+lib, inter, anton = sys.argv[1:]
+for weight in [400, 600]:
+    face = instantiateVariableFont(TTFont(inter), {"wght": weight})
+    face.flavor = None
+    face.save(Path(lib) / f"inter-{weight}.ttf")
+face = TTFont(anton)
+face.flavor = None
+face.save(Path(lib) / "anton.ttf")
+PY
 cp "$root/desktop/README.md" "$app/"
-cp "$root"/{terminal/BLOOD-LICENSE.txt,BLOOD-NOTICES.txt,UNICODE-LICENSE.txt,desktop/WGPU-LICENSE.txt,desktop/linux-runtime.lock} "$notices/"
+node "$root/desktop/hover-index.mjs" "$lib/hover.idx"
+mkdir -p "$notices/blood-catalogue"
+cp "$root/browser/catalogue/"{LICENSE,THIRD-PARTY-NOTICES.md,UNICODE-LICENSE.txt} "$notices/blood-catalogue/"
+cp "$root"/{terminal/BLOOD-LICENSE.txt,BLOOD-NOTICES.txt,UNICODE-LICENSE.txt,desktop/WGPU-LICENSE.txt,desktop/linux-runtime.lock,desktop/linux-audio.lock} "$notices/"
 
 # Only extract data from signed-index Debian 13 packages. The lock lists each
 # binary's SHA-256, download URL and corresponding Debian source archive.
@@ -53,7 +75,7 @@ while read -r sha url source; do
     fi
     printf '%s  %s\n' "$sha" "$file" | sha256sum --quiet -c -
     dpkg-deb -x "$file" "$tmp/sysroot"
-done < "$notices/linux-runtime.lock"
+done < <(cat "$notices/linux-runtime.lock" "$notices/linux-audio.lock")
 share=$tmp/sysroot/usr/share
 cp -R "$share/common-licenses" "$notices/"
 for f in "$share"/doc/*/copyright; do
@@ -100,6 +122,13 @@ copy_closure() {
     done
 }
 copy_closure "$lib" "${queue[@]}"
+# The audio client is opened on demand. Build its closure independently
+# so removing audio does not leave missing dependencies in the Mesa tree.
+(
+    mkdir "$lib/audio"
+    cp -L "$libs"/pulseaudio/libpulsecommon-*.so "$lib/audio/"
+    copy_closure "$lib/audio" libpulse-simple.so.0
+)
 # Shared loader dependencies stay in the top-level runtime. Keep Mesa and
 # its C++ and LLVM dependencies out of the system driver's search path.
 for driver in "${drivers[@]}"; do
@@ -112,13 +141,14 @@ chmod 755 "$app/bloide"
     cd "$lib"
     env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path . --list ./bloide > ../links.tmp
     env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path . --list ./compiler-worker >> ../links.tmp
+    env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path .:audio --list ./audio/libpulse-simple.so.0 >> ../links.tmp
     for driver in "${drivers[@]}"; do
         env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path .:mesa --list "./mesa/libvulkan_${driver}.so" >> ../links.tmp
     done
     if grep '=> /' ../links.tmp; then echo 'Unbundled dependency' >&2; exit 1; fi
     rm ../links.tmp
 )
-tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - Bloide-v6 |
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - Bloide-v7 |
     gzip -n > "$tmp/package.tar.gz"
 mv "$tmp/package.tar.gz" "$out"
 sha256sum "$out"

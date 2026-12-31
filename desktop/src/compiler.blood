@@ -73,7 +73,7 @@ fn State.job_line(mut s: State) needs { std.sys.Fs } {
         let row = std.num.min(s.files[i].meta[1], s.jobs.line.to_u32())
         let line = s.files[i].line(row - 1, true)
         s.files[i].select(line[1], line[2])
-        s.files[i].reveal(s.rows, s.cols)
+        s.reveal()
         return
     }
 }

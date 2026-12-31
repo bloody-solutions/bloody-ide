@@ -138,13 +138,23 @@ priv fn symbol_source(b: Buffer) -> bool {
 }
 
 priv fn read_symbols(b: Buffer) -> UnitIndex {
+    read_symbol_slice(b, 0, b.meta[0])
+}
+
+// Keep absolute UTF-16 offsets when the desktop requests a line-aligned
+// window of a large file. Rename and navigation always use the full source.
+priv fn read_symbol_slice(b: Buffer, first: u32, limit: u32) -> UnitIndex {
     let u = UnitIndex {}
     if !symbol_source(b) { return u }
-    let text = b.slice(0, b.meta[0])
+    let text = b.slice(first, limit)
     let lexer = syntax.start("blood")
     let runs: Vec<syntax.Span> = []
     let row = 0u32
-    let offset = 0u32
+    if first != 0 {
+        row = b.line(first, false)[0] - 1
+        u.words[0].pos = first
+    }
+    let offset = first
     let i = 0u64
     while i < text.len() {
         let end = std.text.find_byte_in(text, i, text.len(), '\n')
@@ -156,7 +166,7 @@ priv fn read_symbols(b: Buffer) -> UnitIndex {
         i = end + 1
     }
     if !(lexer.state() is .Normal) { u.complete = false }
-    u.words.push(Lexeme { pos: b.meta[0], row })
+    u.words.push(Lexeme { pos: limit, row })
     let opens: Vec<u64> = []
     for k in 1..(u.words.len() - 1) {
         let w = u.words[k].word

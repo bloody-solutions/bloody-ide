@@ -1,0 +1,136 @@
+namespace studio
+
+@derive(std.Json)
+struct Preferences {
+    colour: str = "blood dracula"
+    indent: u32 = 4
+    format_on_save: bool = true
+    lines: bool = true
+    wrap: bool = false
+    minimap: bool = true
+    motion: bool = true
+    button_sounds: bool = true
+}
+
+fn Preferences.snapshot(p: Preferences) -> Preferences {
+    Preferences { colour: p.colour.clone(), indent: p.indent, format_on_save: p.format_on_save,
+        lines: p.lines, wrap: p.wrap, minimap: p.minimap, motion: p.motion, button_sounds: p.button_sounds }
+}
+
+struct Settings {
+    open: bool = false
+    field: u32 = 0
+    keyboard: bool = false
+    expanded: bool = false
+    choice: u32 = 0
+}
+
+enum Setting {
+    Show
+    Dismiss
+    Choose(u32)
+    Apply(u32)
+    Step(bool)
+    Focus(bool)
+    Accept
+    Escape
+    Heartbeat
+}
+
+fn State.font_size(mut s: State, size: u32) {
+    s.code_size = std.num.max(10u32, std.num.min(36u32, size)).to_f32() + 0.8
+    s.row_height = ROW + (s.code_size - CODE_SIZE)
+}
+
+fn State.setting_value(s: State, field: u32) -> u32 {
+    if field == 0 { return s.palette().id }
+    if field == 1 { return s.code_size.to_u32() - 10 }
+    if s.prefs.indent == 2 { 0 } else if s.prefs.indent == 8 { 2 } else { 1 }
+}
+
+fn setting_text(field: u32, value: u32) -> str {
+    if field == 0 { return if value == 0 { "Blood Dracula" } else if value == 1 { "Blood" } else { "Light" } }
+    if field == 1 { return "${10 + value}" }
+    if value == 0 { "2" } else if value == 2 { "8" } else { "4" }
+}
+
+fn State.set_preference(mut s: State, field: u32, value: u32) {
+    match field {
+        0 => s.prefs.colour = theme_name(value)
+        1 => s.font_size(10 + std.num.min(26u32, value))
+        2 => s.prefs.indent = if value == 0 { 2 } else if value == 2 { 8 } else { 4 }
+        3 => s.prefs.format_on_save = !s.prefs.format_on_save
+        4 => s.prefs.lines = !s.prefs.lines
+        5 => s.prefs.wrap = !s.prefs.wrap
+        6 => s.prefs.minimap = !s.prefs.minimap
+        7 => s.prefs.motion = !s.prefs.motion
+        8 => s.prefs.button_sounds = !s.prefs.button_sounds
+        _ => return
+    }
+    if !s.dracula() { s.heartbeat = false }
+    if field == 5 {
+        for i in 0..s.files.len() {
+            s.files[i].left = 0
+            s.files[i].wrap_offset = 0
+        }
+    }
+    s.art.theme_id = s.palette().id
+    s.explorer_rev += 1
+    s.prefs_due = std.perf.now_ns() + 420_000_000
+}
+
+fn State.configure(mut s: State, action: Setting, mut cmds: ui.Cmds<Msg>) {
+    match action {
+        .Heartbeat => {
+            if s.dracula() {
+                s.heartbeat = !s.heartbeat
+                if s.heartbeat { s.beat_start = 0; s.pulse_due = 0 }
+                s.status = if s.heartbeat { "Heartbeat on" } else { "Heartbeat off" }
+            }
+        }
+        .Show => {
+            s.close_picker()
+            s.menu = ""
+            s.hide_hover()
+            s.settings = Settings { open: true }
+            cmds.focus(code_id())
+        }
+        .Dismiss | .Escape => {
+            if action is .Escape && s.settings.expanded { s.settings.expanded = false; return }
+            s.settings = Settings {}
+            cmds.focus(code_id())
+        }
+        .Choose(field) => {
+            if field > 8 { return }
+            let collapse = s.settings.field == field && s.settings.expanded
+            s.settings.field = field
+            s.settings.expanded = field < 3 && !collapse
+            if field >= 3 { s.set_preference(field, 0) }
+            else { s.settings.choice = s.setting_value(field) }
+        }
+        .Apply(value) => {
+            if s.settings.expanded { s.set_preference(s.settings.field, value) }
+            s.settings.expanded = false
+        }
+        .Accept => {
+            if s.settings.expanded { cmds.send(.Setting(.Apply(s.settings.choice))) }
+            else { cmds.send(.Setting(.Choose(s.settings.field))) }
+        }
+        .Step(next) => {
+            s.settings.keyboard = true
+            if !s.settings.expanded {
+                s.settings.field = (s.settings.field + (if next { 1u32 } else { 8u32 })) % 9
+            } else {
+                let max = if s.settings.field == 1 { 26u32 } else { 2u32 }
+                if next && s.settings.choice < max { s.settings.choice += 1 }
+                else if !next && s.settings.choice > 0 { s.settings.choice -= 1 }
+            }
+        }
+        .Focus(next) => {
+            s.settings.keyboard = true
+            if s.settings.expanded { s.set_preference(s.settings.field, s.settings.choice) }
+            s.settings.expanded = false
+            s.settings.field = (s.settings.field + (if next { 1u32 } else { 8u32 })) % 9
+        }
+    }
+}

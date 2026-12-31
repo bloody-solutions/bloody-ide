@@ -1,7 +1,7 @@
 namespace studio
 
 // Ordinary typing only schedules the current file's outline. Full symbol
-// indexing, including any filesystem reads, requires an explicit command.
+// indexing runs on explicit commands and after the hover delay.
 fn State.refresh_outline(mut s: State) {
     s.outline_due = 0
     s.explorer_rev += 1
@@ -39,6 +39,20 @@ fn State.load_symbols(mut s: State) -> str needs { std.sys.Fs } {
     ""
 }
 
+fn State.follow_symbol(mut s: State, target: Location, origin: Location) {
+    if target.file >= s.files.len() || s.files[target.file].handle == 0 ||
+        target.pos >= s.files[target.file].meta[0] { return }
+    let range = symbol_range(s.files[target.file], target.pos)
+    if target.file != origin.file || range.1 != origin.pos { s.record_location(origin) }
+    s.active = target.file
+    s.remember_tab()
+    s.files[target.file].select(range.0, range.1)
+    s.refresh_outline()
+    s.explorer_rev += 1
+    s.reveal()
+    s.status = "Definition"
+}
+
 fn State.edit_action(mut s: State, action: str) needs { std.sys.Fs } {
     let i = s.active
     if i >= s.files.len() || s.files[i].handle == 0 { return }
@@ -58,24 +72,33 @@ fn State.edit_action(mut s: State, action: str) needs { std.sys.Fs } {
         let target = s.files[i].line(line - 1, true)[1]
         if target != pos { s.record_location(s.location()) }
         s.files[i].select(target, target)
-        s.files[i].reveal(s.rows, s.cols)
+        s.reveal()
         s.status = "Line $line"
         return
     }
     match action {
         "format" | "format-selection" => {
             let previous = s.files[i].meta
-            let error = format_buffer(mut s.files[i], action == "format-selection")
+            let error = format_buffer(mut s.files[i], action == "format-selection", s.prefs.indent)
             if !error.is_empty() { s.status = move error; return }
             if previous == s.files[i].meta { s.status = "Already formatted"; return }
             s.status = "Formatted"
         }
         "comment" | "indent" | "outdent" => {
             let op: u32 = match action { "indent" => 0, "outdent" => 1, _ => 2 }
-            adjust_lines(mut s.files[i], op)
+            adjust_lines(mut s.files[i], op, s.prefs.indent)
             s.status = "Ready"
         }
         "definition" | "complete" | "references" | "rename" => {
+            if action == "definition" && s.hover.revision == s.change_rev &&
+                s.hover.index.len() == s.files.len() && pos < s.files[i].meta[0] {
+                let at = symbol_range(s.files[i], pos).0
+                let info = hover_info(s.files, s.hover.index, i, at, s.hover.library)
+                if info.target is .Some(target) {
+                    s.follow_symbol(target, origin)
+                    return
+                }
+            }
             if action == "rename" && s.query.trim().is_empty() {
                 s.status = "Enter the new name first"
                 return
@@ -94,10 +117,22 @@ fn State.edit_action(mut s: State, action: str) needs { std.sys.Fs } {
             let z = if local { i + 1 } else { s.files.len() }
             match action {
                 "definition" => {
-                    let .Some(hit) = definition(s.files[a..z], i - a, pos) else {
+                    let project = project_symbols(s.files[a..z])
+                    let .Some(id) = caret_binding(project, i - a, pos) else {
+                        // A fast Ctrl+click can beat the hover timer. Resolve
+                        // typed members from the same index on a cold click.
+                        let at = symbol_range(s.files[i], pos).0
+                        let info = hover_info(s.files[a..z], project, i - a, at, "")
+                        if info.target is .Some(target) {
+                            s.follow_symbol(Location { file: target.file + a, pos: target.pos }, origin)
+                            return
+                        }
                         s.status = if local { "No definition in this file" } else { "No unambiguous definition here" }
                         return
                     }
+                    let unit = project[id.file]
+                    let decl = unit.names[id.slot]
+                    let hit = symbol_at(unit, id.file, decl.index, decl.kind)
                     let file = hit.file + a
                     if file != origin.file || origin.pos != hit.end { s.record_location(origin) }
                     s.active = file
@@ -124,6 +159,6 @@ fn State.edit_action(mut s: State, action: str) needs { std.sys.Fs } {
         }
         _ => return
     }
-    s.files[s.active].reveal(s.rows, s.cols)
+    s.reveal()
     s.refresh_outline()
 }

@@ -148,7 +148,7 @@ test "example reset opens a new home copy and preserves edits and existing folde
             assert s.save(true)
             s.copy_example(dir, dir)
             assert s.root.ends_with("/Bloide-3/example")
-            assert std.sys.Fs.read_text(path)? == "// save me\nnamespace demo"
+            assert std.sys.Fs.read_text(path)? == "// save me\nnamespace demo\n"
             assert std.sys.Fs.read_text(s.files[s.active].path)? == "namespace demo"
         }?
     }

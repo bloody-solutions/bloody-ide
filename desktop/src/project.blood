@@ -8,7 +8,14 @@ struct State {
     future: Vec<Location> = []
     code_size: f32 = CODE_SIZE
     row_height: f32 = ROW
-    midnight: bool = false
+    prefs: Preferences = Preferences {}
+    settings: Settings = Settings {}
+    map: MapState = MapState {}
+    heartbeat: bool = false
+    sound: str = ""
+    beat: u64 = 8
+    beat_start: u64 = 0
+    pulse_due: u64 = 0
     hover: SymbolHover = SymbolHover {}
     drag_tab: TabDrag = TabDrag {}
     jobs: Jobs = Jobs {}
@@ -80,15 +87,25 @@ fn State.changed(s: State) -> bool {
 
 fn State.save(mut s: State, all: bool) -> bool needs { std.sys.Fs } {
     s.explorer_rev += 1
+    let skipped = false
     for i in 0..s.files.len() {
         if !all && i != s.active { continue }
+        if s.prefs.format_on_save && s.files[i].dirty && s.files[i].path.ends_with(".blood") {
+            let before = s.files[i].meta
+            let err = format_buffer(mut s.files[i], false, s.prefs.indent)
+            if !err.is_empty() { skipped = true }
+            if before != s.files[i].meta {
+                s.edited()
+                if s.active == i { s.refresh_outline(); s.reveal() }
+            }
+        }
         let error = s.files[i].save()
         if !error.is_empty() {
             s.status = move error
             return false
         }
     }
-    s.status = "Saved"
+    s.status = if skipped { "Saved without formatting" } else { "Saved" }
     true
 }
 
