@@ -1,0 +1,133 @@
+namespace studio
+
+// Both planners return edits in ascending, original UTF-16 coordinates.
+// Preserve the direction of selections, including a caret within removed space.
+priv struct WhitespaceEdit {
+    start: u32
+    end: u32
+    lines: u32 = 0
+    spaces: u32 = 0
+    comment: bool = false
+}
+
+priv fn mapped_position(pos: u32, edits: [WhitespaceEdit]) -> u32 {
+    let before = 0u32
+    let after = 0u32
+    for e in edits {
+        if pos < e.start { break }
+        after += e.start - before + e.lines + e.spaces + (if e.comment { 3u32 } else { 0u32 })
+        if pos <= e.end { return after }
+        before = e.end
+    }
+    after + (pos - before)
+}
+
+priv fn commit_plan(mut b: Buffer, edits: [WhitespaceEdit], start: u32, end: u32, output: [u16]) {
+    let anchor = mapped_position(b.meta[2], edits)
+    let head = mapped_position(b.meta[3], edits)
+    if editor.replace(b.handle, start, end, output, anchor, head, 0, mut b.meta) { b.dirty = true }
+}
+
+priv fn materialise_edits(input: [u16], base: u32, edits: [WhitespaceEdit]) -> Vec<u16> {
+    let out = Vec.with_capacity<u16>(input.len())
+    let cursor = 0u64
+    for e in edits {
+        for c in input[cursor..(e.start-base).to_u64()] { out.push(c) }
+        if e.comment { out.push(47u16); out.push(47u16); out.push(32u16) }
+        for _ in 0..e.lines { out.push(10u16) }
+        for _ in 0..e.spaces { out.push(32u16) }
+        cursor = (e.end-base).to_u64()
+    }
+    for c in input[cursor..] { out.push(c) }
+    move out
+}
+
+// 0 indent, 1 outdent, 2 toggle comments. The editor decides which lines
+// participate and whether all nonblank lines already start with //.
+fn adjust_lines(mut b: Buffer, op: u32) {
+    if op > 2 || b.handle == 0 { return }
+    let a = std.num.min(b.meta[2], b.meta[3])
+    let z = std.num.max(b.meta[2], b.meta[3])
+    let rows = b.line(z, false)[0] - b.line(a, false)[0] + 1
+    let plan = Vec.filled<u32>(5 * rows.to_u64(), 0u32)
+    let count = editor.command(b.handle, op, 4, [a, z], mut plan.view_of_mut()).to_u64()
+    if count == 0 || count > plan.len() { return }
+    let edits = Vec.with_capacity<WhitespaceEdit>(count / 5)
+    let i = 0u64
+    while i < count {
+        edits.push(WhitespaceEdit {
+            start: plan[i], end: plan[i+1],
+            spaces: if op == 0 { plan[i+2] } else { 0u32 },
+            comment: op == 2 && plan[i+2] == 1,
+        })
+        i += 5
+    }
+    let start = plan[0]
+    let end = plan[count-4]
+    let input = Vec.filled<u16>((end-start).to_u64(), 0u16)
+    let _ = editor.read(b.handle, start, mut input.view_of_mut())
+    let output = materialise_edits(input, start, edits)
+    commit_plan(mut b, edits, start, end, output)
+}
+
+priv fn analyse_format(input: [u16]) -> Option<Vec<u32>> {
+    let text = std.utf16.utf16_to_utf8_lossy(input)
+    let spans = Vec.filled<u32>(std.num.max(128u64, input.len()), 0u32)
+    let count = bloide.analyse(text, mut spans.view_of_mut()).to_u64()
+    if count > spans.len() {
+        spans = Vec.filled<u32>(count, 0u32)
+        let _ = bloide.analyse(text, mut spans.view_of_mut())
+    }
+    let i = 0u64
+    while i < count {
+        if spans[i] >= 40 { return .None }
+        i += 3
+    }
+    spans.truncate(count)
+    .Some(move spans)
+}
+
+fn format_buffer(mut b: Buffer, selected: bool) -> str {
+    if !b.path.ends_with(".blood") { return "Choose a Blood source file." }
+    if b.handle == 0 || b.meta[0] > 1_500_000 { return "File unavailable or too large to format." }
+    let ranges: Vec<u32> = []
+    if selected {
+        if b.meta[2] == b.meta[3] { return "Select some code to format." }
+        ranges.push(std.num.min(b.meta[2], b.meta[3]))
+        ranges.push(std.num.max(b.meta[2], b.meta[3]))
+    }
+    let input = Vec.filled<u16>(b.meta[0].to_u64(), 0u16)
+    let _ = editor.read(b.handle, 0, mut input.view_of_mut())
+    if input.contains(13u16) { return "Check line endings before formatting." }
+    let blank = true
+    for c in input { if c != 32 && c != 9 && c != 10 { blank = false; break } }
+    if blank { return "" }
+    let .Some(spans) = analyse_format(input) else { return "Fix unmatched brackets before formatting." }
+    let manifest = b.path == "package.blood" || b.path == "workspace.blood" ||
+        b.path.ends_with("/package.blood") || b.path.ends_with("/workspace.blood")
+    let plan = Vec.filled<u32>(std.num.max(128u64, spans.len()), 0u32)
+    let n = formatter.layout(input, spans, 4, manifest, ranges, mut plan.view_of_mut()).to_u64()
+    if n == 0 || (n-1) % 4 != 0 || n-1 > 4 * (input.len()+1) { return "Cannot format this source safely." }
+    if n == 1 { return "" }
+    let count = n - 1
+    if count > plan.len() {
+        plan = Vec.filled<u32>(count, 0u32)
+        let _ = formatter.layout(input, spans, 4, manifest, ranges, mut plan.view_of_mut())
+    }
+    let edits = Vec.with_capacity<WhitespaceEdit>(count / 4)
+    let size = input.len()
+    let i = 0u64
+    while i < count {
+        let e = WhitespaceEdit { start: plan[i], end: plan[i+1], lines: plan[i+2], spaces: plan[i+3] }
+        size += e.lines.to_u64() + e.spaces.to_u64()
+        size -= (e.end-e.start).to_u64()
+        if size > 1_500_000 { return "Formatted output exceeds the editor limit." }
+        edits.push(e)
+        i += 4
+    }
+    let output = materialise_edits(input, 0, edits)
+    let .Some(check) = analyse_format(output) else { return "Cannot verify the formatted source." }
+    if !formatter.verify(input, spans, output, check) { return "Formatting would change the tokens." }
+    commit_plan(mut b, edits, 0, b.meta[0], output)
+    ""
+}

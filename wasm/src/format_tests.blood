@@ -1,0 +1,50 @@
+namespace studio
+
+test "formatting is idempotent and preserves comments, strings and history" {
+    let b = Buffer { path: "src/a.blood" }
+    b.open("fn label()->str{\n // Keep   me\n \"⭐  two\"\n}")
+    defer editor.destroy(b.handle)
+    assert format_buffer(mut b, false).is_empty()
+    assert b.slice(0, b.meta[0]) == "fn label() -> str {\n    // Keep   me\n    \"⭐  two\"\n}\n"
+    assert format_buffer(mut b, false).is_empty()
+    assert b.meta[4] == 1
+    assert editor.replay(b.handle, false, mut b.meta)
+    assert b.slice(0, b.meta[0]) == b.saved
+}
+
+test "selection formatting leaves other lines untouched" {
+    let b = Buffer { path: "src/a.blood" }
+    b.open("fn f(){\nlet a=1\nlet b=2\n}")
+    defer editor.destroy(b.handle)
+    b.select(16, 8)
+    assert format_buffer(mut b, true).is_empty()
+    assert b.slice(0, b.meta[0]) == "fn f(){\n    let a = 1\nlet b=2\n}"
+    assert b.meta[2] > b.meta[3]
+}
+
+test "unmatched brackets leave the buffer untouched" {
+    let b = Buffer { path: "src/a.blood" }
+    b.open("fn f() { let x=1")
+    defer editor.destroy(b.handle)
+    assert !format_buffer(mut b, false).is_empty()
+    assert !b.dirty && b.meta[4] == 0
+}
+
+test "multiline comments and indent each produce a single undo entry" {
+    let b = Buffer { path: "src/a.blood" }
+    b.open("    a\n\nb\nc\n")
+    defer editor.destroy(b.handle)
+    b.select(9, 0)
+    adjust_lines(mut b, 2)
+    assert b.slice(0, b.meta[0]) == "    // a\n\n// b\nc\n"
+    assert b.meta[2] == 15 && b.meta[3] == 0
+    adjust_lines(mut b, 2)
+    assert b.slice(0, b.meta[0]) == b.saved
+    adjust_lines(mut b, 0)
+    assert b.slice(0, b.meta[0]) == "        a\n    \n    b\nc\n"
+    adjust_lines(mut b, 1)
+    assert b.slice(0, b.meta[0]) == b.saved
+    assert b.meta[4] == 4
+    assert editor.replay(b.handle, false, mut b.meta)
+    assert b.slice(0, b.meta[0]) == "        a\n    \n    b\nc\n"
+}

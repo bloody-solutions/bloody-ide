@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Package the x86-64 release from build.sh. No installation or root access.
+set -euo pipefail
+export LC_ALL=C
+root=$(cd "$(dirname "$0")/.." && pwd)
+bin=${1:-"$root/.build"}
+out=${2:-"$root/.build/Bloide-Linux-Portable.tar.gz"}
+cache=${BLOIDE_DEB_CACHE:-"$root/.build/debian"}
+[[ $(uname -sm) == 'Linux x86_64' && -x "$bin/bloide" && -f "$bin/libwgpu_native.so" ]] || {
+    echo 'Build on Linux x86-64 with BLOIDE_FETCH_WGPU=1 bash desktop/build.sh release first.' >&2
+    exit 1
+}
+mkdir -p "$cache" "$(dirname "$out")"
+tmp=$(mktemp -d "$(dirname "$out")/.bloide.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+app=$tmp/Bloide-Portable
+lib=$app/runtime
+notices=$app/licences
+mkdir -p "$lib" "$notices" "$tmp/sysroot"
+cp "$bin"/{bloide,libwgpu_native.so} "$lib/"
+cp -R "$root/example" "$app/"
+cp "$root/desktop/README.md" "$app/"
+cp "$root"/{terminal/BLOOD-LICENSE.txt,BLOOD-NOTICES.txt,UNICODE-LICENSE.txt,desktop/WGPU-LICENSE.txt,desktop/linux-runtime.lock} "$notices/"
+
+# Only extract data from signed-index Debian 13 packages. The lock lists each
+# binary's SHA-256, download URL and corresponding Debian source archive.
+while read -r sha url source; do
+    file="$cache/${url##*/}"
+    if [[ ! -f $file ]]; then
+        curl -fsSL --retry 3 "$url" -o "$file.part"
+        mv "$file.part" "$file"
+    fi
+    printf '%s  %s\n' "$sha" "$file" | sha256sum --quiet -c -
+    dpkg-deb -x "$file" "$tmp/sysroot"
+done < "$notices/linux-runtime.lock"
+share=$tmp/sysroot/usr/share
+cp -R "$share/common-licenses" "$notices/"
+for f in "$share"/doc/*/copyright; do
+    pkg=${f%/copyright}
+    cp "$f" "$notices/${pkg##*/}.txt"
+done
+cp -R "$share/X11/xkb" "$lib/"
+mkdir "$lib/fonts"
+cp "$share"/fonts/truetype/dejavu/DejaVuSans{,Mono}{,-Bold}.ttf "$lib/fonts/"
+cat > "$lib/fonts.conf" <<'FONTS'
+<?xml version="1.0"?>
+<fontconfig>
+  <dir prefix="relative">fonts</dir>
+  <cachedir prefix="xdg">fontconfig</cachedir>
+  <alias><family>monospace</family><prefer><family>DejaVu Sans Mono</family></prefer></alias>
+  <alias><family>sans-serif</family><prefer><family>DejaVu Sans</family></prefer></alias>
+</fontconfig>
+FONTS
+
+# Bundle a matching private ELF loader and libc, plus the dynamically opened
+# Vulkan / Wayland libraries. Resolve every remaining DT_NEEDED from the lock.
+libs=$tmp/sysroot/usr/lib/x86_64-linux-gnu
+queue=(bloide libwgpu_native.so ld-linux-x86-64.so.2 libvulkan.so.1 libwayland-egl.so.1 libEGL.so.1
+       libwayland-cursor.so.0 libwayland-server.so.0
+       librt.so.1 libmvec.so.1 libresolv.so.2 libnss_dns.so.2 libnss_files.so.2 libutil.so.1)
+declare -A seen
+for ((i=0; i<${#queue[@]}; i++)); do
+    name=${queue[i]}
+    [[ -z ${seen[$name]:-} ]] || continue
+    seen[$name]=1
+    [[ -f $lib/$name ]] || cp -L "$libs/$name" "$lib/"
+    while read -r dep; do queue+=("$dep"); done < <(
+        readelf -d "$lib/$name" | sed -n 's/^.*(NEEDED).*\[\([^]]*\)\].*$/\1/p'
+    )
+done
+chmod 755 "$lib/ld-linux-x86-64.so.2" "$lib/bloide"
+cat > "$app/bloide" <<'LAUNCH'
+#!/bin/sh
+set -eu
+here=$(readlink -f -- "$0")
+dir=${here%/*}/runtime
+# Scope the search path to this process. Leave compiler jobs and the user's
+# working directory alone. Honour any driver paths already set by the desktop.
+exec "$dir/ld-linux-x86-64.so.2" --library-path '$ORIGIN'"${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}:/run/opengl-driver/lib" "$dir/bloide" "$@"
+LAUNCH
+chmod 755 "$app/bloide"
+(
+    cd "$lib"
+    env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path . --list ./bloide > ../links.tmp
+    if grep '=> /' ../links.tmp; then echo 'Unbundled dependency' >&2; exit 1; fi
+    rm ../links.tmp
+)
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - Bloide-Portable |
+    gzip -n > "$tmp/package.tar.gz"
+mv "$tmp/package.tar.gz" "$out"
+sha256sum "$out"

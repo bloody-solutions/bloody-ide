@@ -6,7 +6,15 @@ Bloide opens a native Blood window. Pass a project directory or a UTF-8 file. Wi
 ./bloide example
 ```
 
-Keep `libwgpu_native.so` beside `bloide` on Linux. You'll need a Vulkan driver, Wayland or X11, xkbcommon, Fontconfig, FreeType and HarfBuzz. To check, test or run a project, put [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) and Clang on your PATH. Editing works without the compiler.
+On Linux x86-64, extract the whole archive and run `./bloide` from `Bloide-Portable`. Keep the `runtime` folder next to the launcher. It includes the Wayland and X11 client libraries, font libraries, Vulkan loader and a matching glibc runtime. Your computer supplies the Wayland or X11 session and a Vulkan driver. The launcher leaves the current directory and compiler environment intact.
+
+To check, test or run a project, put [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) and Clang on your PATH. Editing works without the compiler.
+
+If a minimal desktop lacks font or keyboard data, try the bundled DejaVu fonts and XKB layouts.
+
+```sh
+XKB_CONFIG_ROOT="$PWD/runtime/xkb" FONTCONFIG_FILE="$PWD/runtime/fonts.conf" ./bloide example
+```
 
 ## Editing
 
@@ -47,3 +55,7 @@ bash desktop/build.sh release
 ```
 
 The build stages the same Blood sources as the web build in an isolated workspace. It drops the WebAssembly export annotations in the temporary copy so Blood can call the functions directly. Only the application and its two shared packages enter this workspace alongside the required upstream libraries.
+
+### Package Linux x86-64
+
+After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-Portable.tar.gz`. Packaging requires GNU tar, gzip, sha256sum, readelf and dpkg-deb. The script verifies the Debian packages against `linux-runtime.lock` and checks library resolution with the system loader cache disabled. The lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.

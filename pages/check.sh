@@ -22,3 +22,7 @@ done
 node wasm-port/test.mjs "$compiler"
 bash pages/build.sh "$compiler"
 python3 -B pages/test-pages.py Bloide-Pages.zip
+gzip -nc "$compiler" > "$stage/compiler.wasm.gz"
+node wasm/package.mjs "$stage/compiler.wasm.gz" "$stage/Bloide.html"
+python3 -B wasm/test-ui.py "$stage/Bloide.html"
+python3 -B wasm/test-compiler.py "$stage/Bloide.html"

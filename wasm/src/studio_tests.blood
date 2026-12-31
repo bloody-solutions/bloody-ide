@@ -1,0 +1,80 @@
+namespace studio
+
+test "workspace ZIP preserves CRLF, emoji and paths, and rejects unsafe names" {
+    let s = Studio {}
+    s.add("src/main.blood", "// 🦇\r\nfn main() {}\r\n")
+    defer editor.destroy(s.files[0].handle)
+    assert s.files[0].crlf
+    let a = unpack_project(s.archive()) ?? { assert false; return }
+    assert a.valid() && a.files.len() == 1
+    assert a.files[0].path == "src/main.blood"
+    assert a.files[0].text == "// 🦇\r\nfn main() {}\r\n"
+    for path in ["", "../a", "foo/./a", "abc//a", "C:\\a", "/a", "src/a\n"] { assert !safe_name(path) }
+    assert unpack_project("no") is .None
+    assert !(Snapshot { active: "", files: [SourceFile { path: "x", text: "" }, SourceFile { path: "x", text: "" }] }).valid()
+}
+
+test "small output buffers retry without repeating the input" {
+    let e = Effects {}
+    e.text("a", "OK")
+    let tiny = [0u8]
+    let size = e.emit(mut tiny)
+    assert size == 19 && tiny[0] == 0
+    let out = [0u8; 19]
+    assert e.emit(mut out) == size
+    assert out[0] == 4 && out[8] == 1 && out[13] == 2 && out[17] == 79 && out[18] == 75
+    assert e.emit(mut out) == 0
+}
+
+test "the Blood controller handles tabs, selection, editing and undo" {
+    let s = Studio {}
+    s.add("a.blood", "hello\nworld\n")
+    defer editor.destroy(s.files[0].handle)
+    s.add("b.blood", "test")
+    defer editor.destroy(s.files[1].handle)
+    s.action("switch", 0, 0)
+    s.locate(2, 1, 0)
+    s.key("ArrowRight", 10)
+    s.write("🙂", 0)
+    assert s.files[0].contents() == "hello\nw🙂rld\n"
+    assert s.files[0].meta[3] == 9
+    s.key("z", 9)
+    assert s.files[0].contents() == "hello\nworld\n"
+    s.key("y", 9)
+    assert s.files[0].contents() == "hello\nw🙂rld\n"
+    s.close_tab(0)
+    assert s.active == 1
+    s.close_tab(0)
+    s.write("oops", 0)
+    assert s.files[1].contents() == "test"
+}
+
+test "command picker, replace-all, undo and line navigation" {
+    let s = Studio {}
+    s.add("main.blood", "One\none\none")
+    defer editor.destroy(s.files[0].handle)
+    s.action("palette", 0, 0)
+    s.answer("find and replace")
+    assert s.modal == "find"
+    s.query = "one"
+    s.replacement = "Done"
+    s.action("replace-all", 0, 0)
+    assert s.files[0].contents() == "Done\nDone\nDone"
+    s.action("undo", 0, 0)
+    assert s.files[0].contents() == "One\none\none"
+    s.action("goto", 0, 0)
+    s.answer("3")
+    assert s.files[0].meta[3] == 8
+}
+
+test "a pending auto check cannot supersede explicit Run" {
+    let s = Studio {}
+    s.add("a.blood", "fn main() {}")
+    defer editor.destroy(s.files[0].handle)
+    assert s.pending_check
+    s.action("run", 0, 0)
+    assert s.jobs.running && !s.pending_check
+    s.handle("job", "ok:", 0, 0, 0)
+    s.handle("later", "check", 0, 0, 0)
+    assert !s.jobs.running && s.jobs.action == "run"
+}

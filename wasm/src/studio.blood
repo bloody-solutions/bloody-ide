@@ -1,0 +1,272 @@
+namespace studio
+
+@derive(Copy)
+struct Location { file: u64, pos: u32 }
+
+struct Studio {
+    fx: Effects = Effects {}
+    files: Vec<Buffer> = []
+    tabs: Vec<u64> = []
+    active: u64 = 0
+    back: Vec<Location> = []
+    forward: Vec<Location> = []
+    jobs: Jobs = Jobs {}
+    panel: bool = false
+    side: bool = true
+    checking: bool = false
+    background: bool = true
+    pending_check: bool = false
+    rows: u32 = 26
+    size: u32 = 16
+    theme: str = "dracula"
+    cache: Vec<PaintedRow> = []
+    line_count: u32 = 0
+    edited: u32 = 0
+    recheck: bool = true
+    dirty: bool = false
+    modal: str = ""
+    query: str = ""
+    replacement: str = ""
+    picks: Vec<str> = []
+    pick: u64 = 0
+    imported: str = ""
+    pending_name: str = ""
+}
+
+fn Studio.note(mut s: Studio, text: str) { s.fx.text("note", text) }
+fn Studio.clear_popup(mut s: Studio) {
+    if s.modal.is_empty() { return }
+    s.picks.clear()
+    s.pick = 0
+    s.modal = ""
+    s.fx.show("popup", false)
+    s.fx.show("dialog", false)
+    s.fx.show("menu", false)
+}
+fn Studio.tab(mut s: Studio, i: u64) {
+    if !s.tabs.contains(i) { s.tabs.push(i) }
+}
+
+fn Studio.switch_to(mut s: Studio, i: u64) {
+    if i >= s.files.len() { return }
+    s.clear_popup()
+    s.active = i
+    s.tab(i)
+    s.cache.clear()
+    s.recheck = true
+    s.line_count = 0
+    s.tree()
+    s.index()
+    s.fx.send("scroll", "viewport", "${s.files[i].top * s.row_height()}")
+    s.fx.focus("entry")
+    s.reveal()
+}
+
+fn Studio.jump(mut s: Studio, file: u64, start: u32, end: u32, remember: bool) {
+    if file >= s.files.len() { return }
+    if remember {
+        s.back.push(Location { file: s.active, pos: s.files[s.active].meta[3] })
+        s.forward.clear()
+    }
+    let len = s.files[file].meta[0]
+    s.files[file].select(std.num.min(start, len), std.num.min(end, len))
+    s.switch_to(file)
+}
+
+fn Studio.history(mut s: Studio, forward: bool) {
+    let candidate = if forward { s.forward.try_pop() } else { s.back.try_pop() }
+    let .Some(loc) = candidate else { return }
+    let here = Location { file: s.active, pos: s.files[s.active].meta[3] }
+    if forward { s.back.push(here) } else { s.forward.push(here) }
+    s.jump(loc.file, loc.pos, loc.pos, false)
+}
+
+fn Studio.close_tab(mut s: Studio, i: u64) {
+    if i >= s.tabs.len() { return }
+    let closed = s.tabs.remove(i) ?? return
+    if s.tabs.is_empty() {
+        s.tree()
+        s.fx.show("empty", true)
+        s.fx.show("viewport", false)
+        return
+    }
+    if s.active == closed { s.switch_to(s.tabs[std.num.min(i, s.tabs.len()-1)]) }
+    else { s.tree() }
+}
+
+fn Studio.changed(mut s: Studio) { s.changed_row(0) }
+
+fn Studio.write(mut s: Studio, text: str, op: u32) {
+    let i = s.active
+    let old = s.files[i].meta
+    let line = s.files[i].line(old[3], false)
+    if s.tabs.is_empty() { return }
+    if op == 0 && (text.contains("\0") || text.len() > 12_000_000) {
+        s.note("Cannot insert binary or oversized text")
+        return
+    }
+    if op == 0 { s.files[i].insert(text) }
+    else { s.files[i].command(op) }
+    if old[0] == s.files[i].meta[0] && old[2] == old[3] && old[4] == s.files[i].meta[4] {
+        s.reveal()
+        return
+    }
+    let isolated = old[2] == old[3] && s.files[i].meta[1] == old[1] && op != 9
+    s.changed_row(if isolated { line[0] } else { 0u32 })
+}
+
+fn Studio.changed_row(mut s: Studio, row: u32) {
+    if row == 0 { s.recheck = true }
+    if s.jobs.running { s.stop() }
+    s.jobs.line = 0
+    s.jobs.path = ""
+    if !s.dirty { s.tree(); s.note("Editing") }
+    s.dirty = true
+    s.edited = row
+    s.fx.later("save", 420)
+    s.fx.later("index", 260)
+    if s.background { s.pending_check = true; s.fx.later("check", 900) }
+    s.reveal()
+}
+
+fn Studio.locate(mut s: Studio, row: u32, col: u32, flags: u32) {
+    if row < 1 || row > s.files[s.active].meta[1] { return }
+    s.clear_popup()
+    let i = s.active
+    let line = s.files[i].line(row - 1, true)
+    let pos = std.num.min(line[1] + col, line[2])
+    if (flags & 1u32) != 0 {
+        if definition(s.files, i, pos) is .Some(sym) { s.jump(sym.file, sym.start, sym.end, true); return }
+    }
+    let anchor = if (flags & 2u32) != 0 { s.files[i].meta[2] } else { pos }
+    s.files[i].select(anchor, pos)
+    if flags & 8u32 != 0 {
+        let start = word_start(s.files[i], pos)
+        let end = editor.boundary(s.files[i].handle, start, true, true)
+        s.files[i].select(start, std.num.min(end, line[2]))
+    }
+    s.fx.focus("entry")
+    s.paint()
+}
+
+fn Studio.handle(mut s: Studio, op: str, data: str, x: u32, y: u32, flags: u32) {
+    if op == "boot" {
+        s.fx.html("app", shell())
+        if (try std.json.decode<Snapshot>(data)) is .Ok(p) && p.valid() {
+            s.restore(p)
+        } else { s.fx.send("read", "sample", "initial") }
+        return
+    }
+    if op == "initial" || op == "example" {
+        let p = std.json.decode<Snapshot>(data) ?? return
+        if p.valid() { s.restore(p); if op == "example" { s.store() } }
+        return
+    }
+    if s.files.is_empty() { return }
+    let i = s.active
+    match op {
+        "viewport" => {
+            let top = std.num.min(x / s.row_height(), s.files[i].meta[1] - 1)
+            let rows = std.num.min(256u32, std.num.max(2u32, y / s.row_height()))
+            if top != s.files[i].top || s.rows != rows {
+                s.files[i].top = top
+                s.rows = rows
+                s.paint()
+            }
+        }
+        "locate" => s.locate(x, y, flags)
+        "key" => s.key(data, flags)
+        "wheel" => { if (flags & 1u32) != 0 { s.key(if x > 0 { "+" } else { "-" }, 9) } }
+        "text" => { s.clear_popup(); s.write(data.replace("\r\n", "\n"), 0) }
+        "act" => s.action(data, x.to_u64(), y)
+        "query" => s.query = data.clone()
+        "replacement" => s.replacement = data.clone()
+        "answer" => s.answer(data)
+        "filter" => s.filter(data)
+        "copy" | "cut" => {
+            let a = std.num.min(s.files[i].meta[2], s.files[i].meta[3])
+            let z = std.num.max(s.files[i].meta[2], s.files[i].meta[3])
+            if a != z && !s.tabs.is_empty() {
+                s.fx.send("clipboard", "", s.files[i].slice(a, z))
+                if op == "cut" { s.write("", 4) }
+            }
+        }
+        "stored" => {
+            if s.dirty {
+                for b in mut s.files { b.dirty = false }
+                s.dirty = false
+                s.tree()
+            }
+            s.note("Saved locally")
+        }
+        "later" => match data {
+            "save" => { if s.dirty { s.store() } }
+            "check" => { if s.background && s.pending_check && !s.jobs.running { s.launch("check", true) } }
+            "index" => s.index()
+            "timeout" => { if s.jobs.running && !s.jobs.paused { s.stop(); s.note("Compiler timed out") } }
+            _ => {}
+        }
+        "save" => { if s.dirty { s.store() } }
+        "job" => { s.jobs.reply(data); s.report() }
+        "failure" => { s.stop(); s.note(data); s.log("Error", data) }
+        "error" => s.note(data)
+        "file" => s.pending_name = data.clone()
+        "source" => s.add(s.pending_name, data)
+        "zip" => {
+            let .Some(p) = unpack_project(data) else { s.note("Cannot open this ZIP. Use a valid UTF-8 project."); return }
+            s.imported = std.json.encode(p)
+            s.ask("import", "Replace the open project with this ZIP?", "")
+        }
+        _ => {}
+    }
+}
+
+fn Studio.stop(mut s: Studio) {
+    s.fx.send("terminate", "", "")
+    s.jobs.stop()
+    s.checking = false
+    s.fx.text("health", "Stopped")
+    s.controls()
+}
+
+fn Studio.launch(mut s: Studio, action: str, background: bool) {
+    if s.jobs.running { s.stop() }
+    s.pending_check = false
+    let paths: Vec<str> = []
+    let texts: Vec<str> = []
+    for f in s.files {
+        if !f.path.ends_with(".blood") { continue }
+        paths.push(f.path.clone())
+        texts.push(f.slice(0, f.meta[0]))
+    }
+    s.checking = background
+    s.jobs.start(action, paths, texts)
+    s.report()
+}
+
+fn Studio.report(mut s: Studio) {
+    if !s.jobs.request.is_empty() {
+        s.fx.send("worker", "", s.jobs.request)
+        s.jobs.request = ""
+        s.fx.later("timeout", 60000)
+    }
+    let busy = s.jobs.running && !s.jobs.paused
+    let state = if s.jobs.paused { "Paused" } else if busy { if s.checking { "Checking…" } else { "Running…" } } else if s.jobs.failed > 0 { "Failed" } else if s.jobs.line > 0 { "Diagnostic" } else { "Ready" }
+    s.fx.text("health", state)
+    if !s.checking {
+        s.log(if busy { "Running" } else { state }, s.jobs.output)
+        if s.jobs.line > 0 && !busy {
+            if s.lookup(s.jobs.path) is .Some(index) {
+                let row = std.num.min(s.jobs.line.to_u32(), s.files[index].meta[1])
+                let loc = s.files[index].line(row-1, true)
+                s.jump(index, loc[1], loc[2], true)
+            }
+        }
+    } else if !busy && s.jobs.line > 0 {
+        s.note("Check ${s.jobs.path}, line ${s.jobs.line}")
+    }
+    if s.checking && !busy && s.jobs.failed > 0 && s.jobs.line == 0 { s.note("Check failed. See output.") }
+    if !s.jobs.running { s.checking = false }
+    s.controls()
+    s.paint()
+}

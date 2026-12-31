@@ -1,0 +1,180 @@
+namespace studio
+
+// Let the browser own text, composition, clipboard and edits to dialog fields.
+fn Studio.key(mut s: Studio, key: str, flags: u32) {
+    let ctrl = (flags & 1u32) != 0
+    let shift = (flags & 2u32) != 0
+    let alt = (flags & 4u32) != 0
+    let entry = (flags & 8u32) != 0
+    let i = s.active
+    let action = ""
+    if key == "Escape" {
+        action = "cancel"
+    } else if s.modal == "complete" && (key == "Enter" || key == "Tab" || key == "ArrowUp" || key == "ArrowDown") {
+        action = match key { "ArrowUp" => "up", "ArrowDown" => "down", _ => "accept" }
+    } else if !entry && s.modal == "find" && key == "Enter" {
+        action = if shift { "previous" } else { "next" }
+    } else if !entry && !s.modal.is_empty() {
+        return
+    } else if key == "F5" {
+        action = if shift { "stop" } else if ctrl { "run" } else if s.jobs.paused { "continue" } else { "debug" }
+    } else if key == "F10" { action = "over" }
+    else if key == "F11" { action = if shift { "out" } else { "step" } }
+    else if key == "F12" { action = if shift { "refs" } else { "definition" } }
+    else if key == "F2" { action = "rename" }
+    else if key == "F3" { action = if shift { "previous" } else { "next" } }
+    else if alt && (key == "ArrowLeft" || key == "ArrowRight") {
+        action = if key == "ArrowLeft" { "back" } else { "forward" }
+    } else if alt && (shift || ctrl) && (key == "f" || key == "F") {
+        action = if ctrl { "format-selection" } else { "format" }
+    } else if ctrl && !alt {
+        action = match key {
+            "Enter" => "run"
+            "s" | "S" => "save"
+            "o" | "O" => "open"
+            "n" | "N" => "new"
+            "p" | "P" => if shift { "palette" } else { "files" }
+            "w" | "W" => "close-current"
+            "f" | "F" | "h" | "H" => "find"
+            "g" | "G" => "goto"
+            "b" | "B" => if shift { "check" } else { "" }
+            "t" | "T" => if shift { "test" } else { "" }
+            "+" | "=" => "zoom-in"
+            "-" => "zoom-out"
+            "0" => "zoom-reset"
+            "`" => "toggle-panel"
+            _ => ""
+        }
+        if action.is_empty() && entry {
+            action = match key {
+                "z" | "Z" => if shift { "redo" } else { "undo" }
+                "y" | "Y" => "redo"
+                "a" | "A" => "select-all"
+                "/" => "comment"
+                "[" => "outdent"
+                "]" => "indent"
+                " " => "complete"
+                _ => ""
+            }
+        }
+    }
+    if !action.is_empty() {
+        s.fx.send("block", "", "")
+        s.action(action, if action == "accept" { s.pick } else { 0u64 }, 0)
+        return
+    }
+    if !entry { return }
+    let direction: u32 = match key {
+        "ArrowLeft" => 0, "ArrowRight" => 1, "ArrowUp" => 2, "ArrowDown" => 3,
+        "Home" => 4, "End" => 5, "PageUp" => 6, "PageDown" => 7,
+        _ => 8,
+    }
+    if direction < 8 {
+        s.fx.send("block", "", "")
+        if s.modal == "complete" { s.clear_popup() }
+        editor.navigate(s.files[i].handle, direction, shift, ctrl || alt, s.rows, mut s.files[i].meta)
+        s.reveal()
+        return
+    }
+    if key == "Tab" && (shift || s.files[i].meta[2] != s.files[i].meta[3]) {
+        s.fx.send("block", "", "")
+        s.action(if shift { "outdent" } else { "indent" }, 0, 0)
+        return
+    }
+    let op: u32 = match key {
+        "Enter" => 3
+        "Backspace" => if ctrl || alt { 6 } else { 4 }
+        "Delete" => if ctrl || alt { 7 } else { 5 }
+        "Tab" => 10
+        _ => 0
+    }
+    if op != 0 {
+        s.fx.send("block", "", "")
+        if s.modal == "complete" { s.clear_popup() }
+        s.write("", op)
+    }
+}
+
+fn Studio.edit(mut s: Studio, action: str) {
+    let i = s.active
+    let meta = s.files[i].meta
+    let handle = s.files[i].handle
+    let a = std.num.min(meta[2], meta[3])
+    let z = std.num.max(meta[2], meta[3])
+    match action {
+        "select-all" => { s.files[i].select(0, meta[0]); s.reveal(); return }
+        "undo" | "redo" => {
+            if !editor.replay(handle, action == "redo", mut s.files[i].meta) { return }
+            s.files[i].dirty = true
+        }
+        "indent" | "outdent" | "comment" => {
+            let op: u32 = match action { "indent" => 0, "outdent" => 1, _ => 2 }
+            adjust_lines(mut s.files[i], op)
+        }
+        "format" | "format-selection" => {
+            let message = format_buffer(mut s.files[i], action == "format-selection")
+            if !message.is_empty() { s.note(message); return }
+            if s.files[i].meta == meta { s.note("Already formatted"); return }
+        }
+        "next" | "previous" | "replace" | "replace-all" => {
+            if s.query.is_empty() { s.note("Enter text to find"); return }
+            let needle = std.utf16.utf8_to_utf16(s.query)
+            let width = needle.len().to_u32()
+            let backward = action == "previous"
+            let from = if backward { a } else { z }
+            if action == "replace-all" {
+                // Search the original document only. Inserted text can contain
+                // the query, and the complete operation still takes one undo.
+                let insert = std.utf16.utf8_to_utf16(s.replacement)
+                let input = Vec.filled<u16>(meta[0].to_u64(), 0u16)
+                let _ = editor.read(handle, 0, mut input.view_of_mut())
+                let out = Vec.with_capacity<u16>(input.len())
+                let cursor = 0u32
+                let caret = 0u32
+                let count = 0u32
+                while cursor < meta[0] {
+                    let hit = editor.find(handle, needle, cursor, false, true, false)
+                    if hit < 0 { break }
+                    let start = hit.to_u32()
+                    if out.len() + (meta[0]-cursor-width).to_u64() + insert.len() > 12_000_000 {
+                        s.note("Replacement would exceed the project limit")
+                        return
+                    }
+                    for c in input[cursor.to_u64()..start.to_u64()] { out.push(c) }
+                    for c in insert { out.push(c) }
+                    if count == 0 { caret = out.len().to_u32() }
+                    count += 1
+                    cursor = start + width
+                }
+                if count == 0 { s.note("No matches"); return }
+                for c in input[cursor.to_u64()..] { out.push(c) }
+                s.files[i].change(0, meta[0], out, caret)
+                s.changed()
+                s.note("Replaced $count")
+                return
+            }
+            if action == "replace" {
+                let found = editor.find(handle, needle, a, false, true, false)
+                if found < 0 { found = editor.find(handle, needle, 0, false, true, false) }
+                if found < 0 { s.note("No matches"); return }
+                let insert = std.utf16.utf8_to_utf16(s.replacement)
+                from = found.to_u32() + insert.len().to_u32()
+                s.files[i].change(found.to_u32(), found.to_u32()+width, insert, from)
+                s.changed()
+            }
+            let hit = editor.find(handle, needle, from, backward, true, false)
+            if hit < 0 {
+                let edge = if backward { s.files[i].meta[0] } else { 0u32 }
+                hit = editor.find(handle, needle, edge, backward, true, false)
+            }
+            if hit < 0 { s.note(if action == "replace" { "Replaced" } else { "No matches" }); return }
+            s.files[i].select(hit.to_u32(), hit.to_u32() + width)
+            s.reveal()
+            s.note("Match")
+            return
+        }
+        _ => return
+    }
+    if s.files[i].meta != meta { s.changed() }
+    s.fx.focus("entry")
+}

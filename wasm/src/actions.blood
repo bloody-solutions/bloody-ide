@@ -1,0 +1,264 @@
+namespace studio
+
+priv fn item(action: str, label: str, key: str) -> str {
+    "<button data-act='$action'>$label<small>$key</small></button>"
+}
+
+priv fn commands(menu: str, query: str, first: bool) -> str {
+    let source = """
+    file-menu|new|New file|
+    file-menu|open|Open file|Ctrl O
+    file-menu|import|Open ZIP project|
+    file-menu|files|Go to file|Ctrl P
+    file-menu|rename-file|Rename file|
+    file-menu|delete|Delete file|
+    file-menu|save|Save locally|Ctrl S
+    file-menu|download|Download file|
+    file-menu|export|Download ZIP project|
+    file-menu|example|Reset example|
+    edit-menu|undo|Undo|Ctrl Z
+    edit-menu|redo|Redo|Ctrl Shift Z
+    edit-menu|select-all|Select all|Ctrl A
+    edit-menu|find|Find and replace|Ctrl F
+    edit-menu|goto|Go to line|Ctrl G
+    edit-menu|complete|Complete word|Ctrl Space
+    edit-menu|definition|Go to definition|F12
+    edit-menu|refs|Find references|Shift F12
+    edit-menu|rename|Rename symbol|F2
+    edit-menu|comment|Toggle comment|Ctrl /
+    edit-menu|indent|Indent|Tab
+    edit-menu|outdent|Outdent|Shift Tab
+    edit-menu|format|Format file|Alt Shift F
+    edit-menu|format-selection|Format selection|
+    view-menu|toggle-side|Toggle sidebar|
+    view-menu|toggle-panel|Toggle output|
+    view-menu|theme|Switch colour theme|
+    view-menu|zoom-in|Increase font|Ctrl +
+    view-menu|zoom-out|Decrease font|Ctrl -
+    view-menu|zoom-reset|Reset font|Ctrl 0
+    view-menu|live|Toggle automatic checks|
+    help-menu|palette|All commands|Ctrl Shift P
+    help-menu|help|Keyboard shortcuts|
+    help-menu|about|About Bloide|
+    compiler|run|Run|Ctrl Enter
+    compiler|check|Check|
+    compiler|test|Test|
+    compiler|debug|Debug|F5
+    compiler|stop|Stop|
+    """
+    let html = ""
+    let needle = std.text.ascii_lower_str(query)
+    for line in source.split("\n") {
+        let parts = line.trim().split("|")
+        if parts.len() != 4 || (menu != "palette" && menu != parts[0]) { continue }
+        if !std.text.ascii_lower_str(parts[2]).contains(needle) { continue }
+        if first { return parts[1].clone() }
+        html.push(item(parts[1], parts[2], parts[3]))
+    }
+    html
+}
+
+fn Studio.ask(mut s: Studio, mode: str, title: str, initial: str) {
+    s.clear_popup()
+    s.modal = mode.clone()
+    s.fx.text("label", title)
+    s.fx.show("dialog", true)
+    s.fx.show("search", mode == "find")
+    s.fx.show("prompt", mode != "find" && mode != "refs")
+    s.fx.html("options", "")
+    if mode == "find" {
+        s.fx.send("value", "query", s.query)
+        s.fx.focus("query")
+    } else {
+        s.fx.send("value", "response", initial)
+        s.fx.show("response", mode != "import" && mode != "example" && mode != "delete")
+        if mode != "refs" { s.fx.focus("response") }
+    }
+}
+
+fn Studio.filter(mut s: Studio, query: str) {
+    if s.modal == "palette" { s.fx.html("options", commands("palette", query, false)); return }
+    if s.modal != "files" { return }
+    let html = ""
+    let needle = std.text.ascii_lower_str(query)
+    for i in 0..s.files.len() {
+        let path = s.files[i].path
+        if std.text.ascii_lower_str(path).contains(needle) {
+            html.push("<button data-act='switch' data-n='$i'>${icon(path)}${esc(path)}</button>")
+        }
+    }
+    s.fx.html("options", html)
+}
+
+fn Studio.answer(mut s: Studio, data: str) {
+    let mode = s.modal.clone()
+    let i = s.active
+    s.clear_popup()
+    s.fx.focus("entry")
+    match mode {
+        "new" => s.add(data, "")
+        "rename-file" => {
+            if !safe_name(data) || s.lookup(data) is .Some(_) { s.note("Invalid or duplicate path"); return }
+            s.files[i].path = data.clone()
+            s.tree()
+            s.changed()
+        }
+        "delete" => s.remove_file()
+        "rename" => {
+            let at = s.files[i].meta[3]
+            let why = rename_symbol(mut s.files, i, at, data)
+            if why.is_empty() { s.changed() } else { s.note(why) }
+        }
+        "goto" => {
+            let row = std.num.parse_u32(data) ?? 0u32
+            if row == 0 || row > s.files[i].meta[1] { s.note("Line outside this file"); return }
+            let pos = s.files[i].line(row-1, true)[1]
+            s.jump(i, pos, pos, true)
+        }
+        "files" => {
+            let needle = std.text.ascii_lower_str(data)
+            for k in 0..s.files.len() {
+                if std.text.ascii_lower_str(s.files[k].path).contains(needle) { s.switch_to(k); return }
+            }
+            s.note("No matching file")
+        }
+        "palette" => {
+            let name = commands("palette", data, true)
+            if name.is_empty() { s.note("No matching command"); return }
+            s.action(name, 0, 0)
+        }
+        "example" => s.fx.send("read", "sample", "example")
+        "import" => {
+            let p = std.json.decode<Snapshot>(s.imported) ?? return
+            s.imported = ""
+            if p.valid() { s.restore(p); s.store() }
+        }
+        _ => {}
+    }
+}
+
+fn Studio.suggest(mut s: Studio) {
+    if s.picks.is_empty() { s.note("No completions"); s.clear_popup(); return }
+    let html = ""
+    let first = if s.pick >= 7 { s.pick - 7 } else { 0u64 }
+    for i in first..std.num.min(first + 8, s.picks.len()) {
+        let cls = if i == s.pick { "current" } else { "" }
+        html.push("<button data-act='pick' class='$cls' data-n='$i'>${esc(s.picks[i])}</button>")
+    }
+    s.modal = "complete"
+    s.fx.html("popup", html)
+    s.fx.show("popup", true)
+}
+
+fn Studio.action(mut s: Studio, action: str, n: u64, pos: u32) {
+    let i = s.active
+    let at = s.files[i].meta[3]
+    if s.modal == "complete" && !s.picks.is_empty() {
+        let count = s.picks.len()
+        if action == "up" || action == "down" {
+            s.pick = (s.pick + (if action == "up" { count - 1 } else { 1u64 })) % count
+            s.suggest()
+            return
+        }
+        if action == "pick" || action == "accept" {
+            let index = if action == "pick" { n } else { s.pick }
+            if index >= count { return }
+            let text = s.picks[index].clone()
+            s.clear_popup()
+            let a = word_start(s.files[i], at)
+            s.files[i].select(a, at)
+            s.write(text, 0)
+            s.fx.focus("entry")
+            return
+        }
+    }
+    if s.tabs.is_empty() {
+        match action {
+            "rename-file" | "rename" | "delete" | "complete" | "undo" | "redo" | "find" |
+            "format" | "format-selection" | "comment" | "indent" | "outdent" | "replace" |
+            "replace-all" | "select-all" | "download" => { s.note("Open a file first"); return }
+            _ => {}
+        }
+    }
+    if action == "next" || action == "previous" || action == "replace" || action == "replace-all" { s.edit(action); return }
+    s.clear_popup()
+    s.fx.focus("entry")
+    match action {
+        "cancel" => s.imported = ""
+        "file-menu" | "edit-menu" | "view-menu" | "help-menu" => {
+            s.modal = action.clone()
+            s.fx.html("menu", "<div class='$action'>${commands(action, "", false)}</div>")
+            s.fx.show("menu", true)
+        }
+        "new" => s.ask(action, "New file", "src/untitled.blood")
+        "rename-file" => { let path = s.files[i].path.clone(); s.ask(action, "Rename file", path) }
+        "delete" => s.ask(action, "Delete ${s.files[i].path}?", "")
+        "example" => s.ask(action, "Replace this project with the example?", "")
+        "goto" => s.ask(action, "Go to line", "")
+        "find" => {
+            let a = s.files[i].meta[2]
+            if a != at { s.query = s.files[i].slice(std.num.min(a, at), std.num.max(a, at)) }
+            s.ask(action, "Find and replace", "")
+        }
+        "files" | "palette" => {
+            s.ask(action, if action == "files" { "Go to file" } else { "Commands" }, "")
+            s.filter("")
+        }
+        "download" => s.fx.send("download", filename(s.files[i].path), s.files[i].contents())
+        "export" => {
+            let zipfile = s.archive()
+            if zipfile.is_empty() { s.note("Could not export project") }
+            else { s.fx.send("download-zip", "Bloide.zip", zipfile) }
+        }
+        "import" => s.fx.send("open", "zip", "")
+        "open" => s.fx.send("open", "source", "")
+        "save" => s.store()
+        "switch" => s.switch_to(n)
+        "jump" => s.jump(n, pos, pos, true)
+        "point" => { s.jobs.point(s.files[i].path, n); s.paint() }
+        "close" => s.close_tab(n)
+        "close-current" => {
+            for k in 0..s.tabs.len() { if s.tabs[k] == i { s.close_tab(k); return } }
+        }
+        "back" | "forward" => s.history(action == "forward")
+        "toggle-side" => { s.side = !s.side; s.fx.show("side", s.side) }
+        "toggle-panel" => {
+            s.panel = !s.panel
+            s.fx.show("console", s.panel)
+            if s.panel { s.log("Output", s.jobs.output.clone()) }
+        }
+        "theme" | "zoom-in" | "zoom-out" | "zoom-reset" => {
+            if action == "theme" { s.theme = if s.theme == "dracula" { "midnight" } else { "dracula" } }
+            if action == "zoom-in" && s.size < 30 { s.size += 1 }
+            if action == "zoom-out" && s.size > 11 { s.size -= 1 }
+            if action == "zoom-reset" { s.size = 16 }
+            s.fx.send("theme", s.theme, "${s.size}")
+            s.switch_to(i)
+            s.store()
+        }
+        "live" => { s.background = !s.background; s.note(if s.background { "Automatic checks on" } else { "Automatic checks off" }) }
+        "run" | "check" | "test" | "debug" => s.launch(action, false)
+        "stop" => { s.stop(); s.log("Output", s.jobs.output.clone()); s.paint() }
+        "continue" | "step" | "over" | "out" => { if s.jobs.paused { s.jobs.resume(action); s.report() } }
+        "definition" | "rename" => {
+            let .Some(d) = definition(s.files, i, at) else { s.note("No declaration here"); return }
+            if action == "rename" { s.ask(action, "Rename symbol", d.name) }
+            else { s.jump(d.file, d.start, d.end, true) }
+        }
+        "refs" => {
+            let html = ""
+            for ref in references(s.files, i, at) {
+                let b = s.files[ref.file]
+                let loc = b.line(ref.start, false)
+                html.push("<button data-act='jump' data-n='${ref.file}' data-y='${ref.start}'>${esc(b.path)} · ${loc[0]}<small>${esc(ref.name)}</small></button>")
+            }
+            if html.is_empty() { s.note("No references here"); return }
+            s.ask(action, "References", "")
+            s.fx.html("options", html)
+        }
+        "complete" => { s.picks = completions(s.files, i, at); s.suggest() }
+        "about" => s.log("Bloide", "Blood IDE  /  WebAssembly\nBuilt with Blood 0.0.26. Code and compiler run on this device.\nUse File > Download ZIP project to keep a backup.")
+        "help" => s.log("Shortcuts", "Ctrl P   Open file       Ctrl Shift P   Commands        Ctrl G   Go to line\nCtrl F   Find            Ctrl Space     Complete        Ctrl /   Comment\nF12      Definition      Shift F12      References      F2       Rename\nF5       Debug           Ctrl Enter     Run             Click a line number to toggle a breakpoint.")
+        _ => s.edit(action)
+    }
+}

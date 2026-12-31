@@ -1,0 +1,558 @@
+namespace studio
+
+// Keep the public ranges in editor units. Only the syntax lexer uses UTF-8 bytes.
+struct Symbol { file: u64, start: u32, end: u32, name: str, kind: str }
+
+priv struct Lexeme {
+    word: str = ""
+    pos: u32 = 0
+    row: u32 = 0
+    close: u64 = 0
+}
+
+priv struct Binding {
+    index: u64
+    kind: str
+    first: u64 = 0
+    limit: u64 = 0
+    hidden: bool = false
+}
+
+priv struct UnitIndex {
+    words: Vec<Lexeme> = [Lexeme {}]
+    names: Vec<Binding> = []
+    space: str = ""
+    complete: bool = true
+    patterns: Vec<str> = []
+}
+
+priv fn spelling_start(c: u8) -> bool {
+    c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+priv fn spelling(word: str) -> bool {
+    if word.is_empty() || !spelling_start(word.byte(0)) || word == "_" { return false }
+    for i in 1..word.len() {
+        let c = word.byte(i)
+        if c != '_' && !std.text.is_ascii_alnum(c) { return false }
+    }
+    true
+}
+
+priv fn valid_replacement(word: str) -> bool {
+    if !spelling(word) || word == "true" || word == "false" { return false }
+    let lexer = syntax.start("blood")
+    let runs: Vec<syntax.Span> = []
+    syntax.lex_line(mut lexer, word, mut runs)
+    if runs.len() != 1 || runs[0].tone is .Keyword { return false }
+    !(runs[0].tone is .Type) || (word.byte(0) >= 'A' && word.byte(0) <= 'Z')
+}
+
+priv fn symbol_width(s: str) -> u32 {
+    let n = 0u32
+    let i = 0u64
+    while i < s.len() {
+        let size = std.text.scalar_len(s.byte(i))
+        n += if size == 4 { 2 } else { 1 }
+        i += size
+    }
+    n
+}
+
+fn word_start(b: Buffer, offset: u32) -> u32 {
+    let end = std.num.min(offset, b.meta[0])
+    let chunk = [0u16; 64]
+    while end != 0 {
+        let n = std.num.min(64u32, end)
+        let _ = editor.read(b.handle, end - n, mut chunk[..n.to_u64()])
+        let i = n
+        while i > 0 {
+            i -= 1
+            let c = chunk[i.to_u64()]
+            if c > 127 || (c != 95 && !std.text.is_ascii_alnum(c.to_u8())) { return end }
+            end -= 1
+        }
+    }
+    end
+}
+
+priv fn tokenise(mut u: UnitIndex, line: str, spans: [syntax.Span], base: u32, row: u32, inner: bool) {
+    let pos = base
+    for span in spans {
+        let word = line[span.start..span.end]
+        let at = pos
+        pos += symbol_width(word)
+        if span.tone is .Space || span.tone is .Comment { continue }
+        if span.tone is .StringLit {
+            let previous = u.words[u.words.len()-1].word
+            if (previous == "test" || previous == "prop") && word.starts_with("\"") && word.ends_with("\"") {
+                u.words.push(Lexeme { word: word.clone(), pos: at, row })
+                continue
+            }
+            // Preserve a placeholder so skipping a literal never joins unrelated tokens.
+            u.words.push(Lexeme { pos: at, row })
+            let bytes_literal = span.start != 0 && (line.byte(span.start-1) == 'b' || line.byte(span.start-1) == 'c')
+            if !inner && !bytes_literal && word.starts_with("\"") && !word.starts_with("\"\"\"") {
+                interpolations(mut u, word, at, row)
+            }
+        } else if span.tone is .Punctuation {
+            for j in 0..word.len() {
+                u.words.push(Lexeme { word: word[j..j+1].clone(), pos: at + j.to_u32(), row })
+            }
+        } else {
+            u.words.push(Lexeme { word: word.clone(), pos: at, row })
+        }
+    }
+}
+
+priv fn interpolations(mut u: UnitIndex, text: str, at: u32, row: u32) {
+    let i = 1u64
+    let pos = at + 1
+    while i + 1 < text.len() {
+        let c = text.byte(i)
+        let j = i + std.text.scalar_len(c)
+        if j >= text.len() { return }
+        if c == '\\' || (c == '$' && text.byte(j) == '$') {
+            j += std.text.scalar_len(text.byte(j))
+        } else if c == '$' && text.byte(j) == '{' {
+            let stop = std.text.find_byte_in(text, j + 1, text.len(), '}')
+            if stop == text.len() { u.complete = false; return }
+            let expr = text[j+1..stop].clone()
+            let lexer = syntax.start("blood")
+            let runs: Vec<syntax.Span> = []
+            syntax.lex_line(mut lexer, expr, mut runs)
+            tokenise(mut u, expr, runs, pos + 2, row, true)
+            j = stop + 1
+        } else if c == '$' && spelling_start(text.byte(j)) {
+            while j < text.len() && (text.byte(j) == '_' || std.text.is_ascii_alnum(text.byte(j))) { j += 1 }
+            u.words.push(Lexeme { word: text[i+1..j].clone(), pos: pos + 1, row })
+        }
+        pos += symbol_width(text[i..j])
+        i = j
+    }
+}
+
+priv fn symbol_source(b: Buffer) -> bool {
+    b.handle != 0 && b.path.ends_with(".blood") && b.path != "package.blood" && b.path != "workspace.blood" &&
+        !b.path.ends_with("/package.blood") && !b.path.ends_with("/workspace.blood")
+}
+
+priv fn read_symbols(b: Buffer) -> UnitIndex {
+    let u = UnitIndex {}
+    if !symbol_source(b) { return u }
+    let text = b.slice(0, b.meta[0])
+    let lexer = syntax.start("blood")
+    let runs: Vec<syntax.Span> = []
+    let row = 0u32
+    let offset = 0u32
+    let i = 0u64
+    while i < text.len() {
+        let end = std.text.find_byte_in(text, i, text.len(), '\n')
+        let line = text[i..end].clone()
+        syntax.lex_line(mut lexer, line, mut runs)
+        tokenise(mut u, line, runs, offset, row, false)
+        offset += symbol_width(line) + 1
+        row += 1
+        i = end + 1
+    }
+    if !(lexer.state() is .Normal) { u.complete = false }
+    u.words.push(Lexeme { pos: b.meta[0], row })
+    let opens: Vec<u64> = []
+    for k in 1..(u.words.len() - 1) {
+        let w = u.words[k].word
+        if w == "(" || w == "{" || w == "[" { opens.push(k) }
+        if w == ")" || w == "}" || w == "]" {
+            let .Some(open) = opens.try_pop() else { u.complete = false; continue }
+            let want = if w == ")" { "(" } else if w == "}" { "{" } else { "[" }
+            if u.words[open].word != want { u.complete = false }
+            u.words[open].close = k
+        }
+    }
+    if !opens.is_empty() { u.complete = false }
+    u.names = declarations(u.words, mut u.patterns)
+    if u.words.len() > 2 && u.words[1].word == "namespace" {
+        for k in 2..u.words.len() {
+            if u.words[k].row != u.words[1].row || u.words[k].word == ";" { break }
+            u.space.push(u.words[k].word)
+        }
+    }
+    move u
+}
+
+priv fn declaration_kind(word: str) -> bool {
+    match word {
+        "fn" | "const" | "enum" | "struct" | "type" | "trait" | "service" | "layer" | "bundle" => true
+        _ => false
+    }
+}
+
+// Skip matched expressions in a signature, including needs/fails lists.
+priv fn body_start(w: [Lexeme], start: u64) -> u64 {
+    let j = start
+    while j + 1 < w.len() {
+        if w[j].word == "{" && w[j-1].word != "needs" && w[j-1].word != "fails" { return j }
+        if w[j].word == "fn" || w[j].word == "for" || w[j].word == ";" || w[j].word == "}" { break }
+        j = std.num.max(j, w[j].close) + 1
+    }
+    0
+}
+
+// A let becomes visible after its initialiser. In particular let x = x + 1
+// reads the previous binding, even when the new binding shadows a parameter.
+priv fn after_let(w: [Lexeme], start: u64, limit: u64) -> u64 {
+    let j = start
+    while j < limit {
+        if w[j].word == ";" { return j + 1 }
+        if w[j].word == "let" || w[j].word == "for" { break }
+        if w[j].row != w[j-1].row && w[j-1].word != "=" && w[j].word != "." { break }
+        j = std.num.max(w[j].close, j) + 1
+    }
+    j
+}
+
+priv fn declarations(w: [Lexeme], mut patterns: Vec<str>) -> Vec<Binding> {
+    let names: Vec<Binding> = []
+    let blocks: Vec<u64> = []
+    for i in 1..(w.len() - 1) {
+        let keyword = w[i].word
+        if keyword == "{" { blocks.push(w[i].close); continue }
+        if keyword == "}" { let _ = blocks.try_pop(); continue }
+        let j = i + 1
+        if (keyword == "test" || keyword == "prop") && w[j].word.starts_with("\"") {
+            names.push(Binding { index: j, kind: keyword.clone() })
+        } else if declaration_kind(keyword) && spelling(w[j].word) {
+            while j + 2 < w.len() && w[j+1].word == "." && spelling(w[j+2].word) { j += 2 }
+            let method = j != i+1 || !blocks.is_empty()
+            names.push(Binding { index: j, kind: if method { "method" } else { keyword.clone() }, hidden: w[i-1].word == "priv" })
+            if keyword != "fn" { continue }
+            let body = body_start(w, j+1)
+            if body == 0 { continue }
+            let limit = w[body].close
+            let generics = w[j+1].word == "<"
+            for k in (j+1)..body {
+                if w[k].word == ">" { generics = false }
+                if w[k].word == ")" { break }
+                if !spelling(w[k].word) { continue }
+                if generics && (w[k-1].word == "<" || w[k-1].word == ",") {
+                    names.push(Binding { index: k, kind: "type parameter", first: k, limit })
+                } else if !generics && w[k+1].word == ":" {
+                    names.push(Binding { index: k, kind: "parameter", first: body, limit })
+                }
+            }
+        } else if !blocks.is_empty() && (keyword == "let" || keyword == "for") {
+            if w[j].word == "mut" || w[j].word == "move" { j += 1 }
+            let stop = if w[j].word == "(" { w[j].close } else { j }
+            if stop == 0 { continue }
+            let limit = blocks[blocks.len() - 1]
+            let first = after_let(w, stop+1, limit)
+            if keyword == "for" {
+                first = body_start(w, stop+1)
+                if first == 0 { continue }
+                limit = w[first].close
+            }
+            if spelling(w[j].word) {
+                names.push(Binding { index: j, kind: keyword.clone(), first, limit })
+            } else if stop > j {
+                for k in (j+1)..stop {
+                    if spelling(w[k].word) && w[k].word != "mut" && w[k].word != "move" {
+                        names.push(Binding { index: k, kind: keyword.clone(), first, limit })
+                    }
+                }
+            }
+        }
+        // Unresolved match and closure patterns can introduce new bindings.
+        // Leave those names alone until the parser can describe their scopes.
+        if keyword == "=>" {
+            let k = i
+            while k > 1 {
+                k -= 1
+                if w[k].word == "{" || w[k].word == "}" || w[k].word == "=>" || w[k].row != w[i].row { break }
+                if spelling(w[k].word) { patterns.push(w[k].word.clone()) }
+            }
+        }
+        if keyword == "is" || (keyword == "let" && w[i+1].word == ".") {
+            let k = i+1
+            while k+1 < w.len() && w[k].row == w[i].row {
+                if w[k].word == "{" || w[k].word == "=" || w[k].word == ")" ||
+                   w[k].word == "is" || w[k].word == "let" { break }
+                if spelling(w[k].word) { patterns.push(w[k].word.clone()) }
+                k += 1
+            }
+        }
+    }
+    move names
+}
+
+priv fn symbol_at(u: UnitIndex, file: u64, index: u64, kind: str) -> Symbol {
+    let t = u.words[index]
+    Symbol { file, start: t.pos, end: t.pos + symbol_width(t.word), name: t.word.clone(), kind: kind.clone() }
+}
+
+// The outline runs after edits. Walk lexer runs directly and retain only
+// declarations. Read whole lines in chunks so a full outline need not read
+// the rest of a large buffer. Translate byte offsets only for displayed names.
+fn outline(files: [Buffer], file: u64) -> Vec<Symbol> {
+    let result: Vec<Symbol> = []
+    if file >= files.len() || !symbol_source(files[file]) { return result }
+    let b = files[file]
+    let lexer = syntax.start("blood")
+    let depth = 0u32
+    let pending = ""
+    let chain = false
+    let base = 0u32
+    while base < b.meta[0] {
+        let end = b.meta[0]
+        if end - base > 32_768 {
+            let line_end = b.line(base + 32_768, false)[2]
+            if line_end < end { end = line_end + 1 }
+        }
+        let text = b.slice(base, end)
+        let first = 0u64
+        let last_byte = 0u64
+        let pos = base
+        while first < text.len() {
+            let stop = std.text.find_byte_in(text, first, text.len(), '\n')
+            let line = text[first..stop]
+            let i = 0u64
+            while i < line.len() {
+                let start = i
+                let token = syntax.next(mut lexer, line, i)
+                if token.end <= start { return result }
+                i = token.end
+                if token.tone is .Space || token.tone is .Comment { continue }
+                let word = line[start..i]
+                if chain && word == "." {
+                    pending = "method"
+                    chain = false
+                    continue
+                }
+                if result.len() >= 300 && pending != "method" { return result }
+                chain = false
+                if !pending.is_empty() {
+                    let named_test = pending == "test" || pending == "prop"
+                    if (named_test && word.starts_with("\"") && word.ends_with("\"")) ||
+                       (!named_test && spelling(word)) {
+                        pos += symbol_width(text[last_byte..first+start])
+                        last_byte = first+start
+                        if pending == "method" { let _ = result.try_pop() }
+                        let kind = if !named_test && depth > 0 { "method" } else { pending.clone() }
+                        result.push(Symbol { file, start: pos, end: pos + symbol_width(word), name: word.clone(), kind })
+                        chain = !named_test
+                    }
+                    pending = ""
+                }
+                if token.tone is .Keyword && (word == "test" || word == "prop" || declaration_kind(word)) {
+                    pending = word.clone()
+                } else if token.tone is .Punctuation {
+                    for k in start..i {
+                        if line.byte(k) == '{' { depth += 1 }
+                        if line.byte(k) == '}' && depth > 0 { depth -= 1 }
+                    }
+                }
+            }
+            first = stop + 1
+        }
+        base = end
+    }
+    move result
+}
+
+priv fn project_symbols(files: [Buffer]) -> Vec<UnitIndex> {
+    let project: Vec<UnitIndex> = []
+    for b in files { project.push(read_symbols(b)) }
+    move project
+}
+
+@derive(Copy, Eq)
+priv struct DeclId { file: u64, slot: u64 }
+
+priv fn visible(d: Binding, at: u64) -> bool {
+    d.first == 0 || (d.first <= at && at < d.limit)
+}
+
+// Only resolve an explicit qualifier when it names a known namespace.
+// Field labels and receiver methods require type information.
+priv fn resolve_name(project: [UnitIndex], file: u64, at: u64) -> Option<DeclId> {
+    let u = project[file]
+    let word = u.words[at].word
+    let qualified = u.words[at-1].word == "."
+    let local: Option<DeclId> = .None
+    for j in 0..u.names.len() {
+        let d = u.names[j]
+        if d.index == at { return .Some(DeclId { file, slot: j }) }
+        if !qualified && d.first != 0 && visible(d, at) && u.words[d.index].word == word {
+            local = .Some(DeclId { file, slot: j })
+        }
+    }
+    if u.words[at+1].word == ":" || u.words[at-1].word == "namespace" { return .None }
+    if local is .Some { return local }
+    let prefix = ""
+    if qualified {
+        if at <= 2 || !spelling(u.words[at-2].word) { return .None }
+        let start = at-2
+        while start > 2 && u.words[start-1].word == "." && spelling(u.words[start-2].word) { start -= 2 }
+        for i in start..at-1 { prefix.push(u.words[i].word) }
+    }
+    let found: Option<DeclId> = .None
+    for f in 0..project.len() {
+        let other = project[f]
+        if qualified && other.space != prefix { continue }
+        if !qualified && other.space != u.space { continue }
+        for j in 0..other.names.len() {
+            let d = other.names[j]
+            if d.first != 0 || d.kind == "method" || (d.hidden && f != file) { continue }
+            if other.words[d.index].word != word { continue }
+            if found is .Some { return .None }
+            found = .Some(DeclId { file: f, slot: j })
+        }
+    }
+    found
+}
+
+priv fn caret_binding(project: [UnitIndex], file: u64, offset: u32) -> Option<DeclId> {
+    if file >= project.len() { return .None }
+    let words = project[file].words
+    for i in 1..words.len() {
+        let t = words[i]
+        if t.pos > offset { break }
+        if t.pos + symbol_width(t.word) >= offset && spelling(t.word) {
+            return resolve_name(project, file, i)
+        }
+    }
+    .None
+}
+
+fn definition(files: [Buffer], file: u64, offset: u32) -> Option<Symbol> {
+    let project = project_symbols(files)
+    let id = caret_binding(project, file, offset)?
+    let u = project[id.file]
+    let d = u.names[id.slot]
+    .Some(symbol_at(u, id.file, d.index, d.kind))
+}
+
+priv fn usages(project: [UnitIndex], id: DeclId) -> Vec<Symbol> {
+    let result: Vec<Symbol> = []
+    let target = project[id.file]
+    let d = target.names[id.slot]
+    let word = target.words[d.index].word
+    for f in 0..project.len() {
+        if f != id.file && (d.first != 0 || d.hidden) { continue }
+        let u = project[f]
+        for i in 1..u.words.len() {
+            if u.words[i].word != word || resolve_name(project, f, i) != .Some(id) { continue }
+            result.push(symbol_at(u, f, i, if f == id.file && i == d.index { d.kind.clone() } else { "reference" }))
+        }
+    }
+    move result
+}
+
+fn references(files: [Buffer], file: u64, offset: u32) -> Vec<Symbol> {
+    let project = project_symbols(files)
+    let .Some(id) = caret_binding(project, file, offset) else { return [] }
+    usages(project, id)
+}
+
+fn completions(files: [Buffer], file: u64, offset: u32) -> Vec<str> {
+    let result: Vec<str> = []
+    if file >= files.len() || offset > files[file].meta[0] { return result }
+    let b = files[file]
+    let query = b.slice(word_start(b, offset), offset)
+    let project = project_symbols(files)
+    let active = project[file]
+    let at = 1u64
+    while at < active.words.len() && active.words[at].pos < offset { at += 1 }
+    for i in 0..files.len() {
+        let f = (file+i) % files.len()
+        let u = project[f]
+        if u.space != active.space { continue }
+        for d in u.names {
+            if d.kind == "method" || d.kind == "test" || d.kind == "prop" || !visible(d, at) || (f != file && (d.first != 0 || d.hidden)) { continue }
+            let name = u.words[d.index].word
+            if name != query && name.starts_with(query) && !result.contains(name) { result.push(name.clone()) }
+            if result.len() >= 64 { return result }
+        }
+    }
+    let keywords: Vec<str> = ["fn", "let", "struct", "enum", "test", "match", "return", "if", "else", "for", "while", "needs", "fails", "pub", "priv", "move", "mut", "assert"]
+    for kw in keywords {
+        if kw != query && kw.starts_with(query) && !result.contains(kw) { result.push(kw.clone()) }
+    }
+    move result
+}
+
+// Replace one contiguous slice per file. A single undo restores every reference
+// in that file and the original selection, regardless of the number of matches.
+priv fn edit_names(mut b: Buffer, hits: [Symbol], replacement: [u16]) {
+    let a = hits[0].start
+    let z = hits[hits.len()-1].end
+    let original = Vec.filled<u16>((z-a).to_u64(), 0u16)
+    let _ = editor.read(b.handle, a, mut original.view_of_mut())
+    let changed: Vec<u16> = []
+    let i = a
+    for hit in hits {
+        for x in original[(i-a).to_u64()..(hit.start-a).to_u64()] { changed.push(x) }
+        for x in replacement { changed.push(x) }
+        i = hit.end
+    }
+    b.change(a, z, changed, a + replacement.len().to_u32())
+}
+
+fn rename_symbol(mut files: Vec<Buffer>, file: u64, offset: u32, replacement: str) -> str {
+    if replacement.len() > 12_000_000 || !valid_replacement(replacement) { return "Choose a valid Blood identifier." }
+    let project = project_symbols(files)
+    let .Some(id) = caret_binding(project, file, offset) else { return "No unambiguous declaration here." }
+    let d = project[id.file].names[id.slot]
+    let old = project[id.file].words[d.index].word
+    if old == replacement { return "" }
+    if d.kind == "method" || old == "main" { return "Rename this declaration manually." }
+    for f in 0..project.len() {
+        if f != id.file && (d.first != 0 || d.hidden) { continue }
+        let u = project[f]
+        if !u.complete { return "Fix unmatched brackets and quotes before renaming." }
+        if u.patterns.contains(old) || u.patterns.contains(replacement) {
+            return "This name appears in a pattern. Rename it manually."
+        }
+        for other in u.names {
+            if other.kind == "method" { continue }
+            let name = u.words[other.index].word
+            if d.first != 0 {
+                if name == replacement && (visible(other, d.first) || visible(d, other.index)) {
+                    return "An overlapping binding already uses this name."
+                }
+            } else if other.first == 0 && name == old && u.space == project[id.file].space &&
+                      (f != id.file || other.index != d.index) {
+                return "This name has multiple declarations."
+            }
+        }
+        for k in 1..u.words.len() {
+            let token = u.words[k]
+            if token.word == replacement && visible(d, k) { return "The new name is already in use." }
+            if token.word == old && visible(d, k) && u.words[k-1].word != "." && u.words[k+1].word != ":" &&
+               resolve_name(project, f, k) is .None && u.space == project[id.file].space {
+                return "This name has ambiguous references."
+            }
+        }
+    }
+    let hits = usages(project, id)
+    if replacement.len() > old.len() {
+        let added = (replacement.len()-old.len()) * hits.len()
+        let upper = added
+        for b in files { upper += 3 * b.meta[0].to_u64() }
+        if upper > 12_000_000 {
+            // The project store limits UTF-8 bytes, not UTF-16 code units.
+            let size = added
+            for b in files {
+                size += b.slice(0, b.meta[0]).len()
+                if size > 12_000_000 { return "This rename exceeds the project limit." }
+            }
+        }
+    }
+    let units = std.utf16.utf8_to_utf16(replacement)
+    let i = 0u64
+    while i < hits.len() {
+        let j = i + 1
+        while j < hits.len() && hits[j].file == hits[i].file { j += 1 }
+        edit_names(mut files[hits[i].file], hits[i..j], units)
+        i = j
+    }
+    ""
+}

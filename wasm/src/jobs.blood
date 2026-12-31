@@ -1,0 +1,448 @@
+namespace studio
+
+// The compiler sees numbered source units. Keep their order, paths and text
+// fixed for the duration of a run, including every pause and every test.
+struct JobPoint { path: str, line: u64 }
+
+struct JobTest {
+    name: str
+    entry: str
+    unit: u64
+    line: u64
+    mode: u32
+    skip: bool
+}
+
+struct Jobs {
+    running: bool = false
+    paused: bool = false
+    output: str = ""
+    path: str = ""
+    line: u64 = 0
+    request: str = ""
+    points: Vec<JobPoint> = []
+    action: str = ""
+    handle: str = ""
+    paths: Vec<str> = []
+    units: Vec<str> = []
+    source: str = ""
+    discovery: u64 = 0
+    tests: Vec<JobTest> = []
+    index: u64 = 0
+    passed: u64 = 0
+    failed: u64 = 0
+    skipped: u64 = 0
+}
+
+fn Jobs.marked(j: Jobs, path: str, line: u64) -> bool {
+    for p in j.points { if p.path == path && p.line == line { return true } }
+    false
+}
+
+fn Jobs.point(mut j: Jobs, path: str, line: u64) {
+    if line == 0 { return }
+    for i in 0..j.points.len() {
+        if j.points[i].path == path && j.points[i].line == line {
+            let _ = j.points.swap_remove(i) ?? return
+            return
+        }
+    }
+    j.points.push(JobPoint { path: path.clone(), line })
+}
+
+priv fn Jobs.finish(mut j: Jobs) {
+    j.request = ""
+    j.running = false
+    j.paused = false
+    j.handle = ""
+    j.source = ""
+    j.units.clear()
+    j.paths.clear()
+    j.tests.clear()
+}
+
+fn Jobs.stop(mut j: Jobs) {
+    if j.running { j.output.push("\nStopped.") }
+    j.path = ""
+    j.line = 0
+    j.finish()
+}
+
+priv fn Jobs.abort(mut j: Jobs, message: str) {
+    j.failed += 1
+    j.output.push(message)
+    j.finish()
+}
+
+priv fn job_string(v: std.json.Value, key: str) -> str {
+    let .Some(s) = v.get_view(key) else { return "" }
+    s.as_str() ?? ""
+}
+
+priv fn job_number(v: std.json.Value, key: str) -> u64 {
+    let .Some(n) = v.get_view(key) else { return 0 }
+    n.as_u64() ?? 0
+}
+
+priv fn job_flag(v: std.json.Value, key: str) -> bool {
+    let .Some(b) = v.get_view(key) else { return false }
+    b.as_bool() ?? false
+}
+
+// Use the shared lexer so quoted examples and comments cannot select an
+// entry. Preserve a dotted namespace and accept a one-line package manifest.
+priv fn job_entry(text: str, manifest: bool) -> str {
+    if !manifest && !text.contains("main") { return "" }
+    let lexer = syntax.start("blood")
+    let state = 0u32
+    let ns = ""
+    let pos = 0u64
+    while pos < text.len() {
+        let end = text.find_byte_in(pos, text.len(), 10)
+        let line = text[pos..end]
+        pos = end + 1
+        let at = 0u64
+        while at < line.len() {
+            let run = syntax.next(mut lexer, line, at)
+            let word = line[at..run.end]
+            at = run.end
+            if run.tone is .Space || run.tone is .Comment { continue }
+            if manifest {
+                if state == 2 && run.tone is .StringLit {
+                    return std.json.decode<str>(word) ?? ""
+                }
+                state = if word == "entry" { 1 } else if state == 1 && word == ":" { 2 } else { 0 }
+                continue
+            }
+            if state == 1 {
+                ns.push(word)
+                state = 2
+                continue
+            }
+            if state == 2 && word == "." {
+                ns.push(".")
+                state = 1
+                continue
+            }
+            if state == 3 && word == "main" { state = 4; continue }
+            if state == 4 && word.starts_with("(") {
+                return if ns.is_empty() { "main" } else { "${ns}.main" }
+            }
+            state = 0
+            if word == "namespace" { ns = ""; state = 1 }
+            if word == "fn" { state = 3 }
+        }
+    }
+    ""
+}
+
+priv fn is_job_source(path: str, tests: bool) -> bool {
+    if !path.ends_with(".blood") { return false }
+    let name = "/$path"
+    if name.ends_with("/package.blood") || name.ends_with("/workspace.blood") { return false }
+    tests || !(name.contains("/tests/") || name.ends_with("_tests.blood") || name.ends_with("_spec.blood"))
+}
+
+priv fn Jobs.run_request(mut j: Jobs, entry: str, mode: u32) {
+    let name = std.json.encode(entry)
+    j.request = "{\"op\":\"run\",\"mode\":$mode,\"entry\":$name,\"source\":${j.source}}"
+}
+
+priv fn Jobs.ask_tests(mut j: Jobs) {
+    let text = std.json.encode(j.units[j.discovery])
+    j.request = "{\"op\":\"tests\",\"source\":$text}"
+}
+
+fn Jobs.start(mut j: Jobs, action: str, paths: [str], texts: [str]) {
+    if j.running { return }
+    j.output = ""
+    j.passed = 0
+    j.failed = 0
+    j.skipped = 0
+    j.path = ""
+    j.line = 0
+    if paths.len() != texts.len() { j.abort("Incomplete project snapshot."); return }
+    if action != "run" && action != "check" && action != "test" && action != "debug" {
+        j.abort("Unknown compiler command.")
+        return
+    }
+    j.action = action.clone()
+    let entry = ""
+    let size = 0u64
+    for i in 0..paths.len() {
+        let path = std.text.ascii_lower_str(paths[i])
+        if path == "package.blood" { entry = job_entry(texts[i], true) }
+        if !is_job_source(path, action == "test") { continue }
+        if texts[i].contains("\0") { j.abort("NUL in source file ${paths[i]}."); return }
+        if j.paths.len() >= 256 || texts[i].len() > 6_000_000 {
+            j.abort("Blood WASM accepts 256 files and 1.5 million UTF-16 units.")
+            return
+        }
+        let offset = 0u64
+        while offset < texts[i].len() {
+            let len = std.text.scalar_len(texts[i].byte(offset))
+            size += if len == 4 { 2 } else { 1 }
+            offset += len
+        }
+        if size > 1_500_000 {
+            j.abort("Blood WASM accepts 256 files and 1.5 million UTF-16 units.")
+            return
+        }
+        j.paths.push(paths[i].clone())
+        j.units.push(texts[i].clone())
+    }
+    if j.units.is_empty() { j.abort("No Blood source files."); return }
+    j.running = true
+    // Encode once for all entries. Each request uses a fresh isolated VM.
+    j.source = std.json.encode(std.text.join(j.units, "\0"))
+    if action == "test" {
+        j.discovery = 0
+        j.index = 0
+        j.ask_tests()
+        return
+    }
+    if entry.is_empty() {
+        for unit in j.units {
+            entry = job_entry(unit, false)
+            if !entry.is_empty() { break }
+        }
+        if entry.is_empty() { entry = "main" }
+    }
+    let mode = if action == "check" { 1u32 } else if action == "debug" { 2u32 } else { 0u32 }
+    j.run_request(entry, mode)
+}
+
+priv fn job_unit(file: str, count: u64) -> Option<u64> {
+    let path = file.strip_prefix("./") ?? file.clone()
+    let base = path.strip_prefix("src/part") ?? return .None
+    let number = base.strip_suffix(".blood") ?? return .None
+    let index = std.num.parse_u64(number) ?? return .None
+    if index < count { .Some(index) } else { .None }
+}
+
+priv fn Jobs.fail_at(mut j: Jobs, index: u64, line: u64) {
+    if j.path.is_empty() { j.path = j.paths[index].clone(); j.line = line }
+    j.output.push("${j.paths[index]}:$line  ")
+}
+
+priv fn Jobs.error_message(mut j: Jobs, message: str) {
+    let start = message.find("{") ?? { j.output.push(message); return }
+    let obj = std.json.Value.parse(message[start..]) ?? { j.output.push(message); return }
+    if job_unit(job_string(obj, "file"), j.units.len()) is .Some(i) {
+        let at = job_number(obj, "lo")
+        if at <= j.units[i].len() && j.units[i].is_char_boundary(at) {
+            let line = 1u64 + j.units[i][..at].count("\n")
+            j.fail_at(i, line)
+        }
+    }
+    j.output.push(message[..start])
+    let expected = job_string(obj, "expected")
+    let found = job_string(obj, "found")
+    if !expected.is_empty() || !found.is_empty() { j.output.push("Expected $expected, found $found. ") }
+    j.output.push(job_string(obj, "detail"))
+}
+
+
+// Return success separately from output. Diagnostics stay visible when a
+// later test succeeds, and an application returning u8 has a real exit code.
+priv fn Jobs.result(mut j: Jobs, raw: str) -> bool {
+    if raw == "checked" { j.output.push("Check passed."); return true }
+    if raw == "ok:" { return true }
+    if raw.starts_with("error:") { j.error_message(raw[6..]); return false }
+    if raw.starts_with("value:") || raw.starts_with("text:") {
+        j.output.push(raw[if raw.starts_with("text:") { 5u64 } else { 6u64 }..])
+        return true
+    }
+    if raw.starts_with("stdout:") {
+        let reply = raw[7..].split_once(":") ?? { j.output.push("Invalid stdout."); return false }
+        j.output.push(reply.after)
+        if reply.before == "0" { return true }
+        j.output.push("\nExit code ${reply.before}.")
+        return false
+    }
+    if raw.starts_with("float:") {
+        let reply = raw[6..].split_once(":") ?? return false
+        let bits = std.num.parse_u64(reply.after) ?? return false
+        if reply.before == "32" {
+            j.output.push("${std.f32.from_bits(bits.to_u32())}")
+            return true
+        }
+        if reply.before == "64" {
+            j.output.push("${std.f64.from_bits(bits)}")
+            return true
+        }
+    }
+    j.output.push(raw)
+    false
+}
+
+priv fn Jobs.discover(mut j: Jobs, raw: str) {
+    let list = std.json.Value.parse(raw) ?? { j.abort("Invalid discovery result."); return }
+    let .List { items } = list else { j.abort("Expected a list of tests."); return }
+    let i = j.discovery
+    let pos = 0u64
+    let line = 1u64
+    for it in 0..items.len() {
+        let item = items.get(it)
+        // The parser reports ordered UTF-8 byte offsets, including when a
+        // quoted test name contains punctuation or non-BMP characters.
+        let at = job_number(item, "lo")
+        if at < pos || at > j.units[i].len() || !j.units[i].is_char_boundary(at) {
+            j.abort("Invalid test location.")
+            return
+        }
+        line += j.units[i][pos..at].count("\n")
+        pos = at
+        let issue = job_string(item, "issue")
+        if !issue.is_empty() { j.fail_at(i, line); j.abort(issue); return }
+        let name = job_string(item, "name")
+        let ns = job_string(item, "ns")
+        let entry = if ns.is_empty() { name.clone() } else { "${ns}.$name" }
+        j.tests.push(JobTest {
+            name: name.replace("\n", " ").replace("\r", " "), entry: move entry,
+            unit: i, line, skip: job_flag(item, "skip"),
+            mode: if job_flag(item, "parameterised") { 3 } else { 0 },
+        })
+    }
+    j.discovery += 1
+    if j.discovery < j.units.len() { j.ask_tests() } else { j.next_case() }
+}
+
+priv fn Jobs.next_case(mut j: Jobs) {
+    while j.index < j.tests.len() {
+        if j.output.len() > 1_500_000 { j.abort("\nTest output limit reached."); return }
+        if !j.tests[j.index].skip {
+            let entry = j.tests[j.index].entry.clone()
+            let mode = j.tests[j.index].mode
+            j.run_request(entry, mode)
+            return
+        }
+        j.output.push("skip  ${j.tests[j.index].name}\n")
+        j.skipped += 1
+        j.index += 1
+    }
+    j.output.push("${j.passed} passed, ${j.failed} failed, ${j.skipped} skipped")
+    j.finish()
+}
+
+priv fn Jobs.case_result(mut j: Jobs, raw: str) {
+    let name = j.tests[j.index].name.clone()
+    let unit = j.tests[j.index].unit
+    let line = j.tests[j.index].line
+    let ok = false
+    let skip = false
+    if raw.starts_with("cases:") {
+        let verdict = std.json.Value.parse(raw[6..]) ?? { j.abort("Invalid test verdict."); return }
+        let status = job_string(verdict, "status")
+        let count = job_number(verdict, "ran")
+        let noun = if job_flag(verdict, "property") { "trial" } else { "case" }
+        let suffix = if count == 1 { "" } else { "s" }
+        ok = status == "pass" && count > 0
+        skip = status == "skip"
+        name.push(" · $count $noun$suffix")
+        if !ok {
+            let seed = job_string(verdict, "seed")
+            if !seed.is_empty() { name.push(" · seed $seed") }
+            name.push(" · ${job_string(verdict, "detail")}")
+            for key in ["original", "reduced"] {
+                let replay = job_string(verdict, key)
+                if !replay.is_empty() { name.push("\n  $key  $replay") }
+            }
+        }
+    } else {
+        let before = j.output.len()
+        ok = j.result(raw) && j.tests[j.index].mode == 0
+        if j.output.len() > before && !j.output.ends_with("\n") { j.output.push("\n") }
+    }
+    if ok { j.passed += 1; j.output.push("pass  $name\n") }
+    else if skip { j.skipped += 1; j.output.push("skip  $name\n") }
+    else {
+        j.failed += 1
+        j.fail_at(unit, line)
+        j.output.push("fail  $name\n")
+    }
+    j.index += 1
+    j.next_case()
+}
+
+// Map the editor's paths to compiler unit numbers. Preserve the full decimal
+// session handle across the worker boundary, even beyond JavaScript's 2^53.
+fn Jobs.resume(mut j: Jobs, action: str) {
+    if !j.paused || !j.running { return }
+    if action != "continue" && action != "over" && action != "step" && action != "out" { return }
+    let points: Vec<str> = []
+    for p in j.points {
+        for i in 0..j.paths.len() {
+            if p.path != j.paths[i] { continue }
+            points.push("{\"file\":\"src/part${i}.blood\",\"line\":${p.line}}")
+            break
+        }
+    }
+    let cmd = if j.line == 0 && points.is_empty() { "step" } else { action.clone() }
+    let locations = std.text.join(points, ",")
+    let command = std.json.encode("{\"action\":\"$cmd\",\"points\":[$locations]}")
+    j.request = "{\"op\":\"resume\",\"handle\":\"${j.handle}\",\"command\":$command}"
+    j.path = ""
+    j.line = 0
+    j.paused = false
+}
+
+priv fn Jobs.pause(mut j: Jobs, raw: str) {
+    let data = raw.split_once("\n") ?? { j.abort("Incomplete pause."); return }
+    let frames = std.json.Value.parse(data.before) ?? { j.abort("Invalid call stack."); return }
+    let .List { items } = frames else { j.abort("Expected stack frames."); return }
+    if items.len() == 0 { j.abort("Empty call stack."); return }
+    if !data.after.is_empty() { j.output.push(data.after) }
+    j.output.push("\nPaused\n")
+    for index in 0..items.len() {
+        let frame = items.get(index)
+        let .Some(unit) = job_unit(job_string(frame, "file"), j.paths.len()) else {
+            j.abort("Unknown debugger source.")
+            return
+        }
+        let line = job_number(frame, "line")
+        if line == 0 { j.abort("Unknown debugger line."); return }
+        if j.path.is_empty() { j.path = j.paths[unit].clone(); j.line = line }
+        let name = job_string(frame, "name")
+        j.output.push("$name  ${j.paths[unit]}:$line\n")
+        if frame.get_view("locals") is .Some(locals) && locals is .List { items: values } {
+            for k in 0..values.len() {
+                let local = values.get(k)
+                let key = job_string(local, "name")
+                let value = job_string(local, "value")
+                j.output.push("    $key = $value\n")
+            }
+        }
+    }
+    if j.output.len() > 1_500_000 {
+        let from = j.output.len() - 1_500_000
+        while !j.output.is_char_boundary(from) { from += 1 }
+        j.output = j.output[from..].clone()
+    }
+    j.paused = true
+}
+
+fn Jobs.reply(mut j: Jobs, raw: str) {
+    if !j.running || j.paused { return }
+    j.request = ""
+    if j.action == "test" {
+        if j.discovery < j.units.len() { j.discover(raw) } else { j.case_result(raw) }
+        return
+    }
+    if j.action == "debug" {
+        if raw.starts_with("ready:") {
+            let handle = std.num.parse_u64(raw[6..]) ?? { j.abort("Invalid session handle."); return }
+            j.handle = "$handle"
+            j.paused = true
+            j.resume("continue")
+            return
+        }
+        if raw.starts_with("pause:") { j.pause(raw[6..]); return }
+    }
+    if !j.result(raw) { j.failed += 1 }
+    else if j.action != "check" {
+        if !j.output.is_empty() && !j.output.ends_with("\n") { j.output.push("\n") }
+        j.output.push("Finished.")
+    }
+    j.finish()
+}

@@ -1,0 +1,146 @@
+namespace studio
+
+@derive(std.Json)
+struct SourceFile { path: str, text: str, caret: u32 = 0 }
+
+@derive(std.Json)
+struct Snapshot {
+    active: str
+    files: Vec<SourceFile> = []
+    size: u32 = 16
+    theme: str = "dracula"
+    tabs: Vec<str> = []
+}
+
+fn safe_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 512 || name.contains("\\") || name.contains(":") { return false }
+    for ch in name.chars() { if ch < 32 || ch == 127 { return false } }
+    for part in name.split("/") { if part.is_empty() || part == "." || part == ".." { return false } }
+    true
+}
+
+fn Snapshot.valid(p: Snapshot) -> bool {
+    if p.files.is_empty() || p.files.len() > 256 { return false }
+    let bytes = 0u64
+    for i in 0..p.files.len() {
+        let f = p.files[i]
+        if !safe_name(f.path) || f.text.contains("\0") { return false }
+        for j in 0..i { if p.files[j].path == f.path { return false } }
+        bytes += f.text.len()
+        if bytes > 12_000_000 { return false }
+    }
+    true
+}
+
+fn Studio.lookup(s: Studio, path: str) -> Option<u64> {
+    for i in 0..s.files.len() { if s.files[i].path == path { return .Some(i) } }
+    .None
+}
+
+fn Studio.store(mut s: Studio) {
+    let p = Snapshot { active: s.files[s.active].path.clone(), size: s.size, theme: s.theme.clone() }
+    for b in s.files {
+        p.files.push(SourceFile { path: b.path.clone(), text: b.contents(), caret: b.meta[3] })
+    }
+    for i in s.tabs { p.tabs.push(s.files[i].path.clone()) }
+    if !p.valid() { s.note("Workspace exceeds storage limits. Export your work."); return }
+    s.fx.send("store", "bloide.blood.1", std.json.encode(p))
+}
+
+fn Studio.restore(mut s: Studio, p: Snapshot) {
+    if s.jobs.running { s.stop() }
+    for b in s.files { editor.destroy(b.handle) }
+    s.files.clear()
+    s.tabs.clear()
+    s.back.clear()
+    s.forward.clear()
+    s.pending_check = false
+    s.jobs = Jobs {}
+    s.size = std.num.max(11u32, std.num.min(p.size, 30u32))
+    s.theme = if p.theme == "midnight" { "midnight" } else { "dracula" }
+    for f in p.files {
+        let b = Buffer { path: f.path.clone() }
+        b.open(f.text.clone())
+        let pos = std.num.min(b.meta[0], f.caret)
+        b.select(pos, pos)
+        s.files.push(move b)
+    }
+    for name in p.tabs {
+        if s.lookup(name) is .Some(i) { s.tab(i) }
+    }
+    s.active = s.lookup(p.active) ?? 0u64
+    s.tab(s.active)
+    s.fx.send("theme", s.theme, "${s.size}")
+    s.clear_popup()
+    s.panel = false
+    s.dirty = false
+    s.checking = false
+    s.controls()
+    s.fx.text("health", "Ready")
+    s.fx.show("console", false)
+    s.switch_to(s.active)
+}
+
+fn Studio.add(mut s: Studio, name: str, text: str) {
+    if !safe_name(name) { s.note("Choose a relative path without empty components or .."); return }
+    if s.lookup(name) is .Some(_) { s.note("That file already exists"); return }
+    if s.files.len() >= 256 || text.len() > 6_000_000 || text.contains("\0") {
+        s.note("File is too large, binary or outside the project limit")
+        return
+    }
+    let b = Buffer { path: name.clone() }
+    b.open(text.clone())
+    s.files.push(move b)
+    s.switch_to(s.files.len() - 1)
+    s.changed()
+}
+
+fn Studio.remove_file(mut s: Studio) {
+    if s.files.len() == 1 { s.note("Keep one file in the project"); return }
+    if s.jobs.running { s.stop() }
+    let .Some(old) = try_remove(mut s.files, s.active) else { return }
+    editor.destroy(old.handle)
+    s.tabs.clear()
+    s.back.clear()
+    s.forward.clear()
+    s.jobs = Jobs {}
+    s.switch_to(std.num.min(s.active, s.files.len() - 1))
+    s.changed()
+}
+
+priv fn try_remove(mut files: Vec<Buffer>, index: u64) -> Option<Buffer> {
+    let old = files.remove(index) ?? return .None
+    .Some(move old)
+}
+
+fn Studio.archive(s: Studio) -> str {
+    let zipfile = zip.Archive.new()
+    for b in s.files {
+        zipfile.put(b.path, b.contents(), .Deflated) catch { _ => return "" }
+    }
+    std.enc.base64_str(zipfile.to_bytes(), .Standard)
+}
+
+fn unpack_project(base64: str) -> Option<Snapshot> {
+    if base64.len() > 24_000_000 { return .None }
+    let bytes = std.enc.base64_decode_vec(base64, .Standard) ?? return .None
+    let opts = zip.Options {
+        max_entries: 512, max_archive_bytes: 18_000_000, max_entry_bytes: 6_000_000,
+        max_inflated_bytes: 12_000_000, max_inflate_bytes: 6_000_000,
+    }
+    let archive = zip.Archive.from_bytes_with(bytes, opts) ?? return .None
+    let p = Snapshot { active: "src/main.blood" }
+    for f in archive.entries() {
+        if f.path.ends_with("/") { continue }
+        let raw = archive.bytes(f.path, opts) ?? return .None
+        let text = std.text.from_utf8_slice(raw) ?? return .None
+        p.files.push(SourceFile { path: f.path.clone(), text: move text })
+    }
+    if !p.valid() { return .None }
+    .Some(move p)
+}
+
+fn Buffer.contents(b: Buffer) -> str {
+    let text = b.slice(0, b.meta[0])
+    if b.crlf { text.replace("\n", "\r\n") } else { move text }
+}

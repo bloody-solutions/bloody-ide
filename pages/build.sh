@@ -15,11 +15,13 @@ else
 fi
 (
   cd browser/host
-  BLOIDE_TARGET="$stage/index.html" BLOIDE_COMPILER="$compiler" BLOIDE_INLINE=0 node build.mjs
+  BLOIDE_TARGET="$stage/classic.html" BLOIDE_COMPILER="$compiler" BLOIDE_INLINE=0 node build.mjs
 )
+# Ship one compressed compiler shared by both browser entry points.
+node wasm/package.mjs "$stage"/blood-*.wasm.gz "$stage/index.html" --pages
 # Media stays out of the editor bundle. Each castle click downloads one clip.
 python3 -B browser/host/web-tools/package.py "$stage"
-assets=(--asset "$stage/Bloide-Web.zip")
+assets=(--asset "$stage/Bloide-Web.zip" --asset "$stage/classic.html")
 for asset in "$stage/"*.wasm.gz browser/host/countess/*.mp4; do
   assets+=(--asset "$asset")
 done

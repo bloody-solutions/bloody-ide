@@ -1,0 +1,120 @@
+namespace studio
+
+priv fn source_buffer(path: str, text: str) -> Buffer {
+    let b = Buffer { path: path.clone() }
+    b.open(text.clone())
+    move b
+}
+
+priv fn dispose_sources(files: [Buffer]) {
+    for b in files { editor.destroy(b.handle) }
+}
+
+test "definition and rename use UTF-16 and skip comments and literal text" {
+    let files: Vec<Buffer> = [
+        source_buffer("one.blood", "namespace demo\n// 💚\nfn speed() -> u64 { 2 }"),
+        source_buffer("two.blood", "namespace demo\nfn calc() { speed(); speed() } // speed\n"),
+        source_buffer("other.blood", "namespace example\nfn speed() { }"),
+    ]
+    defer dispose_sources(files)
+    let list = outline(files, 0)
+    assert list.len() == 1
+    assert list[0].name == "speed"
+    assert list[0].start == 24
+    let pos = 29u32
+    let def = definition(files, 1, pos) ?? fail std.NotFound {}
+    assert def.file == 0
+    assert references(files, 1, pos).len() == 3
+    assert rename_symbol(mut files, 1, pos, "velocity").is_empty()
+    assert files[0].dirty && files[1].dirty && !files[2].dirty
+    assert files[1].slice(0, files[1].meta[0]) == "namespace demo\nfn calc() { velocity(); velocity() } // speed\n"
+    assert editor.replay(files[1].handle, false, mut files[1].meta)
+    assert files[1].slice(0, files[1].meta[0]) == files[1].saved
+}
+
+test "parameter and nested shadow keep independent identities" {
+    let files: Vec<Buffer> = [source_buffer("a.blood",
+        "fn f(x: u64) {\n    if true { let x = x + 1; x }\n    x\n}")]
+    defer dispose_sources(files)
+    assert references(files, 0, 5).len() == 3
+    assert !rename_symbol(mut files, 0, 5, "fn").is_empty()
+    assert !files[0].dirty
+    assert rename_symbol(mut files, 0, 5, "input").is_empty()
+    assert files[0].slice(0, files[0].meta[0]) == "fn f(input: u64) {\n    if true { let x = input + 1; x }\n    input\n}"
+}
+
+test "completion replaces the typed prefix and refuses name capture" {
+    let files: Vec<Buffer> = [source_buffer("a.blood", "fn leap() {}\nfn sample() { le }")]
+    defer dispose_sources(files)
+    assert word_start(files[0], 29) == 27
+    assert completions(files, 0, 29).contains("leap")
+    assert !rename_symbol(mut files, 0, 4, "sample").is_empty()
+    assert !files[0].dirty
+}
+
+test "rename follows interpolation and ignores escaped text and members" {
+    let files: Vec<Buffer> = [source_buffer("a.blood",
+        "fn f(x: u64, y: u64) {\n    \"😀 x $$x $${x} $$$$x $${other.x}\"\n}")]
+    defer dispose_sources(files)
+    assert !rename_symbol(mut files, 0, 5, "y").is_empty()
+    assert references(files, 0, 5).len() == 3
+    assert rename_symbol(mut files, 0, 5, "value").is_empty()
+    assert files[0].slice(0, files[0].meta[0]) ==
+        "fn f(value: u64, y: u64) {\n    \"😀 x $$value $${value} $$$$x $${other.x}\"\n}"
+}
+
+test "test declarations and qualified calls remain navigable" {
+    let files: Vec<Buffer> = [
+        source_buffer("a.blood", "namespace one\npub fn inc(x: u64) -> u64 { x + 1 }"),
+        source_buffer("b.blood", "namespace two\ntest \"works\" { assert one.inc(2) == 3 }"),
+    ]
+    defer dispose_sources(files)
+    let list = outline(files, 1)
+    assert list.len() == 1 && list[0].kind == "test"
+    assert references(files, 0, 22).len() == 2
+    assert rename_symbol(mut files, 0, 22, "increase").is_empty()
+    assert files[1].slice(0, files[1].meta[0]).contains("one.increase(2)")
+}
+
+test "rename refuses unresolved match patterns without editing" {
+    let files: Vec<Buffer> = [source_buffer("a.blood",
+        "fn f(x: u64) {\n    match y { .Some(x) => x, .None => x }\n}")]
+    defer dispose_sources(files)
+    assert !rename_symbol(mut files, 0, 5, "new_name").is_empty()
+    assert !files[0].dirty
+}
+
+test "outline streams past long comments and caps declarations" {
+    let text = "// fn hidden 💚\n".repeat(3000)
+    text.push("struct Point {}\nfn Point.translate() {}\n")
+    text.push("fn many() { let x = \"fn not_code()\" }\n".repeat(600))
+    let files: Vec<Buffer> = [source_buffer("a.blood", text)]
+    defer dispose_sources(files)
+    let list = outline(files, 0)
+    assert list.len() == 300
+    assert list[0].name == "Point" && list[1].name == "translate" && list[1].kind == "method"
+    assert list[299].name == "many"
+    for item in list { assert files[0].slice(item.start, item.end) == item.name }
+}
+
+test "incomplete code keeps symbol commands and edits safe" {
+    let bad: Vec<str> = [
+        "fn foo() { let mut",
+        "fn foo() { for (a, b) in [",
+        "fn foo() { let x = \"$${unfinished\" }",
+        "fn foo() { let x = \"😀",
+        "fn foo() { (a] }",
+        "fn foo() { let (",
+        "fn foo() { is .Some(x) =>",
+        "fn foo() { } }",
+    ]
+    for sample in bad {
+        let files: Vec<Buffer> = [source_buffer("a.blood", sample)]
+        defer dispose_sources(files)
+        assert outline(files, 0).len() == 1
+        let _ = references(files, 0, 3)
+        let _ = completions(files, 0, files[0].meta[0])
+        assert !rename_symbol(mut files, 0, 3, "new_name").is_empty()
+        assert !files[0].dirty
+    }
+}

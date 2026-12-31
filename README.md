@@ -13,7 +13,13 @@ BLOIDE_FETCH_WGPU=1 bash desktop/build.sh release
 .build/bloide example
 ```
 
-## How Bloide runs in the browser
+## Blood WebAssembly editor
+
+The [Blood WebAssembly build](wasm/README.md) is the default Pages entry point on this branch. It also packages as one HTML file for offline use. The application and compiler are separate, import-free Blood modules. JavaScript connects them to browser events, the DOM, files, storage and workers. Start with **Ctrl+P** for files or **Ctrl+Shift+P** for commands.
+
+Choose **Classic** on Pages to open the earlier editor and its saved workspace. Export a ZIP from Classic and open it in the Blood editor to bring your files across. Classic keeps its web previews, multiple carets, subset exporter and Countess media. The editing and media notes below describe Classic.
+
+## How Classic runs in the browser
 
 The browser loads the [blood-web interface](browser/host/blood-ui), [Blood editor](browser/host/blood-editor) and [formatter](browser/host/blood-format) as WebAssembly. The interface renders navigation, menus, editor tools, settings, diagnostics and the debugger with blood-web. Each tab has its own indexed text buffer and undo history. Use Ctrl+D to select the next occurrence, Alt+click for another caret, and Ctrl+F for search and replace. CodeMirror is no longer a dependency.
 
@@ -45,13 +51,14 @@ unzip Bloide-Pages.zip -d dist
 python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 ```
 
-Open [the local preview](http://127.0.0.1:8000/). Keep `index.html` beside its compressed compiler, `Bloide-Web.zip` and the MP4 clips. The [project workflow](../../.github/workflows/bloide-pages.yml) tests pull requests. After a merge to main, it sends the tested site to the [shared publisher](../../.github/workflows/publish-site.yml) for `site/bloide`. The main Pages workflow serves that branch at `/bloide/`.
+Open [the local preview](http://127.0.0.1:8000/). Keep `index.html` and `classic.html` beside their shared compressed compiler, `Bloide-Web.zip` and the MP4 clips. The [project workflow](../../.github/workflows/bloide-pages.yml) tests pull requests. After a merge to main, it sends the tested site to the [shared publisher](../../.github/workflows/publish-site.yml) for `site/bloide`. The main Pages workflow serves that branch at `/bloide/`.
 
 ### Rebuild Blood modules
 
 The normal build uses the checked-in WebAssembly modules. To regenerate them, install Blood 0.0.26, Clang, wasm-ld and unzip, then run these commands after installing npm dependencies.
 
 ```sh
+bash wasm/build.sh release
 bash browser/host/blood-editor/build.sh
 bash browser/host/blood-format/build.sh
 bash browser/host/blood-ui/build.sh

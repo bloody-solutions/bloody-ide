@@ -1,0 +1,180 @@
+namespace studio
+
+fn esc(raw: str) -> str {
+    raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
+}
+
+priv fn colour(t: syntax.Tone) -> str {
+    match t {
+        .Keyword => "k"
+        .Type => "t"
+        .Function => "f"
+        .StringLit => "s"
+        .Number | .Constant => "n"
+        .Comment => "c"
+        .Property | .Parameter => "p"
+        .Operator => "o"
+        _ => ""
+    }
+}
+
+fn filename(path: str) -> str {
+    let slash = path.rfind("/") ?? return path.clone()
+    path[slash+1..].clone()
+}
+
+priv fn byte_at(text: str, offset: u32) -> u64 {
+    let i = 0u64
+    let pos = 0u32
+    while i < text.len() && pos < offset {
+        let n = std.text.scalar_len(text.byte(i))
+        pos += if n == 4 { 2 } else { 1 }
+        i += n
+    }
+    i
+}
+
+struct PaintedRow {
+    index: u32 = 0
+    flags: u32 = 0
+    source: str = ""
+    a: u32 = 0
+    z: u32 = 0
+    head: u32 = 0
+    before: syntax.Lexer = syntax.start("blood")
+    after: syntax.Lexer = syntax.start("blood")
+}
+
+// Tokens appear only as text. Avoid allocating escaped strings for common identifiers.
+priv fn append_token(mut out: str, text: str) {
+    let start = 0u64
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c != 38 && c != 60 && c != 62 { continue }
+        out.push(text[start..i])
+        out.push(if c == 38 { "&amp;" } else if c == 60 { "&lt;" } else { "&gt;" })
+        start = i + 1
+    }
+    out.push(text[start..])
+}
+
+priv fn token_html(row: PaintedRow, spans: [syntax.Span]) -> str {
+    let html = ""
+    let text = row.source
+    let a = byte_at(text, row.a)
+    let z = byte_at(text, row.z)
+    let caret = if row.head > 0 { byte_at(text, row.head - 1) } else { text.len() + 1 }
+    for span in spans {
+        let cls = colour(span.tone)
+        let at = span.start
+        while at < span.end {
+            if at == caret { html.push("<i id='caret'></i>") }
+            let end = span.end
+            if at < a { end = std.num.min(end, a) }
+            if at < z { end = std.num.min(end, z) }
+            if at < caret { end = std.num.min(end, caret) }
+            let mark = at >= a && at < z
+            if mark { html.push("<mark>") }
+            if !cls.is_empty() { html.push("<span class='$cls'>") }
+            append_token(mut html, text[at..end])
+            if !cls.is_empty() { html.push("</span>") }
+            if mark { html.push("</mark>") }
+            at = end
+        }
+    }
+    if caret == text.len() { html.push("<i id='caret'></i>") }
+    if row.flags & 8u32 != 0 { html.push("<mark class='eol'></mark>") }
+    html
+}
+
+fn Studio.row_height(s: Studio) -> u32 { s.size + 10 }
+
+// Row cache keys are relative to the line. An insertion before an unchanged
+// line shifts its absolute offsets without changing its layout or tokens.
+fn Studio.paint(mut s: Studio) {
+    let b = s.files[s.active]
+    let h = s.row_height()
+    let count = b.meta[1]
+    let first = std.num.min(b.top + 1, count)
+    let last = std.num.min(first + s.rows + 1, count)
+    let rows = (last - first + 1).to_u64()
+    let a = std.num.min(b.meta[2], b.meta[3])
+    let z = std.num.max(b.meta[2], b.meta[3])
+    let plan = Vec.filled<u32>(5 + 4 * rows, 0)
+    editor.frame(b.handle, first, last, [0u32; 7], [], [], [], mut plan.view_of_mut())
+    let active = plan[2]
+    let loc = b.line(b.meta[3], false)
+    s.fx.text("position", "Ln $active, Col ${b.meta[3] - loc[1] + 1}")
+    if s.line_count != count {
+        s.line_count = count
+        s.fx.send("height", "paper", "${count * h + 18}")
+    }
+    if s.cache.len() != rows {
+        let slots = ""
+        s.cache.clear()
+        for i in 0..rows {
+            s.cache.push(PaintedRow {})
+            slots.push("<div id='r$i'></div>")
+        }
+        s.fx.html("paper", slots)
+    }
+    let lexer = syntax.start(if b.path.ends_with(".blood") { "blood" } else { b.path })
+    if first > 1 && !s.recheck {
+        for old in s.cache {
+            if old.index == first { lexer = old.before; break }
+            if old.index + 1 == first { lexer = old.after; break }
+        }
+    }
+    let spans: Vec<syntax.Span> = []
+    let scratch: Vec<u16> = []
+    for i in 0..rows {
+        let line = first + i.to_u32()
+        let slot = (line - 1).to_u64() % rows
+        let p = 5u64 + i * 4
+        let start = plan[p]
+        let end = plan[p+1]
+        let selected = a != z && a < end && z > start
+        let left = if selected { std.num.max(start, a) - start } else { 0u32 }
+        let right = if selected { std.num.min(z, end) - start } else { 0u32 }
+        let head = if active == line { b.meta[3] - start + 1 } else { 0u32 }
+        let flags = if active == line { 1u32 } else { 0u32 }
+        if s.jobs.marked(b.path, line.to_u64()) { flags += 2 }
+        if s.jobs.path == b.path && s.jobs.line == line.to_u64() { flags += 4 }
+        if a <= end && z > end { flags += 8 }
+        let old = s.cache[slot]
+        // Plain caret movement and single-line typing can skip all unrelated rows.
+        let same = old.index == line && flags == old.flags && old.a == left && old.z == right &&
+            head == old.head && old.before == lexer
+        if same && !s.recheck && line != s.edited { lexer = old.after; continue }
+        scratch.clear()
+        for _ in start..end { scratch.push(0) }
+        let _ = editor.read(b.handle, start, mut scratch.view_of_mut())
+        let source = std.utf16.utf16_to_utf8_lossy(scratch)
+        if same && source == old.source { lexer = old.after; continue }
+        let before = lexer
+        syntax.lex_line(mut lexer, source, mut spans)
+        let row = PaintedRow { index: line, flags, source: move source, a: left, z: right, head, before, after: lexer }
+        let classes = "line"
+        if flags & 1u32 != 0 { classes.push(" active") }
+        if flags & 2u32 != 0 { classes.push(" point") }
+        if flags & 4u32 != 0 { classes.push(" issue") }
+        let top = (line-1) * h + 8
+        let content = token_html(row, spans)
+        let markup = "<div class='$classes' style='top:${top}px'><button data-act='point' data-n='$line' aria-label='Breakpoint on line $line'>$line</button><code data-row='$line'>$content</code></div>"
+        s.fx.html("r$slot", markup)
+        s.cache[slot] = move row
+    }
+    s.edited = 0
+    s.recheck = false
+}
+
+fn Studio.reveal(mut s: Studio) {
+    let i = s.active
+    let old = s.files[i].top
+    s.files[i].reveal(std.num.max(1u32, s.rows - 1), 10000000)
+    if old != s.files[i].top {
+        s.fx.send("scroll", "viewport", "${s.files[i].top * s.row_height()}")
+    }
+    s.paint()
+    s.fx.send("reveal", "caret", "")
+}

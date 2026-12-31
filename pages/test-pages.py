@@ -47,7 +47,7 @@ def serve(archive):
     prefix = "/bloide-test/"
     with ZipFile(archive) as site:
         names = set(site.namelist())
-        assert {"index.html", ".nojekyll"} <= names, names
+        assert {"index.html", "classic.html", ".nojekyll"} <= names, names
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
@@ -153,7 +153,7 @@ def exercise(browser, url):
     page.on("response", lambda r: errors.append(f"HTTP {r.status} {r.url}") if r.status >= 400 else None)
     expect.set_options(timeout=30000)
     try:
-        page.goto(url)
+        page.goto(url + "classic.html")
         expect(page.locator("#diagnostics")).to_have_text("Syntax OK")
         assert not assets, "Opening the untouched example should not fetch the compiler"
         check_example(page, native=False)
@@ -183,8 +183,23 @@ def main():
     with serve(args.archive) as url, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM") or None)
         try:
+            # Exercise the new default entry over HTTP with a nested base path.
+            page = browser.new_page()
+            try:
+                requests = []
+                page.on("request", lambda r: requests.append(r.url) if r.url.endswith(".wasm.gz") else None)
+                page.goto(url)
+                expect(page.locator("#tabs .current")).to_contain_text("main.blood")
+                expect(page.locator("a.classic")).to_have_attribute("href", "classic.html")
+                assert not requests, requests
+                page.locator("header [data-act=run]").click()
+                expect(page.locator("#output")).to_contain_text("Earth 8 min 19 s", timeout=60000)
+                assert len(requests) == 1 and requests[0].startswith(url), requests
+            finally:
+                page.close()
+            # Preserve the full suite for the previous editor.
             exercise(browser, url)
-            check_touch_icons(browser, url)
+            check_touch_icons(browser, url + "classic.html")
             for check in (
                 check_editor, check_zoom, check_navigation, check_auto, check_mismatch,
                 check_rename, check_format, check_format_scope, check_web, check_web_help, check_islands, check_generics,
@@ -194,7 +209,7 @@ def main():
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
                 try:
-                    page.goto(url)
+                    page.goto(url + "classic.html")
                     check(page)
                     assert not errors, errors
                     print(check.__module__, "passed")

@@ -1,0 +1,152 @@
+namespace studio
+
+fn shell() -> str {
+    """
+    <header>
+      <button class='brand' data-act='about'><b></b>Bloide</button>
+      <nav><button data-act='file-menu'>File</button><button data-act='edit-menu'>Edit</button><button data-act='view-menu'>View</button><button data-act='help-menu'>Help</button></nav>
+      <button class='quick' data-act='files' title='Go to file (Ctrl+P)'><i data-i=Search></i><span>Go to file…</span><kbd>Ctrl P</kbd></button>
+      <div class='tools'>
+        <button data-act='open' title='Open file'><i data-i=FolderOpen></i><span>Open</span></button>
+        <button data-act='save' title='Save locally (Ctrl+S)'><i data-i=Save></i><span>Save</span></button>
+        <button data-act='run' class='run' title='Run (Ctrl+Enter)'><i data-i=Play></i><span>Run</span></button>
+        <button data-act='check' title='Check'><i data-i=ListChecks></i><span>Check</span></button>
+        <button data-act='test' title='Test'><i data-i=FlaskConical></i><span>Test</span></button>
+        <button data-act='debug' title='Debug (F5)'><i data-i=Bug></i><span>Debug</span></button>
+      </div>
+    </header>
+    <div id='work'>
+      <section id='rail'>
+        <button data-act='toggle-side' class='selected' title='Explorer'><i data-i=Files></i></button>
+        <button data-act='find' title='Find and replace (Ctrl+F)'><i data-i=Search></i></button>
+        <button data-act='palette' title='Commands'><i data-i=Braces></i></button>
+        <button data-act='check' title='Check code'><i data-i=ShieldCheck></i></button>
+        <button data-act='toggle-panel' title='Output'><i data-i=SquareTerminal></i></button>
+        <div class='sword'></div>
+        <button data-act='help' title='Shortcuts'><i data-i=BookOpen></i></button>
+        <button data-act='view-menu' title='Settings'><i data-i=Settings></i></button>
+      </section>
+      <aside id='side'>
+        <div class='heading'>Explorer <div class='space'></div><button data-act='new' title='New file'><i data-i=FilePlus></i></button><button data-act='import' title='Open ZIP'><i data-i=FolderInput></i></button><button data-act='export' title='Download ZIP'><i data-i=Archive></i></button></div>
+        <div id='tree'></div>
+        <div class='pulse'></div>
+        <div class='heading'><i data-i=ChevronsDown></i> Outline</div>
+        <div id='outline'></div>
+      </aside>
+      <section id='centre'>
+        <div class='bar'>
+          <div id='tabs'></div>
+          <button data-act='new' title='New file'><i data-i=Plus></i></button>
+          <div class='space'></div>
+          <button data-act='back' title='Go back'><i data-i=ArrowLeft></i></button>
+          <button data-act='forward' title='Go forward'><i data-i=ArrowRight></i></button>
+          <button data-act='find' title='Find'><i data-i=Search></i></button>
+          <button data-act='palette' title='All commands'><i data-i=Ellipsis></i></button>
+        </div>
+        <div id='crumb'></div>
+        <div id='workspace'>
+          <div id='viewport'><div id='paper'></div></div>
+          <textarea id='entry' aria-label='Blood editor' spellcheck='false' autocomplete='off' autocorrect='off' autocapitalize='off' wrap='off'></textarea>
+          <div id='empty' hidden><div class='pulse'></div><button data-act='files'>Open a file</button><button data-act='new'>New file</button></div>
+          <div id='popup' class='box' hidden></div>
+        </div>
+        <section id='console' hidden>
+          <div class='heading'><i data-i=Terminal></i><strong id='title'></strong><div class='space'></div>
+            <div id='debugger' hidden><button data-act='continue'>Continue</button><button data-act='step'>Step in</button><button data-act='over'>Over</button><button data-act='out'>Out</button></div>
+            <button data-act='stop' id='stop' hidden><i data-i=Square></i>Stop</button>
+            <button data-act='toggle-panel' title='Close output'><i data-i=X></i></button>
+          </div>
+          <pre id='output'></pre>
+        </section>
+      </section>
+    </div>
+    <footer>
+      <button data-act='toggle-side' title='Toggle sidebar'><i data-i=PanelLeft></i></button>
+      <button data-act='check'><i data-i=ShieldCheck></i><span id='health'>Ready</span></button>
+      <button data-act='save'><i data-i=HardDrive></i><span id='note'>Local workspace</span></button>
+      <div class='spacer'></div>
+      <a class='classic' href='classic.html' title='Open the previous editor, its workspace and web previews'>Classic</a>
+      <button id='position' data-act='goto'></button><span>Spaces 4</span><span>UTF-8</span><span id='eol'>LF</span><button data-act='about'><b class='vial'></b> Blood</button>
+    </footer>
+    <div id='menu' class='box' hidden></div>
+    <section id='dialog' class='box' hidden>
+      <div class='heading'><span id='label'></span><div class='space'></div><button data-act='cancel' title='Close'><i data-i=X></i></button></div>
+      <form id='prompt'><input id='response' aria-labelledby='label' autocomplete='off' spellcheck='false'><button class='run' type='submit'>OK</button></form>
+      <div id='search'><input id='query' placeholder='Find' autocomplete='off'><button data-act='next'>Next</button><input id='replacement' placeholder='Replace with' autocomplete='off'><button data-act='replace'>Replace</button><button data-act='replace-all'>All</button></div>
+      <div id='options'></div>
+    </section>
+    <input id='source' data-max='6000000' type='file' hidden><input id='zip' data-max='18000000' type='file' accept='.zip' hidden>
+    """
+}
+
+fn icon(path: str) -> str {
+    if path == "package.blood" { return "<i data-i=Package></i>" }
+    if path.ends_with(".blood") { return "<b class='vial'></b>" }
+    "<i data-i=BookOpen></i>"
+}
+
+fn Studio.tree(mut s: Studio) {
+    let html = "<div class='root'><i data-i=ChevronDown></i> BLOIDE</div>"
+    let groups: Vec<str> = []
+    for f in s.files {
+        if (try f.path.rfind("/")) is .Ok(k) {
+            let path = f.path[..k].clone()
+            if !groups.contains(path) { groups.push(path.clone()) }
+        }
+    }
+    groups.push("")
+    for group in groups {
+        let nested = !group.is_empty()
+        if nested {
+            html.push("<div class='folder'><i data-i=ChevronDown></i><i data-i=FolderOpen></i>${esc(group)}</div>")
+        }
+        for i in 0..s.files.len() {
+            let b = s.files[i]
+            let name = filename(b.path)
+            if (if nested { "$group/$name" } else { name.clone() }) != b.path { continue }
+            let cls = if i == s.active && !s.tabs.is_empty() { "current" } else { "" }
+            let depth = if nested { "inside" } else { "" }
+            html.push("<button class='$depth $cls' data-act='switch' data-n='$i'>${icon(b.path)}${esc(name)}</button>")
+        }
+    }
+    s.fx.html("tree", html)
+    let tabs = ""
+    for k in 0..s.tabs.len() {
+        let i = s.tabs[k]
+        let b = s.files[i]
+        let cls = if s.active == i { "current" } else { "" }
+        let dirty = if b.dirty { " •" } else { "" }
+        tabs.push("<div class='tab $cls'><button title='${esc(b.path)}' data-act='switch' data-n='$i'>${icon(b.path)}${esc(filename(b.path))}$dirty</button><button data-act='close' data-n='$k' title='Close'><i data-i=X></i></button></div>")
+    }
+    s.fx.html("tabs", tabs)
+    s.fx.send("expose", "tabs", ".current")
+    let path = s.files[s.active].path
+    let crumb = ""
+    if !s.tabs.is_empty() { crumb.push("Bloide <i data-i=ChevronRight></i> "); crumb.push(esc(path).replace("/", " <i data-i=ChevronRight></i> ")) }
+    s.fx.html("crumb", crumb)
+    s.fx.text("eol", if s.files[s.active].crlf { "CRLF" } else { "LF" })
+    s.fx.show("empty", s.tabs.is_empty())
+    s.fx.show("viewport", !s.tabs.is_empty())
+}
+
+fn Studio.index(mut s: Studio) {
+    let html = ""
+    for symbol in outline(s.files, s.active) {
+        let n = s.files[s.active].line(symbol.start, false)[0]
+        let glyph = if symbol.kind == "fn" { "<b>ƒ</b>" } else { "<i data-i=Box></i>" }
+        html.push("<button data-act='jump' data-n='${s.active}' data-y='${symbol.start}'>$glyph${esc(symbol.name)}<small>$n</small></button>")
+    }
+    s.fx.html("outline", html)
+}
+
+fn Studio.controls(mut s: Studio) {
+    s.fx.show("debugger", s.jobs.paused)
+    s.fx.show("stop", s.jobs.running)
+}
+
+fn Studio.log(mut s: Studio, title: str, body: str) {
+    s.panel = true
+    s.fx.show("console", true)
+    s.fx.text("title", title)
+    s.fx.text("output", body)
+}

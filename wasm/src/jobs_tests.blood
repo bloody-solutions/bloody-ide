@@ -1,0 +1,96 @@
+namespace studio
+
+test "job entry and source selection use the root package and exclude fixtures" {
+    let j = Jobs {}
+    let paths = ["src/lib.blood", "tests/fixture.blood", "src/a_tests.blood", "package.blood", "src/main.blood", "workspace.blood"]
+    let units = ["namespace a\nfn helper() {}", "bad", "bad", "Package { name: \"app\", entry: \"a.start\" }", "namespace a\nfn start() {}", "Workspace {}"]
+    j.start("check", paths, units)
+    assert j.running
+    let msg = std.json.Value.parse(j.request) ?? { assert false; return }
+    assert job_number(msg, "mode") == 1
+    assert job_string(msg, "entry") == "a.start"
+    assert job_string(msg, "source") == "namespace a\nfn helper() {}\0namespace a\nfn start() {}"
+    j.reply("checked")
+    assert !j.running && j.output == "Check passed."
+    j.start("run", ["src/main.blood"], ["// fn main() {}\nnamespace a.demo\npub fn main() {}"])
+    assert j.request.contains("\"a.demo.main\"")
+    j.reply("stdout:0:Hello 🦇")
+    assert j.output == "Hello 🦇\nFinished."
+    j.start("run", ["src/main.blood"], ["fn main() {}"])
+    j.reply("stdout:4:Goodbye")
+    assert j.failed == 1
+    assert j.output == "Goodbye\nExit code 4."
+}
+
+test "job cancellation discards replies and invalid snapshots never reach the worker" {
+    let j = Jobs {}
+    j.start("debug", ["app.blood"], ["fn main() {}"])
+    j.stop()
+    j.reply("ready:5678")
+    assert !j.running && !j.paused && j.request.is_empty()
+    j.start("run", ["app.blood"], ["a\0b"])
+    assert j.failed == 1 && !j.running && j.output.contains("NUL") && j.request.is_empty()
+    j.start("run", ["tests/demo.blood"], ["test \"demo\" {}"])
+    assert !j.running && j.output.contains("No Blood source")
+}
+
+test "job diagnostics map UTF-8 byte evidence to a project location" {
+    let j = Jobs {}
+    j.start("run", ["one.blood", "two.blood"], ["", "// 🍀\nfalse"])
+    j.reply(r#"error:a.main: type_mismatch {"file":"src/part1.blood","lo":8,"hi":13,"expected":"u64","found":"bool"}"#)
+    assert j.path == "two.blood" && j.line == 2
+    assert j.output.contains("type_mismatch") && j.output.contains("Expected u64, found bool.")
+    assert !j.running
+}
+
+test "job discovery includes suites, skipped names and parameterised declarations" {
+    let j = Jobs {}
+    j.start("test", ["main.blood", "tests/extras.blood"], ["namespace a", "\n\nnamespace a\ntest \"ok\" { assert true }"])
+    assert j.request.contains("\"tests\"")
+    j.reply("[]")
+    assert j.request.contains("namespace a")
+    j.reply(r#"[{"name":"skip","ns":"a","lo":1,"skip":true},{"name":"bug","ns":"a","lo":2,"parameterised":true},{"name":"ok","ns":"a","lo":20}]"#)
+    assert j.request.contains("\"mode\":3") && j.request.contains("\"a.bug\"")
+    j.reply(r#"cases:{"ran":2,"status":"fail","property":true,"seed":"42","detail":"assertion","reduced":"bt1_test_42_0"}"#)
+    assert j.request.contains("\"a.ok\"") && j.request.contains("\"mode\":0")
+    j.reply("ok:")
+    assert !j.running && j.path == "tests/extras.blood" && j.line == 3
+    assert j.output.contains("1 passed, 1 failed, 1 skipped")
+    assert j.output.contains("2 trials") && j.output.contains("bt1_test_42_0")
+}
+
+test "job debugger preserves a u64 handle, remaps breakpoints and renders locals" {
+    let j = Jobs {}
+    j.point("math.blood", 3)
+    assert j.marked("math.blood", 3)
+    j.start("debug", ["app.blood", "math.blood"], ["fn main() {}", "fn f() {}\n\n"])
+    assert j.request.contains("\"mode\":2")
+    j.reply("ready:11569585539627679745")
+    assert j.request.contains("11569585539627679745") && j.request.contains("src/part1.blood")
+    assert j.request.contains("continue")
+    j.reply("pause:[{\"name\":\"a.f\",\"file\":\"src/part1.blood\",\"line\":3,\"locals\":[{\"name\":\"x\",\"value\":\"42\"}]}]\nhello")
+    assert j.running && j.paused && j.line == 3 && j.path == "math.blood"
+    assert j.output.contains("x = 42") && j.output.contains("hello")
+    j.point("math.blood", 3)
+    assert !j.marked("math.blood", 3)
+    j.resume("over")
+    assert !j.paused && j.request.contains("over") && !j.request.contains("part1")
+    j.reply("value:42")
+    assert !j.running && j.output.ends_with("42\nFinished.")
+    j.start("debug", ["app.blood"], ["fn main() {}"])
+    j.reply("ready:1")
+    assert j.request.contains("step")
+    j.reply("pause:[{\"file\":\"src/part9.blood\",\"line\":1}]\n")
+    assert !j.running && j.output.contains("Unknown debugger source")
+}
+
+
+test "job check reports failure even without a source range" {
+    let j = Jobs {}
+    j.start("check", ["app.blood"], ["namespace test"])
+    j.reply("gap:entry main not found")
+    assert j.line == 0 && j.failed == 1 && !j.running
+    j.start("run", ["app.blood"], ["fn main() -> f32 { 1.0f32 }"])
+    j.reply("float:32:1065353216")
+    assert j.failed == 0 && j.output.starts_with("1")
+}

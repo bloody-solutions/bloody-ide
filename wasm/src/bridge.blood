@@ -1,0 +1,54 @@
+namespace studio
+
+// The host lends the app its event bytes, then applies the returned effects.
+// A short output buffer never replays input. drain() reads the same result.
+struct Effects {
+    data: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+fn Effects.field(mut e: Effects, value: str) {
+    e.data.push_u32_le(value.len().to_u32())
+    e.data.push_str(value)
+}
+
+fn Effects.send(mut e: Effects, op: str, target: str, value: str) {
+    e.field(op)
+    e.field(target)
+    e.field(value)
+}
+
+fn Effects.html(mut e: Effects, target: str, value: str) { e.send("html", target, value) }
+fn Effects.text(mut e: Effects, target: str, value: str) { e.send("text", target, value) }
+fn Effects.show(mut e: Effects, target: str, visible: bool) { e.send("show", target, if visible { "1" } else { "" }) }
+fn Effects.focus(mut e: Effects, target: str) { e.send("focus", target, "") }
+fn Effects.later(mut e: Effects, key: str, ms: u32) { e.send("later", key, "$ms") }
+
+fn Effects.emit(mut e: Effects, mut out: [u8]) -> u32 {
+    let n = e.data.len()
+    if n <= out.len() {
+        let _ = std.slice.copy_from(mut out, e.data.view_of())
+        e.data.clear()
+    }
+    n.to_u32()
+}
+
+@export("studio_create")
+pub fn create() -> u64 { std.hot.box_new(Studio {}) }
+
+@export("studio_event")
+pub fn event(h: u64, op: [u8], arg: [u8], x: u32, y: u32, mods: u32, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Studio>(h)
+    s.fx.data.clear()
+    s.handle(std.text.from_utf8_slice(op) ?? "", std.text.from_utf8_slice(arg) ?? "", x, y, mods)
+    let n = s.fx.emit(mut out)
+    std.hot.box_put<Studio>(h, move s)
+    n
+}
+
+@export("studio_drain")
+pub fn drain(h: u64, mut out: [u8]) -> u32 {
+    let s = std.hot.box_take<Studio>(h)
+    let n = s.fx.emit(mut out)
+    std.hot.box_put<Studio>(h, move s)
+    n
+}
