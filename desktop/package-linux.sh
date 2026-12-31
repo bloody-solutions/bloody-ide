@@ -4,7 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin=${1:-"$root/.build"}
-out=${2:-"$root/.build/Bloide-Linux-Portable.tar.gz"}
+out=${2:-"$root/.build/Bloide-Linux-x86_64-v3.tar.gz"}
 cache=${BLOIDE_DEB_CACHE:-"$root/.build/debian"}
 [[ $(uname -sm) == 'Linux x86_64' && -x "$bin/bloide" && -f "$bin/libwgpu_native.so" ]] || {
     echo 'Build on Linux x86-64 with BLOIDE_FETCH_WGPU=1 bash desktop/build.sh release first.' >&2
@@ -13,7 +13,7 @@ cache=${BLOIDE_DEB_CACHE:-"$root/.build/debian"}
 mkdir -p "$cache" "$(dirname "$out")"
 tmp=$(mktemp -d "$(dirname "$out")/.bloide.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
-app=$tmp/Bloide-Portable
+app=$tmp/Bloide-v3
 lib=$app/runtime
 notices=$app/licences
 mkdir -p "$lib" "$notices" "$tmp/sysroot"
@@ -39,7 +39,9 @@ for f in "$share"/doc/*/copyright; do
     pkg=${f%/copyright}
     cp "$f" "$notices/${pkg##*/}.txt"
 done
-cp -R "$share/X11/xkb" "$lib/"
+cp -R "$share"/X11/{xkb,locale} "$lib/"
+mkdir "$lib/software"
+cp "$share/vulkan/icd.d/lvp_icd.json" "$lib/software/"
 mkdir "$lib/fonts"
 cp "$share"/fonts/truetype/dejavu/DejaVuSans{,Mono}{,-Bold}.ttf "$lib/fonts/"
 cat > "$lib/fonts.conf" <<'FONTS'
@@ -59,33 +61,35 @@ queue=(bloide libwgpu_native.so ld-linux-x86-64.so.2 libvulkan.so.1 libwayland-e
        libwayland-cursor.so.0 libwayland-server.so.0
        librt.so.1 libmvec.so.1 libresolv.so.2 libnss_dns.so.2 libnss_files.so.2 libutil.so.1)
 declare -A seen
-for ((i=0; i<${#queue[@]}; i++)); do
-    name=${queue[i]}
-    [[ -z ${seen[$name]:-} ]] || continue
-    seen[$name]=1
-    [[ -f $lib/$name ]] || cp -L "$libs/$name" "$lib/"
-    while read -r dep; do queue+=("$dep"); done < <(
-        readelf -d "$lib/$name" | sed -n 's/^.*(NEEDED).*\[\([^]]*\)\].*$/\1/p'
-    )
-done
+copy_closure() {
+    local dest=$1 name dep i
+    shift
+    local -a pending=("$@")
+    for ((i=0; i<${#pending[@]}; i++)); do
+        name=${pending[i]}
+        [[ -z ${seen[$name]:-} ]] || continue
+        seen[$name]=1
+        [[ -f $dest/$name ]] || cp -L "$libs/$name" "$dest/"
+        while read -r dep; do pending+=("$dep"); done < <(
+            readelf -d "$dest/$name" | sed -n 's/^.*(NEEDED).*\[\([^]]*\)\].*$/\1/p'
+        )
+    done
+}
+copy_closure "$lib" "${queue[@]}"
+# Shared loader dependencies stay in the top-level runtime. Keep Mesa and
+# its C++ and LLVM dependencies out of the system driver's search path.
+copy_closure "$lib/software" libvulkan_lvp.so
 chmod 755 "$lib/ld-linux-x86-64.so.2" "$lib/bloide"
-cat > "$app/bloide" <<'LAUNCH'
-#!/bin/sh
-set -eu
-here=$(readlink -f -- "$0")
-dir=${here%/*}/runtime
-# Scope the search path to this process. Leave compiler jobs and the user's
-# working directory alone. Honour any driver paths already set by the desktop.
-exec "$dir/ld-linux-x86-64.so.2" --library-path '$ORIGIN'"${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}:/run/opengl-driver/lib" "$dir/bloide" "$@"
-LAUNCH
+cp "$root/desktop/linux-launcher.sh" "$app/bloide"
 chmod 755 "$app/bloide"
 (
     cd "$lib"
     env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path . --list ./bloide > ../links.tmp
+    env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path .:software --list ./software/libvulkan_lvp.so >> ../links.tmp
     if grep '=> /' ../links.tmp; then echo 'Unbundled dependency' >&2; exit 1; fi
     rm ../links.tmp
 )
-tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - Bloide-Portable |
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - Bloide-v3 |
     gzip -n > "$tmp/package.tar.gz"
 mv "$tmp/package.tar.gz" "$out"
 sha256sum "$out"

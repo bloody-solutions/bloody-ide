@@ -1,20 +1,18 @@
 # Bloide desktop
 
-Bloide opens a native Blood window. Pass a project directory or a UTF-8 file. With no argument, it opens the current directory. For the included example, run this from the extracted Linux package.
+On Linux x86-64, extract the complete archive. Open a terminal in the extracted `Bloide-v3` directory and run the launcher.
 
 ```sh
-./bloide example
+./bloide
 ```
 
-On Linux x86-64, extract the whole archive and run `./bloide` from `Bloide-Portable`. Keep the `runtime` folder next to the launcher. It includes the Wayland and X11 client libraries, font libraries, Vulkan loader and a matching glibc runtime. Your computer supplies the Wayland or X11 session and a Vulkan driver. The launcher leaves the current directory and compiler environment intact.
+This opens the bundled example in a native Blood window. Pass a project directory or a UTF-8 file to work on your own code. When launched without arguments from another directory, Bloide opens that directory. Keep the `runtime` folder next to the launcher.
 
-To check, test or run a project, put [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) and Clang on your PATH. Editing works without the compiler.
+The package includes the Wayland and X11 clients, keyboard layouts, Compose tables, fonts, a Vulkan loader and Mesa's Lavapipe software driver. A working Wayland or X11 desktop is required. Editing works without a separately installed compiler or Vulkan driver.
 
-If a minimal desktop lacks font or keyboard data, try the bundled DejaVu fonts and XKB layouts.
+On machines with a GPU, the launcher tries the system graphics driver first. If window creation returns exit code 2, it retries with the bundled CPU renderer. On systems with no visible GPU or configured driver it starts directly on the CPU. The CPU path uses more processing power. Use `./bloide --software` to skip the system driver or `./bloide --system-gpu` to disable the retry. Put these switches before the project path.
 
-```sh
-XKB_CONFIG_ROOT="$PWD/runtime/xkb" FONTCONFIG_FILE="$PWD/runtime/fonts.conf" ./bloide example
-```
+To check, test or run a project, put [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) and Clang on your PATH.
 
 ## Editing
 
@@ -58,4 +56,4 @@ The build stages the same Blood sources as the web build in an isolated workspac
 
 ### Package Linux x86-64
 
-After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-Portable.tar.gz`. Packaging requires GNU tar, gzip, sha256sum, readelf and dpkg-deb. The script verifies the Debian packages against `linux-runtime.lock` and checks library resolution with the system loader cache disabled. The lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
+After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-x86_64-v3.tar.gz`. Packaging requires GNU tar, gzip, sha256sum, readelf and dpkg-deb. The script verifies the Debian packages against `linux-runtime.lock` and checks library resolution with the system loader cache disabled. The lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
