@@ -1,0 +1,93 @@
+namespace studio
+
+// The event loop owns one job. Each frame polls without waiting, even if a
+// program has closed stdout and is still running.
+struct Runner {
+    output: str = ""
+    running: bool = false
+    child: Option<std.sys.IoChild> = .None
+    bytes: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+fn Runner.close(move r: Runner) needs { std.sys.Process } {
+    let Runner { child, .. } = move r
+    match move child { .Some(c) => c.abort(), .None => () }
+}
+
+fn Runner.stop(mut r: Runner) needs { std.sys.Process } {
+    let active = r.child.take()
+    let .Some(child) = move active else { return }
+    child.abort()
+    r.running = false
+    r.output.push("\nStopped.")
+}
+
+fn Runner.start(mut r: Runner, root: str, action: str) needs {
+    std.sys.Process, std.sys.Fs, std.sys.Env
+} {
+    if r.running { return }
+    if action != "check" && action != "run" && action != "test" {
+        r.output = "Expected check, run or test."
+        return
+    }
+    let .Some(program) = std.sys.which("blood", .BinaryOnly) else {
+        r.output = "Install Blood and put blood on your PATH."
+        return
+    }
+    let cmd = std.sys.command(program)
+    std.sys.in_dir(mut cmd, root)
+    std.sys.arg(mut cmd, action)
+    let child = std.sys.spawn_io(cmd, .{
+        stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true,
+    }) catch {
+        std.sys.IoError { kind, .. } => {
+            r.output = "Cannot start Blood. ${kind.message()}"
+            return
+        },
+    }
+    let old = std.mem.replace(mut r.child, .Some(move child))
+    match move old { .Some(c) => c.abort(), .None => () }
+    r.running = true
+    r.output = "blood $action"
+    r.bytes.clear()
+}
+
+fn Runner.poll(mut r: Runner) -> bool needs { std.sys.Process } {
+    let .Some(child) = move r.child else {
+        r.child = .None
+        return false
+    }
+    let initial = r.bytes.len()
+    let done = ""
+    // Limit both syscalls and retained bytes for a noisy command.
+    for _ in 0..8u64 {
+        let n = child.read_stdout_within(mut r.bytes, 0u64) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => break,
+            std.sys.IoError { kind, .. } => { done = "Read failed. ${kind.message()}"; break },
+        }
+        if n == 0u64 {
+            let status = child.try_wait() catch {
+                std.sys.IoError { kind, .. } => { done = "Wait failed. ${kind.message()}"; break },
+            }
+            if status is .Some(exit) {
+                done = if exit is .Code { code: 0u8 } { "Finished." } else { "Failed ($exit)." }
+            }
+            break
+        }
+    }
+    let changed = initial != r.bytes.len()
+    if changed {
+        if r.bytes.len() > 65_536u64 { r.bytes.consume(r.bytes.len() - 65_536u64) }
+        r.output = std.text.from_utf8_lossy(r.bytes.view_of())
+    }
+    if done.is_empty() {
+        r.child = .Some(move child)
+        return changed
+    }
+    child.abort()
+    r.child = .None
+    r.running = false
+    if !r.output.ends_with("\n") { r.output.push("\n") }
+    r.output.push(done)
+    true
+}

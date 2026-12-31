@@ -1,0 +1,11 @@
+Package {
+    name: "studio"
+    entry: "studio.main"
+    src: "src"
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "editor", allow_ffi: true }
+        Dep { name: "syntax" }
+        Dep { name: "ui", allow_ffi: true }
+    ]
+}

@@ -1,0 +1,81 @@
+namespace studio
+
+test "native viewport, UTF-16 navigation and edit history share the web engine" {
+    let b = Buffer { path: "note.blood" }
+    let lines = "line\n".repeat(5000)
+    b.open("🍀 note\n$lines")
+    defer editor.destroy(b.handle)
+    editor.navigate(b.handle, 1, false, false, 24, mut b.meta)
+    assert b.meta[3] == 2
+    b.command(4)
+    assert b.slice(0, 5) == " note"
+    assert editor.replay(b.handle, false, mut b.meta)
+    assert b.slice(0, 2) == "🍀"
+    assert b.find("NOTE")
+    assert b.meta[2] == 3 && b.meta[3] == 7
+    b.insert("test")
+    assert b.slice(0, 7) == "🍀 test"
+    editor.navigate(b.handle, 5, false, true, 24, mut b.meta)
+    b.reveal(24, 80)
+    assert b.top == 4978
+    b.pointer(0, 2, false)
+    assert b.line(b.meta[3], false)[0] == 4979
+}
+
+test "desktop scene handles typing, pairing, indentation and shortcuts" {
+    let b = Buffer { path: "/app/main.blood" }
+    b.open("")
+    let s = State { root: "/app" }
+    s.files.push(move b)
+    defer s.close()
+    let w = ui.Scene.new<Msg>(1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let code = ui.key("root").child("body").child("main").child("code")
+    w.input_with(mut s, .Focus { id: code }, draw, on)
+    w.input_with(mut s, .Commit { text: "fn main() " }, draw, on)
+    w.input_with(mut s, .Commit { text: "{" }, draw, on)
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.files[0].slice(0, s.files[0].meta[0]) == "fn main() {\n    \n}"
+    w.input_with(mut s, .Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert s.files[0].slice(0, s.files[0].meta[0]) == "fn main() {}"
+    w.input_with(mut s, .Key { key: .Char { ch: 's' }, mods: ui.Mods { cmd: true } }, draw, on)
+    assert s.request == "save"
+    assert !s.ask_close()
+    assert s.closing
+}
+
+test "compilation always waits for project trust" {
+    let s = State { root: "." }
+    let cmds = on(mut s, .Start("run"), ui.Cmds.new<Msg>())
+    assert s.request.is_empty() && s.pending == "run"
+    let _ = on(mut s, .Cancel, move cmds)
+    assert !s.trusted && s.request.is_empty() && s.pending.is_empty()
+    s.start("test")
+    let _ = on(mut s, .Trust, ui.Cmds.new<Msg>())
+    assert s.trusted && s.request == "test"
+}
+
+test "opening another file keeps edits, save preserves CRLF and refuses external changes" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide") { dir =>
+            let path = std.path.join(dir, "main.blood")
+            std.sys.Fs.write_atomic(path, "hello\r\n")?
+            std.sys.Fs.write_atomic(std.path.join(dir, "z.blood"), "world")?
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            assert s.files.len() == 2 && s.files[1].handle == 0
+            s.files[0].insert("// ")
+            s.switch_to(1)
+            assert s.active == 1
+            s.switch_to(0)
+            assert s.files[0].slice(0, 9) == "// hello\n"
+            assert s.save(false) && !s.changed()
+            assert std.sys.Fs.read_text(path)? == "// hello\r\n"
+            s.files[0].insert("updated ")
+            std.sys.Fs.write_atomic(path, "external")?
+            assert !s.save(false) && s.changed()
+            assert std.sys.Fs.read_text(path)? == "external"
+        }?
+    }
+}

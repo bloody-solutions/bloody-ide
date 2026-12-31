@@ -85,8 +85,8 @@ priv fn frame_rows(d: Document, first: u32, end: u32, meta: [u32],
     let a = std.num.min(d.sel.anchor, d.sel.head)
     let b = std.num.max(d.sel.anchor, d.sel.head)
     let mark = b - a >= 2u64 && b - a < 128u64
-    let clipped = a != b &&
-        (a < d.text.start(first.to_u64()-1u64) || b > d.text.end(end.to_u64()-1u64))
+    let from = d.text.start(first.to_u64()-1u64)
+    let clipped = a != b && (a < from || b > d.text.end(end.to_u64()-1u64))
     let partner = if meta[4] > 0u32 {
         d.text.row((meta[4]-1u32).to_u64()).to_u32()+1u32
     } else { 0u32 }
@@ -96,20 +96,32 @@ priv fn frame_rows(d: Document, first: u32, end: u32, meta: [u32],
     out[3] = (if mark { 1u32 } else { 0u32 }) | (if clipped { 2u32 } else { 0u32 })
     out[4] = partner
     let incremental = meta[0] == 1u32 && !mark && !clipped
+    // Consecutive rows share a page index. Seek again only when the next
+    // LF is on a different page, skipping long runs of pages without LFs.
+    let cursor = d.text.seek(first.to_u64()-1u64, true)
     for i in 0..n.to_u64() {
         let row = first + i.to_u32()
         let at = 5u64 + i * 4u64
-        let line = d.text.bounds(row.to_u64()-1u64, true)
+        let index = row.to_u64()-1u64
+        let to = d.text.size.units
+        if index < d.text.size.breaks {
+            if index - cursor.before.breaks >= d.text.pages[cursor.page].breaks.len() {
+                cursor = d.text.seek(index, true)
+            }
+            let local = index - cursor.before.breaks
+            to = cursor.before.units + d.text.pages[cursor.page].breaks[local].to_u64()
+        }
         let flags = if row == active { ACTIVE } else { 0u32 }
         if row == meta[1] { flags = flags | PAUSED }
         if incremental && row != active && row != meta[2] && row != meta[3] && row != partner &&
-            (line.2 < meta[5] || line.1 > meta[6]) {
+            (to < meta[5].to_u64() || from > meta[6].to_u64()) {
             flags = flags | REUSE
         }
-        out[at] = line.1
-        out[at + 1u64] = line.2
+        out[at] = from.to_u32()
+        out[at + 1u64] = to.to_u32()
         out[at + 2u64] = flags
         out[at + 3u64] = 0u32
+        from = to + 1u64
     }
     for p in points {
         if p >= first && p <= end {
@@ -127,8 +139,10 @@ priv fn frame_rows(d: Document, first: u32, end: u32, meta: [u32],
     for i in 0..(folds.len()/2u64) {
         let start = d.text.row(folds[i*2u64].to_u64()) + 1u64
         let stop = d.text.row(folds[i*2u64+1u64].to_u64()) + 1u64
-        for row in start..=stop {
-            if row < first.to_u64() || row > end.to_u64() { continue }
+        let lo = std.num.max(start, first.to_u64())
+        let hi = std.num.min(stop, end.to_u64())
+        if lo > hi { continue }
+        for row in lo..=hi {
             let at = 7u64 + (row-first.to_u64()) * 4u64
             out[at] = out[at] | (if row == start { FOLDED } else { HIDDEN })
         }

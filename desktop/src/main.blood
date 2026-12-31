@@ -1,0 +1,212 @@
+namespace studio
+
+enum Msg {
+    Input(ui.InputEvent, f32)
+    Open(u64)
+    Save
+    Find
+    FocusFind
+    Query(str)
+    Start(str)
+    Trust
+    Cancel
+    Close
+    Discard
+    SaveAndClose
+    HideOutput
+}
+
+fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
+    let ctrl = mods.cmd || mods.ctrl
+    let i = s.active
+    let h = s.files[i].handle
+    let direction: u32 = match key {
+        .Left => 0, .Right => 1, .Up => 2, .Down => 3,
+        .Home => 4, .End => 5, .PageUp => 6, .PageDown => 7,
+        _ => 8,
+    }
+    if direction < 8 {
+        editor.navigate(h, direction, mods.shift, ctrl || mods.opt, s.rows, mut s.files[i].meta)
+        return
+    }
+    match key {
+        .Char { ch } => {
+            if !ctrl { return }
+            match ch {
+                'a' => s.files[i].select(0, s.files[i].meta[0])
+                'c' | 'v' | 'x' => s.clip = ch
+                'z' | 'y' => {
+                    if editor.replay(h, ch == 'y' || mods.shift, mut s.files[i].meta) {
+                        s.files[i].dirty = true
+                    }
+                }
+                'f' => cmds.send(.FocusFind)
+                's' => s.request = if mods.shift { "save-all" } else { "save" }
+                'q' => cmds.send(.Close)
+                _ => {}
+            }
+        }
+        .Backspace => s.files[i].command(if ctrl || mods.opt { 6 } else { 4 })
+        .Delete => s.files[i].command(if ctrl || mods.opt { 7 } else { 5 })
+        .Enter => s.files[i].command(3)
+        .Tab => s.files[i].command(10)
+        .Space => s.files[i].insert(" ")
+        .Escape => { s.pending = ""; s.closing = false }
+        .F { n: 5 } => cmds.send(.Start(if s.running { "stop" } else { "run" }))
+        .F { n: 3 } => cmds.send(.Find)
+        _ => {}
+    }
+}
+
+fn State.input(mut s: State, move ev: ui.InputEvent, cell: f32, mut cmds: ui.Cmds<Msg>) {
+    let i = s.active
+    s.rows = std.num.max(1u32, (ev.rect.h / ROW).to_u32())
+    s.cols = std.num.max(1u32, ((std.num.max(GUTTER, ev.rect.w) - GUTTER) / cell).to_u32())
+    let was_dirty = s.files[i].dirty
+    match move ev.kind {
+        .Text { text } => s.files[i].insert(text)
+        .Key { key, .. } => s.key(key, ev.mods, mut cmds)
+        .Wheel { dy, .. } => {
+            let top = s.files[i].top
+            let last = s.files[i].meta[1] - std.num.min(s.rows, s.files[i].meta[1])
+            let delta = std.num.max(1u32, (std.f32.abs(dy) / ROW).to_u32())
+            if dy < 0.0 { top -= std.num.min(top, delta) }
+            if dy > 0.0 { top = std.num.min(top + delta, last) }
+            s.files[i].top = top
+            return
+        }
+        .Down { .. } | .Move => {
+            let row = (std.num.max(0.0f32, ev.y) / ROW).to_u32()
+            let col = (std.num.max(0.0f32, ev.x - GUTTER) / cell + 0.5).to_u32()
+            s.files[i].pointer(row, col, s.dragging || ev.mods.shift)
+            s.dragging = true
+        }
+        .Up { .. } | .Cancel | .Blur => { s.dragging = false; return }
+        _ => return
+    }
+    if was_dirty != s.files[i].dirty { s.explorer_rev += 1 }
+    s.files[i].reveal(s.rows, s.cols)
+}
+
+fn State.start(mut s: State, action: str) {
+    if action == "stop" { s.request = "stop"; return }
+    if s.running { return }
+    if !s.trusted { s.pending = action.clone(); return }
+    s.request = action.clone()
+}
+
+fn State.ask_close(mut s: State) -> bool {
+    if !s.changed() { return true }
+    s.closing = true
+    s.pending = ""
+    false
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let code = ui.key("root").child("body").child("main").child("code")
+    match move msg {
+        .Input(e, cell) => s.input(move e, cell, mut cmds)
+        .Open(i) => { s.open_index = .Some(i); cmds.focus(code) }
+        .Save => { s.request = "save"; cmds.focus(code) }
+        .Query(q) => s.query = move q
+        .FocusFind => cmds.focus(ui.key("root").child("toolbar").child("query"))
+        .Find => {
+            if s.files[s.active].find(s.query) {
+                s.files[s.active].reveal(s.rows, s.cols)
+                s.status = "Match"
+            } else { s.status = "No match" }
+            cmds.focus(code)
+        }
+        .Start(action) => s.start(action)
+        .Trust => {
+            let action = std.mem.replace(mut s.pending, "")
+            s.trusted = true
+            s.start(action)
+        }
+        .HideOutput => s.output = ""
+        .Cancel => { s.pending = ""; s.closing = false; cmds.focus(code) }
+        .Close => { if s.ask_close() { cmds.quit() } }
+        .SaveAndClose => s.request = "save-close"
+        .Discard => cmds.quit()
+    }
+    move cmds
+}
+
+fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let window = ui.Window.open(1120.0, 760.0, "Bloide", .Dark, .Standard { min_w_pt: 760.0, min_h_pt: 460.0 })
+    if !window.is_open() {
+        std.sys.Stdio.eprintln("Bloide could not open the native window. Check your display and graphics driver.")
+        return 2
+    }
+    defer window.close()
+    s.host = window.host_handle()
+    let scene = ui.Scene.new<Msg>(1120.0, 760.0)
+    let runner = Runner {}
+    defer runner.close()
+    let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
+    let first = true
+    while !scene.quit {
+        if runner.poll() {
+            s.output = runner.output.clone()
+            s.running = runner.running
+            scene.invalidate()
+        }
+        let frame = scene.step_host_with(s, mut window, draw)
+        let active = scene.wants_frame()
+        if !(frame is .Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
+            let _ = window.present(mut scene, frame, active)
+        }
+        if first {
+            first = false
+            scene.input_with(mut s, .Focus { id: ui.key("root").child("body").child("main").child("code") }, draw, on)
+        }
+        let delay = if active || s.running { 16u64 } else { 250u64 }
+        let n = window.poll_window(delay, mut events, mut scene, ui.OutlineText {})
+        for j in 0..n {
+            if events[j].kind == ui.engine.EV_QUIT {
+                if s.ask_close() { return 0 }
+                scene.invalidate()
+                continue
+            }
+            if !window.route_event_with(events[j], mut scene, mut s, draw, on) { return 0 }
+            if s.open_index is .Some(i) {
+                s.switch_to(i)
+                s.open_index = .None
+                scene.invalidate()
+            }
+            if s.clip != 0 {
+                s.clipboard(s.clip)
+                s.explorer_rev += 1
+                s.files[s.active].reveal(s.rows, s.cols)
+                s.clip = 0
+                scene.invalidate()
+            }
+            if !s.request.is_empty() {
+                let action = std.mem.replace(mut s.request, "")
+                if action.starts_with("save") {
+                    if s.save(action != "save") && action == "save-close" { return 0 }
+                    s.closing = false
+                } else if action == "stop" || s.save(true) {
+                    if action == "stop" { runner.stop() } else { runner.start(s.root, action) }
+                    s.running = runner.running
+                    s.output = runner.output.clone()
+                }
+                scene.invalidate()
+            }
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        let input = if args.len() > 0 && !args[0].starts_with("--") { args[0].clone() } else { "." }
+        let .Some(s) = project(input) else {
+            std.sys.Stdio.eprintln("Cannot open $input. Pass a Blood project directory or a UTF-8 source file.")
+            return 1
+        }
+        defer s.close()
+        run(mut s)
+    }
+}

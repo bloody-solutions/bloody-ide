@@ -1,0 +1,27 @@
+namespace studio
+
+test "runner refuses actions outside the command palette" {
+    provide { std.sys.Host } {
+        let r = Runner {}
+        defer r.close()
+        r.start(".", "run -- anything")
+        assert !r.running
+        assert r.output.contains("Expected")
+        assert !r.poll()
+        r.stop()
+        assert !r.poll()
+    }
+}
+
+test "runner can stop a compiler process immediately" {
+    provide { std.sys.Host } {
+        let r = Runner {}
+        defer r.close()
+        r.start(".", "check")
+        assert r.running
+        r.stop()
+        assert !r.running
+        assert r.output.ends_with("Stopped.")
+        assert !r.poll()
+    }
+}

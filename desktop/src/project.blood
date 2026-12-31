@@ -1,0 +1,111 @@
+namespace studio
+
+struct State {
+    root: str
+    files: Vec<Buffer> = []
+    active: u64 = 0
+    explorer_rev: u64 = 0
+    status: str = "Ready"
+    output: str = ""
+    query: str = ""
+    clip: u32 = 0
+    open_index: Option<u64> = .None
+    request: str = ""
+    pending: str = ""
+    trusted: bool = false
+    running: bool = false
+    closing: bool = false
+    dragging: bool = false
+    rows: u32 = 23
+    cols: u32 = 90
+    host: u64 = 0
+}
+
+fn State.close(mut s: State) {
+    for b in s.files {
+        if b.handle != 0 { editor.destroy(b.handle) }
+    }
+}
+
+fn State.changed(s: State) -> bool {
+    for b in s.files { if b.dirty { return true } }
+    false
+}
+
+fn State.save(mut s: State, all: bool) -> bool needs { std.sys.Fs } {
+    s.explorer_rev += 1
+    for i in 0..s.files.len() {
+        if !all && i != s.active { continue }
+        let error = s.files[i].save()
+        if !error.is_empty() {
+            s.status = move error
+            return false
+        }
+    }
+    s.status = "Saved"
+    true
+}
+
+fn sources(dir: str, depth: u32, mut paths: Vec<str>) needs { std.sys.Fs } {
+    if depth > 12 || paths.len() >= 2048 { return }
+    let entries = std.sys.Fs.list(dir) ?? return
+    for item in entries {
+        if paths.len() >= 2048 { break }
+        if item.name.starts_with(".") { continue }
+        if item.kind is .File && item.name.ends_with(".blood") {
+            paths.push(std.path.join(dir, item.name))
+        } else if item.kind is .Dir && item.name != "target" && item.name != "node_modules" {
+            sources(std.path.join(dir, item.name), depth + 1, mut paths)
+        }
+    }
+}
+
+fn project(input: str) -> Option<State> needs { std.sys.Fs } {
+    let path = std.sys.Fs.resolve(input) ?? return .None
+    let stat = std.sys.Fs.stat(path) ?? return .None
+    let dir = stat.kind is .Dir
+    let root = if dir { path.clone() } else { std.path.parent(path) ?? return .None }
+    let s = State { root: root.clone() }
+    let paths: Vec<str> = []
+    if dir { sources(root, 0, mut paths) } else { paths.push(path.clone()) }
+    std.slice.sort(mut paths.view_of_mut())
+    for name in paths {
+        if name == "${root}/src/main.blood" || name == "${root}/main.blood" {
+            s.active = s.files.len()
+        }
+        s.files.push(Buffer { path: name.clone() })
+    }
+    if s.files.is_empty() {
+        let b = Buffer { path: std.path.join(root, "main.blood"), fresh: true }
+        b.open("namespace hello\n\npub fn main() -> u8 {\n    0u8\n}\n")
+        s.files.push(move b)
+        s.status = "New file. Save to create main.blood"
+    }
+    if !s.files[s.active].load() { return .None }
+    .Some(move s)
+}
+
+fn State.switch_to(mut s: State, i: u64) needs { std.sys.Fs } {
+    if s.files[i].load() {
+        s.explorer_rev += 1
+        s.active = i
+        s.status = "Ready"
+    } else {
+        s.status = "Cannot open file. Check access, UTF-8 and the 32 MiB limit"
+    }
+}
+
+fn State.clipboard(mut s: State, ch: u32) needs { ui.WindowHost } {
+    if ch == 'v' {
+        if ui.engine.host_clipboard_read(s.host) is .Some(text) {
+            s.files[s.active].insert(text.replace("\r\n", "\n"))
+        }
+        return
+    }
+    let a = std.num.min(s.files[s.active].meta[2], s.files[s.active].meta[3])
+    let z = std.num.max(s.files[s.active].meta[2], s.files[s.active].meta[3])
+    if a == z { return }
+    if ui.engine.host_clipboard_write(s.host, s.files[s.active].slice(a, z)) {
+        if ch == 'x' { s.files[s.active].command(4) }
+    } else { s.status = "Clipboard unavailable" }
+}

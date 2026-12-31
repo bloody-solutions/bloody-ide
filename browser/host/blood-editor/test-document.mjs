@@ -198,6 +198,32 @@ assert.deepEqual([dirty[7],dirty[11],dirty[15],dirty[19]], [0,1,0,32]);
 picture.select(21,0);
 assert.equal(picture.frame(2,3,[0,0,0,0,0,0,0],[],[],[])[3],3);
 picture.destroy();
+
+// Include a break on a page boundary, consecutive breaks, long lines
+// without page-local breaks and a trailing empty row. Repeat after a split.
+const rows = new BloodDocument('x'.repeat(1023) + '\n\n' + 'y'.repeat(4096) + '\nz\n'.repeat(500));
+function checkFrames() {
+  const source = rows.toString();
+  const starts = [0];
+  for (let i = 0; i < source.length; i++) if (source[i] === '\n') starts.push(i+1);
+  for (const first of [1, 2, 3, 127, 500, rows.lines - 1, rows.lines]) {
+    const end = Math.min(first + 65, rows.lines);
+    const frame = rows.frame(first, end, [0,0,0,0,0,0,0], [], [],
+      [starts[1], starts[4], starts[130], starts[700]]);
+    for (let row = first; row <= end; row++) {
+      const at = 5 + 4*(row-first);
+      assert.equal(frame[at], starts[row-1]);
+      assert.equal(frame[at+1], row === rows.lines ? source.length : starts[row]-1);
+      const hidden = (row > 2 && row <= 5) || (row > 131 && row <= 701);
+      assert.equal(frame[at+2] & 24, row === 2 || row === 131 ? 8 : hidden ? 16 : 0);
+    }
+  }
+}
+checkFrames();
+rows.replace(1022, 1026, 'ab\n'.repeat(800));
+checkFrames();
+rows.destroy();
+
 const many = new BloodDocument('ab '.repeat(512),0,2);
 assert.equal(many.paint(0,many.length,[],true).length,2046);
 assert.equal(many.wasm.doc_window(5000,0,32,0,4800,true), (4772n << 32n) | 4828n);

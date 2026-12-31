@@ -2,7 +2,18 @@
 
 [Open Bloide](https://natalie-o-perret.github.io/bloide/) to write and run Blood in the browser. The example calculates how long sunlight takes to reach each planet. Delete a row in `src/catalog.blood` to see the array length diagnostic, then undo the change and run the project.
 
-## How Bloide runs
+## Desktop
+
+[Build the desktop editor](desktop/README.md) to work on local files in a native Blood window. It shares the browser's Blood document engine and syntax lexer. The native app uses the installed Blood compiler for Check, Test and Run. The browser edition includes the WebAssembly compiler, debugger and web previews.
+
+On Linux with the [desktop prerequisites](desktop/README.md#build-from-the-repository), run these from `projects/bloide`.
+
+```sh
+BLOIDE_FETCH_WGPU=1 bash desktop/build.sh release
+.build/bloide example
+```
+
+## How Bloide runs in the browser
 
 The browser loads the [blood-web interface](browser/host/blood-ui), [Blood editor](browser/host/blood-editor) and [formatter](browser/host/blood-format) as WebAssembly. The interface renders navigation, menus, editor tools, settings, diagnostics and the debugger with blood-web. Each tab has its own indexed text buffer and undo history. Use Ctrl+D to select the next occurrence, Alt+click for another caret, and Ctrl+F for search and replace. CodeMirror is no longer a dependency.
 

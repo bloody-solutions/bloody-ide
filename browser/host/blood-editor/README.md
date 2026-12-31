@@ -28,3 +28,7 @@ node benchmark.mjs "$baseline"
 ```
 
 The benchmark uses Node.js, a 960,000-code-unit document, 12,000 edits per trial, two warm-ups and nine timed trials with rotating order. It compares document operations against CodeMirror Text and EditorState with history. It verifies the final text and lookup checksums. Line reads use the current source snapshot with the Blood line index. It excludes initial construction, snapshot generation, parsing, browser input, layout and painting. The results describe these workloads only.
+
+## Compare viewport planning
+
+Save the previous `document.wasm` outside the checkout, then run `node benchmark-frames.mjs /path/to/previous.wasm document.wasm` from this directory. The script compares complete frame plans before timing 10,000 calls over 64 visible rows of a 960,000-unit document. It measures both ordinary scrolling and a fold spanning the whole document, including the JS to Wasm call and output copy. It excludes DOM layout, painting and compiler work.

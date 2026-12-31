@@ -1,0 +1,136 @@
+namespace studio
+
+// Keep just the handle, selection and viewport here. Both targets use the
+// same indexed pages, history and edit plans. Materialise text only for I/O.
+struct Buffer {
+    path: str
+    handle: u64 = 0
+    meta: [u32; 6] = [0u32; 6]
+    saved: str = ""
+    crlf: bool = false
+    fresh: bool = false
+    dirty: bool = false
+    top: u32 = 0
+    left: u32 = 0
+}
+
+fn Buffer.open(mut b: Buffer, move text: str) {
+    b.crlf = text.contains("\r\n") && !text.replace("\r\n", "").contains("\n")
+    b.saved = move text
+    let source = if b.crlf { b.saved.replace("\r\n", "\n") } else { b.saved.clone() }
+    b.handle = editor.create(std.utf16.utf8_to_utf16(source), 0, 0, mut b.meta)
+}
+
+fn Buffer.load(mut b: Buffer) -> bool needs { std.sys.Fs } {
+    if b.handle != 0 { return true }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(b.path, 32u64 * 1024 * 1024) ?? return false
+    let text = std.text.from_utf8_slice(bytes.view_of()) ?? return false
+    b.open(move text)
+    true
+}
+
+fn Buffer.slice(b: Buffer, start: u32, end: u32) -> str {
+    let chars = Vec.filled<u16>((end - start).to_u64(), 0u16)
+    let _ = editor.read(b.handle, start, mut chars.view_of_mut())
+    std.utf16.utf16_to_utf8_lossy(chars)
+}
+
+fn Buffer.save(mut b: Buffer) -> str needs { std.sys.Fs } {
+    if b.fresh {
+        let fd = std.sys.Fs.open(b.path, .CreateNew) ?? return "Cannot create ${b.path}"
+        defer std.sys.Fs.close_quiet(move fd)
+        let text = b.slice(0, b.meta[0])
+        std.sys.Fs.write_all(fd, text) catch { _ => return "Save failed for ${b.path}" }
+        b.saved = move text
+        b.dirty = false
+        b.fresh = false
+        return ""
+    }
+    if !b.dirty { return "" }
+    let current = std.sys.Fs.read_regular_bounded_nofollow(b.path, 32u64 * 1024 * 1024) ?? return "Cannot read ${b.path}"
+    let previous = std.text.from_utf8_slice(current.view_of()) ?? return "Invalid UTF-8 on disk"
+    if previous != b.saved { return "Changed on disk. Save cancelled for ${b.path}" }
+    let text = b.slice(0, b.meta[0])
+    if b.crlf { text = text.replace("\n", "\r\n") }
+    if text != previous {
+        let st = std.sys.Fs.lstat(b.path) ?? return "Cannot read file permissions"
+        let tmp = std.sys.AtomicFile.create(b.path, st.mode.to_u32() & 511u32) ?? return "Cannot start save"
+        tmp.write_all(text) catch { _ => { tmp.abort(); return "Cannot write changes" } }
+        tmp.commit() catch { _ => return "Save failed for ${b.path}" }
+    }
+    b.saved = move text
+    b.dirty = false
+    ""
+}
+
+fn Buffer.line(b: Buffer, offset: u32, by_line: bool) -> [u32; 3] {
+    let bounds = [0u32; 3]
+    let _ = editor.line(b.handle, offset, by_line, mut bounds)
+    bounds
+}
+
+fn Buffer.reveal(mut b: Buffer, rows: u32, cols: u32) {
+    let loc = b.line(b.meta[3], false)
+    let col = b.meta[3] - loc[1]
+    if loc[0] <= b.top { b.top = loc[0] - 1 }
+    if loc[0] > b.top + rows { b.top = loc[0] - rows }
+    if col < b.left { b.left = col }
+    if col >= b.left + cols { b.left = col - cols + 1 }
+}
+
+fn Buffer.select(mut b: Buffer, anchor: u32, head: u32) {
+    editor.select(b.handle, anchor, head, mut b.meta)
+}
+
+fn Buffer.change(mut b: Buffer, a: u32, z: u32, input: [u16], head: u32) {
+    if editor.replace(b.handle, a, z, input, head, head, 0, mut b.meta) { b.dirty = true }
+}
+
+fn Buffer.insert(mut b: Buffer, text: str) {
+    let a = std.num.min(b.meta[2], b.meta[3])
+    let z = std.num.max(b.meta[2], b.meta[3])
+    let units = std.utf16.utf8_to_utf16(text)
+    if units.len() == 1 && a == z {
+        let prev = [0u16]
+        let next = [0u16]
+        if a > 0 { let _ = editor.read(b.handle, a - 1, mut prev) }
+        if z < b.meta[0] { let _ = editor.read(b.handle, z, mut next) }
+        let pair = editor.pair_action(units[0].to_u32(), prev[0].to_u32(), next[0].to_u32(), false)
+        if pair < 0 { b.select(a + 1, a + 1); return }
+        if pair > 0 { b.change(a, z, [units[0], pair.to_u16()], a + 1); return }
+    }
+    b.change(a, z, units, a + units.len().to_u32())
+}
+
+fn Buffer.command(mut b: Buffer, op: u32) {
+    let a = std.num.min(b.meta[2], b.meta[3])
+    let z = std.num.max(b.meta[2], b.meta[3])
+    let plan = [0u32; 5]
+    if editor.command(b.handle, op, 4, [a, z], mut plan) != 5 { return }
+    let text = ""
+    if op == 3 { text = "\n" }
+    text.push(" ".repeat(plan[2].to_u64()))
+    if plan[3] > 0 { text.push("\n"); text.push(" ".repeat(plan[3].to_u64() - 1)) }
+    b.change(plan[0], plan[1], std.utf16.utf8_to_utf16(text), plan[4])
+}
+
+fn Buffer.find(mut b: Buffer, query: str) -> bool {
+    if query.is_empty() { return false }
+    let pattern = std.utf16.utf8_to_utf16(query)
+    let at = editor.find(b.handle, pattern, b.meta[3], false, true, false)
+    if at < 0 { at = editor.find(b.handle, pattern, 0, false, true, false) }
+    if at < 0 { return false }
+    b.select(at.to_u32(), at.to_u32() + pattern.len().to_u32())
+    true
+}
+
+fn Buffer.pointer(mut b: Buffer, row: u32, col: u32, extend: bool) {
+    let loc = b.line(std.num.min(b.meta[1] - 1, b.top + row), true)
+    let at = std.num.min(loc[1] + b.left + col, loc[2])
+    if at < loc[2] {
+        let unit = [0u16]
+        let _ = editor.read(b.handle, at, mut unit)
+        if std.utf16.is_low_surrogate(unit[0]) { at -= 1 }
+    }
+    b.select(if extend { b.meta[2] } else { at }, at)
+}
