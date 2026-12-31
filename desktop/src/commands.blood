@@ -1,0 +1,47 @@
+namespace studio
+
+struct PaletteItem {
+    menu: str
+    id: str
+    name: str
+    shortcut: str = ""
+}
+
+// Keep additional native commands in the palette only, so the order and
+// shortcuts in File, Edit, View and Help come directly from the web shell.
+fn palette_items() -> Vec<PaletteItem> {
+    let source = shared_commands()
+    source.push("\n")
+    source.push("""
+    native|newfolder|New folder|
+    native|save-all|Save all|Ctrl Shift S
+    native|close-current|Close tab|Ctrl W
+    native|search|Search project|Ctrl Shift F
+    """)
+    let items: Vec<PaletteItem> = []
+    for line in source.split("\n") {
+        let parts = line.trim().split("|")
+        if parts.len() != 4 { continue }
+        items.push(PaletteItem {
+            menu: parts[0].clone(), id: parts[1].clone(), name: parts[2].clone(), shortcut: parts[3].clone()
+        })
+    }
+    move items
+}
+
+// Keep the menu and the command palette on the same dispatch path as shortcuts.
+fn command_for(action: str) -> Msg {
+    match action {
+        "new" | "newfolder" | "open" | "import" | "rename-file" | "delete" |
+        "download" | "export" | "find" | "search" | "rename" | "palette" => .Prompt(action.clone())
+        "files" => .Prompt("file")
+        "goto" => .Prompt("go-line")
+        "run" | "check" | "test" | "debug" | "stop" => .Start(action.clone())
+        "save" => .Save
+        "refs" => .Action("references")
+        "toggle-side" => .ToggleSidebar
+        "toggle-panel" => .Panel("output")
+        "help" | "about" => .Panel(action.clone())
+        _ => .Action(action.clone())
+    }
+}

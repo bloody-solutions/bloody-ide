@@ -1,6 +1,6 @@
 # Bloide desktop
 
-On Linux x86-64, extract the complete archive. Open a terminal in the extracted `Bloide-v4` directory and run the launcher.
+On Linux x86-64, extract the complete archive. Open a terminal in the extracted `Bloide-v5` directory and run the launcher.
 
 ```sh
 ./bloide
@@ -16,21 +16,25 @@ The default launcher tries system Vulkan first when a device or configured drive
 
 A Wayland or X11 desktop is required. Wayland and X11 clients, keyboard layouts, Compose tables, fonts and Vulkan are included. For diagnostics, run `./bloide --graphics` to print the paths and attempts while opening the editor. `--system-gpu` disables the bundled fallback and `--software` forces the CPU. Put switches before the project path.
 
-To check, test or run a project, put [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) and Clang on your PATH.
+The Linux archive includes the Blood compiler. Run, Check, Test and Debug work offline.
 
 ## Editing
 
-The packaged Linux app shares the WASM editor's OpenMono typefaces, blackletter headings, pixel art and icons. Use **View** to show or hide the castle and sidebar. The bottom bar also identifies the renderer. Select its name to see the full device details.
+The packaged Linux app shares the WASM editor's OpenMono typefaces, blackletter headings, pixel art and icons. Use **View** to switch theme, toggle the sidebar or output, change the font size and control automatic checks. The bottom bar also identifies the renderer. Select its name to see the full device details.
 
-Choose a file in Explorer. Each file keeps its own history, selection and scroll position. Sources load on first use. Opening an empty folder starts a new `main.blood` buffer. Saving creates it on disk. Use **File** to start a new Blood file or create a folder. A file can be in the project root or an existing folder one level below it. A folder is created immediately. New files are created on the first save.
+Choose a file in Explorer. Each file keeps its own history, selection and scroll position. Sources load on first use. Opening an empty folder starts a new `main.blood` buffer. Saving creates it on disk. Use **File** to start a new Blood file or open a project. Enter a relative path under an existing project folder. Use the command palette to create folders. A folder is created immediately. New files are created on the first save.
 
 | Action | Shortcut |
 | --- | --- |
 | Save the file or all edited files | Ctrl+S or Ctrl+Shift+S |
-| Find text or find the next match | Ctrl+F or F3 |
-| Open the first matching project path | Ctrl+P, type, Enter |
+| Find and replace, next or previous match | Ctrl+F, F3 or Shift+F3 |
+| Search project | Ctrl+Shift+F |
+| Command palette | Ctrl+Shift+P |
+| Select a project path | Ctrl+P, type, arrows, Enter |
 | Go to a line | Ctrl+G, type, Enter |
-| Switch to the previous buffer | Ctrl+Tab |
+| Next or previous tab | Ctrl+Tab or Ctrl+Shift+Tab |
+| Navigate back or forward | Alt+Left or Alt+Right |
+| Close a tab | Ctrl+W |
 | Format the document | Alt+Shift+F |
 | Toggle line comments | Ctrl+/ |
 | Indent or outdent | Ctrl+] or Ctrl+[ |
@@ -38,17 +42,26 @@ Choose a file in Explorer. Each file keeps its own history, selection and scroll
 | Jump to a definition or list references | F12 or Shift+F12 |
 | Rename a symbol | F2, type, Enter |
 | Undo or redo | Ctrl+Z or Ctrl+Shift+Z |
-| Run or stop | F5 |
+| Run, check or test | Ctrl+Enter, Ctrl+Shift+B or Ctrl+Shift+T |
+| Debug, continue or stop | F5 to start or continue, Shift+F5 to stop |
+| Toggle a breakpoint | Click the line number or press F9 |
+| Step over, into or out | F10, F11 or Shift+F11 |
 
-Click a recent tab to go back to that buffer. Click an outline entry to jump there. The outline refreshes after a short pause in typing and is limited to 262,144 UTF-16 units. Project symbol actions scan up to 256 files and 2 MiB. Review in-memory renames before saving all files. Escape returns focus to the code.
+Click a tab to switch files. Drag a tab past its neighbour to reorder it. Scroll over the strip to see hidden tabs. Closing a tab keeps unsaved changes in Explorer. Closing the final tab leaves the window open.
+
+Hover over a Blood symbol for its declaration, nearby comments and source location. Press F12 at the caret or Ctrl+click a reference to visit its definition. Hover covers project symbols and selected standard library names. Click an outline entry to jump there. The outline refreshes after a short pause in typing and is limited to 262,144 UTF-16 units. Project symbol actions scan up to 256 files and 2 MiB. Review in-memory renames before saving all files. Escape returns focus to the code.
 
 Command works on macOS. Find wraps around. The editor uses Bloide's Blood engine for UTF-16 offsets, grapheme movement, indexed line lookup, indentation, pairing, search and undo. The shared syntax lexer highlights the visible slice, so a multiline token starting above the viewport can have the wrong colour. Editing uses a fixed character grid. Wide glyphs and combining characters can affect pointer and caret alignment.
 
-Save checks the previous contents before replacing a file. If another program changed it, copy your edits before reloading. Explorer lists up to 2,048 Blood files through 12 directory levels. Individual files are limited to 32 MiB.
+Save checks the previous contents before replacing a file. If another program changed it, copy your edits before reloading. Explorer lists up to 2,048 source and text files through 12 directory levels. Individual files are limited to 32 MiB.
 
-## Native commands
+## Projects and commands
 
-Open the folder containing `package.blood` or `workspace.blood` to use **Check**, **Test**, **Run** and **Debug**. The first command asks you to trust the project for this session. These actions save all edits and launch the installed compiler with your permissions. Only approve projects you trust. Output retains the last 64 KiB. Stop ends the job. **Debug** runs `blood run --dev --symbols`. Interactive stdin, the step debugger and web previews remain in the browser edition.
+**File > Open file** accepts a file or directory path. Opening a ZIP unpacks it into a new sibling folder. The download commands save copies at paths you specify. Delete moves a confirmed file to `.bloide-trash`. Reset example opens a new copy under `~/Bloide-<number>/example`. Save your edits first.
+
+The packaged desktop app runs the same Blood compiler module as the web app. It sends a snapshot of unsaved files to a separate Wasmtime worker. Runs do not save files or launch a project command on your system. The worker accepts up to 2 MiB per request or response. The compiler supports 256 source files and 1.5 million UTF-16 units. Press Stop to end the job. Interactive stdin and web previews are unavailable in this build.
+
+A development build without the bundled worker can use the installed Blood CLI. This path asks for trust before saving and running a project with your permissions. It requires Blood 0.0.26 and Clang on PATH and provides a debug build without interactive stepping.
 
 ## Build from the repository
 
@@ -69,8 +82,10 @@ bash desktop/build.sh release
 .build/bloide example --headless-render .build/bloide.png --frames 2
 ```
 
-The build stages the same Blood sources as the web build in an isolated workspace. It drops the WebAssembly export annotations in the temporary copy so Blood can call the functions directly. Both targets use the same Blood sources for document editing, syntax, formatting and symbol lookup. A small patch exposes the active Linux adapter through the staged UI host.
+The build stages the same Blood sources as the web build in an isolated workspace. It drops the WebAssembly export annotations in the temporary copy so Blood can call the functions directly. Both targets use the same Blood sources for document editing, syntax, formatting, symbol lookup, menus and compiler commands. A small patch exposes the active Linux adapter through the staged UI host.
 
 ### Package Linux x86-64
 
-After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-x86_64-v4.tar.gz`. Packaging requires GNU tar, gzip, sha256sum, readelf, dpkg-deb, Node.js 24 and Python 3 with fontTools and Brotli. Set `BLOIDE_PYTHON` to select the interpreter. Run `npm install --prefix browser/host --no-save --no-package-lock sharp@0.35.6` before packaging. This installs the browser project's dependencies and the SVG rasteriser for the packaging step. The native app uses the generated pixel art and fonts without JavaScript, Python or a browser. The script verifies the Debian packages against `linux-runtime.lock` and checks library resolution with the system loader cache disabled. The lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
+After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-x86_64-v5.tar.gz`. Packaging requires a C11 compiler, xz, GNU tar, gzip, sha256sum, readelf, dpkg-deb, Node.js 24 and Python 3 with fontTools and Brotli. Set `BLOIDE_PYTHON` to select the interpreter. Run `npm install --prefix browser/host --no-save --no-package-lock sharp@0.35.6` before packaging. This installs the browser project's dependencies and the SVG rasteriser for the packaging step. The native app uses the generated pixel art and fonts without JavaScript, Python or a browser. The script verifies the Debian packages against `linux-runtime.lock` and checks library resolution with the system loader cache disabled. The lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
+
+The packager verifies the Wasmtime 36.0.2 C API archive, compiles the sealed Pages module for baseline x86-64 and checks the resulting code digest. Set `BLOIDE_COMPILER_WASM` and `BLOIDE_WASMTIME_ARCHIVE` to reuse verified local inputs. Run `bash desktop/test-linux.sh` with Xvfb, xauth and xdotool installed to test the packaged loader, worker, software fallback and editor.

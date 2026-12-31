@@ -36,8 +36,8 @@ fn tone(t: syntax.Tone) -> u32 {
 fn draw(s: State, mut v: ui.View<Msg>) {
     let width = v.width()
     let height = v.height()
-    let cell = std.num.max(1.0f32, v.measure_text("00000000", ui.Font.sized(CODE_SIZE, s.art.mono)) / 8.0)
-    let panel = fill(mut v, PANEL)
+    let cell = std.num.max(1.0f32, v.measure_text("00000000", ui.Font.sized(s.code_size, s.art.mono)) / 8.0)
+    let panel = fill(mut v, if s.midnight { 0x111121 } else { PANEL })
     let canvas = v.style(ui.Style { clip_children: true })
     let muted = label(mut v, MUTED, 12.0, ui.FACE_SEMIBOLD)
     let normal = label(mut v, INK, 14.0, ui.FACE_SEMIBOLD)
@@ -53,100 +53,142 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     })
     let b = s.files[s.active]
     let loc = b.line(b.meta[3], false)
-    let prompt = s.closing || !s.pending.is_empty()
-    let console = !s.output.is_empty()
-    let extra = (if prompt { 48.0f32 } else { 0.0 }) + (if s.menu.is_empty() { 0.0f32 } else { 40.0 })
-    let budget = 174.0f32 + extra + (if console { 158.0 } else { 0.0 })
-    let rows = std.num.max(1u32, (std.num.max(0.0f32, height - budget) / ROW).to_u32())
-    let editor_width = width - (if s.sidebar_hidden { 55.0f32 } else { 297.0 })
+    let prompt = s.closing || s.resetting || !s.pending.is_empty()
+    let console = s.panel
+    let empty = s.arranged && s.tabs.is_empty()
+    let paper = if s.midnight { fill(mut v, 0x11111b) } else { canvas }
+    let extra = (if prompt { 48.0f32 } else { 0.0 })
+    let console_height = std.num.min(380.0f32, std.num.max(115.0f32, height * 0.30))
+    let budget = 174.0f32 + extra + (if console { console_height } else { 0.0 })
+    let rows = std.num.max(1u32, (std.num.max(0.0f32, height - budget) / s.row_height).to_u32())
+    let editor_width = width - sidebar_width(s, width)
     let cols = std.num.max(1u32, (std.num.max(0.0f32, editor_width - GUTTER) / cell).to_u32())
-    v.col("root", ui.Box { h: .Fill, style: canvas }) { mut v =>
-        toolbar(s, mut v, width)
-        if prompt {
-            v.row("confirm", ui.Box { h: .Fixed(48.0), style: tab, align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 10.0 }) { mut v =>
-                if s.closing {
-                    v.text("warn", "Save changes before closing?", normal)
-                    v.space()
-                    v.button_styled("discard", "Discard", button, .Discard)
-                    v.button_styled("save", "Save all", run, .SaveAndClose)
-                } else {
-                    v.text("warn", "Blood will save and run this project with your computer's permissions.", normal)
-                    v.space()
-                    v.button_styled("trust", "Trust and ${s.pending}", run, .Trust)
-                }
-                v.button_styled("cancel", "Cancel", button, .Cancel)
-            }
-        }
-        v.row("body", ui.Box { h: .Fill }) { mut v =>
-            sidebar(s, mut v, width, height - extra - 85.0)
-            v.col("main", ui.Box { h: .Fill, style: canvas }) { mut v =>
-                file_strip(s, mut v, editor_width)
-                v.stack("code", ui.Box { h: .Fill, style: canvas }) { mut v =>
-                    if s.scenery && !s.art.castle.is_none() && width >= 900.0 && height >= 580.0 {
-                        let size = std.num.min(452.0f32, std.num.min(height - budget, editor_width * 0.55))
-                        v.col("sky", ui.Box { h: .Fill, align: .End, justify: .End }) { mut v =>
-                            v.image("castle", ui.Size { w: size, h: size }, s.art.castle)
-                        }
+    v.stack("window", ui.Box { h: .Fill }) { mut v =>
+        v.col("root", ui.Box { h: .Fill, style: canvas }) { mut v =>
+            toolbar(s, mut v, width)
+            if prompt {
+                v.row("confirm", ui.Box { h: .Fixed(48.0), style: tab, align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 10.0 }) { mut v =>
+                    if s.resetting {
+                        v.text_box("warn", "Open a fresh example in a new Bloide folder under Home?", .Fill, .Hug, normal)
+                        v.button_styled("example", "Open example", run, .ResetExample)
+                    } else if s.closing {
+                        v.text("warn", "Save changes before closing?", normal)
+                        v.space()
+                        v.button_styled("discard", "Discard", button, .Discard)
+                        v.button_styled("save", "Save all", run, .SaveAndClose)
+                    } else {
+                        v.text("warn", "Blood will save and run this project with your computer's permissions.", normal)
+                        v.space()
+                        v.button_styled("trust", "Trust and ${s.pending}", run, .Trust)
                     }
-                    v.col("rows", ui.Box { h: .Fill }) { mut v =>
-                        v.spacer("pad", .Hug, .Fixed(8.0))
-                        code_rows(b, mut v, rows, cols, cell, s.row_cache, s.art)
-                    }
-                }
-                let mask = ui.InputMask.of(.Down).with(.Wheel).with(.Key).with(.Text).with(.Blur).with(.Up).with(.Cancel)
-                if s.dragging { mask = mask.with(.Move) }
-                v.on_input_masked(mask) { move ev => .Send(.Input(move ev, cell)) }
-                if console {
-                    v.col("output", ui.Box { h: .Fixed(158.0), pad: ui.Insets.xy(16.0, 6.0), gap: 4.0, style: panel }) { mut v =>
-                        v.row("head", ui.Box { align: .Center }) { mut v =>
-                            v.text("title", "OUTPUT", muted)
-                            v.space()
-                            v.button_styled("close", "Hide", button, .HideOutput)
-                        }
-                        v.scroll("log", ui.Box { h: .Fill }) { mut v => v.text("log", s.output, mono) }
-                    }
+                    v.button_styled("cancel", "Cancel", button, .Cancel)
                 }
             }
-        }
-        let border = fill(mut v, 0x62142c)
-        v.rect("bottom-edge", ui.Box { h: .Fixed(1.0), style: border })
-        let gothic = label(mut v, IVORY, 16.0, s.art.title)
-        let gold = label(mut v, GOLD, 15.0, s.art.title)
-        let info = label(mut v, IVORY, 11.5, s.art.mono)
-        let adapter = label(mut v, if s.renderer.starts_with("GPU") { 0x4eff99 } else { 0xff748c }, 11.5, s.art.mono)
-        v.row("status", ui.Box { h: .Fixed(29.0), style: panel, align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 11.0 }) { mut v =>
-            icon(mut v, s.art, "sidebar", "panel", 15.0)
-            v.on_click(.ToggleSidebar)
-            icon(mut v, s.art, "shield", "shield", 15.0)
-            v.text_box("status", s.status, if s.status == "Ready" { .Hug } else { .Fill }, .Hug, if s.status == "Ready" { gothic } else { info })
-            if s.status == "Ready" && width >= 960.0 {
-                icon(mut v, s.art, "disk", "drive", 15.0)
-                v.text("workspace", "Local workspace", gold)
+            v.row("body", ui.Box { h: .Fill }) { mut v =>
+                sidebar(s, mut v, width, height - extra - 85.0)
+                v.col("main", ui.Box { h: .Fill, style: canvas }) { mut v =>
+                    file_strip(s, mut v, editor_width)
+                    v.stack("code", ui.Box { h: .Fill, style: paper }) { mut v =>
+                        if empty {
+                            v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 16.0 }) { mut v =>
+                                if !s.art.heart.is_none() { v.image("heart", ui.Size { w: 72.0, h: 72.0 }, s.art.heart) }
+                                v.button_styled("files", "Go to file    Ctrl P", button, .Prompt("file"))
+                                v.button_styled("new", "New file    Ctrl N", button, .Prompt("new"))
+                            }
+                        } else {
+                            if s.scenery && !s.midnight && !s.art.castle.is_none() && width >= 900.0 && height >= 580.0 {
+                                let size = std.num.min(452.0f32, std.num.min(height - budget, editor_width * 0.55))
+                                v.col("sky", ui.Box { h: .Fill, align: .End, justify: .End }) { mut v =>
+                                    v.image("castle", ui.Size { w: size, h: size }, s.art.castle)
+                                }
+                            }
+                            v.col("rows", ui.Box { h: .Fill }) { mut v =>
+                                v.spacer("pad", .Hug, .Fixed(8.0))
+                                code_rows(b, mut v, rows, cols, cell, s.row_cache, s)
+                            }
+                            hover_view(s, mut v)
+                        }
+                    }
+                    let mask = ui.InputMask.of(.Down).with(.Wheel).with(.Key).with(.Text).with(.Blur).with(.Up).with(.Cancel)
+                    mask = mask.with(.Move).with(.Leave)
+                    v.on_input_masked(mask) { move ev =>
+                        if !s.menu.is_empty() {
+                            if ev.kind is .Key { key, .. } { .Send(.MenuKey(key)) }
+                            else if ev.kind is .Down { .Send(.Cancel) } else { .Take }
+                        } else if empty { .Pass }
+                        else if ev.kind is .Move && !s.needs_move(ev, cell) { .Take }
+                        else { .Send(.Input(move ev, cell)) }
+                    }
+                    if console {
+                        v.col("output", ui.Box { h: .Fixed(console_height), pad: ui.Insets.xy(16.0, 6.0), gap: 4.0, style: panel }) { mut v =>
+                            v.row("head", ui.Box { align: .Center }) { mut v =>
+                                v.text("title", if s.jobs.paused { "PAUSED" } else { "OUTPUT" }, muted)
+                                v.space()
+                                if s.jobs.paused {
+                                    v.button_styled("continue", "Continue", button, .Action("continue"))
+                                    v.button_styled("step", "Step in", button, .Action("step"))
+                                    v.button_styled("over", "Over", button, .Action("over"))
+                                    v.button_styled("out", "Out", button, .Action("out"))
+                                }
+                                if s.running { v.button_styled("stop", "Stop", button, .Start("stop")) }
+                                icon(mut v, s.art, "close", "close", 16.0)
+                                v.on_click(.HideOutput)
+                            }
+                            v.scroll("log", ui.Box { h: .Fill }) { mut v => v.text("log", s.output, mono) }
+                        }
+                    }
+                }
+            }
+            let border = fill(mut v, 0x62142c)
+            v.rect("bottom-edge", ui.Box { h: .Fixed(1.0), style: border })
+            let gothic = label(mut v, IVORY, 16.0, s.art.title)
+            let gold = label(mut v, GOLD, 15.0, s.art.title)
+            let info = label(mut v, IVORY, 11.5, s.art.mono)
+            let adapter = label(mut v, if s.renderer.starts_with("GPU") { 0x4eff99 } else { 0xff748c }, 11.5, s.art.mono)
+            v.row("status", ui.Box { h: .Fixed(29.0), style: panel, align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 11.0 }) { mut v =>
+                icon(mut v, s.art, "sidebar", "panel", 15.0)
+                v.on_click(.ToggleSidebar)
+                icon(mut v, s.art, "shield", "shield", 15.0)
+                v.text_box("status", s.status, if s.status == "Ready" { .Hug } else { .Fill }, .Hug, if s.status == "Ready" { gothic } else { info })
+                if s.status == "Ready" && width >= 960.0 {
+                    icon(mut v, s.art, "disk", "drive", 15.0)
+                    v.text("workspace", "Local workspace", gold)
+                    v.on_click(.Panel("project"))
+                }
+                if s.status == "Ready" { v.space() }
+                if width >= 1180.0 && s.status == "Ready" && !s.art.divider.is_none() {
+                    v.image("divider", ui.Size { w: 176.0, h: 14.0 }, s.art.divider)
+                    v.space()
+                }
+                let device = if s.renderer.starts_with("CPU · llvmpipe") { "CPU · llvmpipe" }
+                else if s.renderer.len() > 38 {
+                    let trim = std.text.floor_char_boundary(s.renderer, 36)
+                    "${s.renderer[..trim]}…"
+                } else { s.renderer.clone() }
+                if s.health != "Ready" {
+                    v.text("health", s.health, gold)
+                    v.on_click(.Action("diagnostics"))
+                }
+                v.text("renderer", device, adapter)
                 v.on_click(.Panel("project"))
+                v.text("loc", "Ln ${loc[0]}, Col ${b.meta[3] - loc[1] + 1}", info)
+                if width >= 1000.0 { v.text("spaces", "Spaces 4", info) }
+                if width > 860.0 { v.text("encoding", if b.crlf { "UTF-8   CRLF" } else { "UTF-8   LF" }, info) }
+                if !s.art.vial.is_none() { v.image("vial", ui.Size { w: 11.0, h: 15.0 }, s.art.vial) }
+                v.text("language", if b.path.ends_with(".md") { "Markdown" } else { "Blood" }, gothic)
             }
-            if s.status == "Ready" { v.space() }
-            if width >= 1180.0 && s.status == "Ready" && !s.art.divider.is_none() {
-                v.image("divider", ui.Size { w: 176.0, h: 14.0 }, s.art.divider)
-                v.space()
-            }
-            let device = if s.renderer.starts_with("CPU · llvmpipe") { "CPU · llvmpipe" }
-            else if s.renderer.len() > 38 {
-                let trim = std.text.floor_char_boundary(s.renderer, 36)
-                "${s.renderer[..trim]}…"
-            } else { s.renderer.clone() }
-            v.text("renderer", device, adapter)
-            v.on_click(.Panel("project"))
-            v.text("loc", "Ln ${loc[0]}, Col ${b.meta[3] - loc[1] + 1}", info)
-            if width >= 1000.0 { v.text("spaces", "Spaces 4", info) }
-            if width > 860.0 { v.text("encoding", if b.crlf { "UTF-8   CRLF" } else { "UTF-8   LF" }, info) }
-            if !s.art.vial.is_none() { v.image("vial", ui.Size { w: 11.0, h: 15.0 }, s.art.vial) }
-            v.text("language", if b.path.ends_with(".md") { "Markdown" } else { "Blood" }, gothic)
         }
+        menu_view(s, mut v)
+        picker_view(s, mut v)
     }
     v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Save)
     v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Prompt("find"))
     v.key(.Char { ch: 'p' }, ui.Mods { cmd: true }, .Prompt("file"))
     v.key(.Char { ch: 'g' }, ui.Mods { cmd: true }, .Prompt("go-line"))
-    v.key(.F { n: 5 }, ui.Mods {}, .Start(if s.running { "stop" } else { "run" }))
+    v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Close)
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Prompt("new"))
+    v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .Prompt("open"))
+    v.key(.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true }, .Prompt("palette"))
+    v.key(.F { n: 5 }, ui.Mods {}, .Start("debug"))
     v.key(.Escape, ui.Mods {}, .Cancel)
 }

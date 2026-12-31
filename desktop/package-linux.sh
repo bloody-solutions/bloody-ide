@@ -4,7 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin=${1:-"$root/.build"}
-out=${2:-"$root/.build/Bloide-Linux-x86_64-v4.tar.gz"}
+out=${2:-"$root/.build/Bloide-Linux-x86_64-v5.tar.gz"}
 cache=${BLOIDE_DEB_CACHE:-"$root/.build/debian"}
 [[ $(uname -sm) == 'Linux x86_64' && -x "$bin/bloide" && -f "$bin/libwgpu_native.so" ]] || {
     echo 'Build on Linux x86-64 with BLOIDE_FETCH_WGPU=1 bash desktop/build.sh release first.' >&2
@@ -13,12 +13,26 @@ cache=${BLOIDE_DEB_CACHE:-"$root/.build/debian"}
 mkdir -p "$cache" "$(dirname "$out")"
 tmp=$(mktemp -d "$(dirname "$out")/.bloide.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
-app=$tmp/Bloide-v4
+app=$tmp/Bloide-v5
 lib=$app/runtime
 notices=$app/licences
 mkdir -p "$lib" "$notices" "$tmp/sysroot"
 cp "$bin"/{bloide,libwgpu_native.so} "$lib/"
+bash "$root/desktop/compiler/build.sh" "$lib" "$notices"
 cp -R "$root/example" "$app/"
+# Keep a pristine copy separate from the editable example. Avoid embedding
+# local files, permissions or timestamps from the packaging machine.
+"${BLOIDE_PYTHON:-python3}" - "$root/example" "$lib/example.zip" <<'PY'
+from pathlib import Path
+import sys, zipfile
+root = Path(sys.argv[1])
+with zipfile.ZipFile(sys.argv[2], "x") as archive:
+    for name in ("README.md", "package.blood", "src/catalog.blood", "src/main.blood",
+                 "src/math.blood", "tests/bloide_tests.blood"):
+        entry = zipfile.ZipInfo(name)
+        entry.external_attr = 0o100644 << 16
+        archive.writestr(entry, (root / name).read_bytes(), zipfile.ZIP_DEFLATED)
+PY
 node "$root/desktop/art.mjs" "$lib"
 # Debian FreeType rejects these two webfont containers. Unpack the original
 # faces once, keeping the desktop free of font conversion dependencies.
@@ -67,7 +81,7 @@ FONTS
 # Bundle a matching private ELF loader and libc, plus the dynamically opened
 # Vulkan / Wayland libraries. Resolve every remaining DT_NEEDED from the lock.
 libs=$tmp/sysroot/usr/lib/x86_64-linux-gnu
-queue=(bloide libwgpu_native.so ld-linux-x86-64.so.2 libvulkan.so.1 libwayland-egl.so.1 libEGL.so.1
+queue=(bloide compiler-worker libwgpu_native.so ld-linux-x86-64.so.2 libvulkan.so.1 libwayland-egl.so.1 libEGL.so.1
        libwayland-cursor.so.0 libwayland-server.so.0
        librt.so.1 libmvec.so.1 libresolv.so.2 libnss_dns.so.2 libnss_files.so.2 libutil.so.1)
 declare -A seen
@@ -97,13 +111,14 @@ chmod 755 "$app/bloide"
 (
     cd "$lib"
     env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path . --list ./bloide > ../links.tmp
+    env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path . --list ./compiler-worker >> ../links.tmp
     for driver in "${drivers[@]}"; do
         env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path .:mesa --list "./mesa/libvulkan_${driver}.so" >> ../links.tmp
     done
     if grep '=> /' ../links.tmp; then echo 'Unbundled dependency' >&2; exit 1; fi
     rm ../links.tmp
 )
-tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - Bloide-v4 |
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - Bloide-v5 |
     gzip -n > "$tmp/package.tar.gz"
 mv "$tmp/package.tar.gz" "$out"
 sha256sum "$out"

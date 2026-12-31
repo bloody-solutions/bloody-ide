@@ -1,0 +1,40 @@
+--- a/linux/shell_linux.c
++++ b/linux/shell_linux.c
+@@ -841,4 +841,7 @@
+         push(s, (HostEvent){ .kind = EV_QUIT, .t_ns = ts });
+-    } else if ((sym == XKB_KEY_F11 && mods == 0u) || ((mods & (MOD_PRIMARY | MOD_SUPER)) == (MOD_PRIMARY | MOD_SUPER) && (sym == XKB_KEY_f || sym == XKB_KEY_F))) {
++    } else if ((mods & (MOD_PRIMARY | MOD_SUPER)) == (MOD_PRIMARY | MOD_SUPER) && (sym == XKB_KEY_f || sym == XKB_KEY_F)) {
+         if (!is_repeat) (void)toggle_fullscreen(s);
++    } else if (mods == (MOD_SHIFT | MOD_ALT) && (sym == XKB_KEY_f || sym == XKB_KEY_F)) {
++        // Preserve the format shortcut as a key instead of committing the letter F.
++        push(s, (HostEvent){ .kind = EV_KEY, .mods = ev_mods, .a = 'f', .t_ns = ts });
+     } else if (named != 0) {
+--- a/linux/wayland_linux.c
++++ b/linux/wayland_linux.c
+@@ -900,5 +900,8 @@
+     LinuxShell *s = d;
+-    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL) return;
+-    double dy = -wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4);
+-    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = xkb_mods(s->xkb_st), .b = clamp_fp16(dy), .t_ns = mono_ns() });
++    if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL && axis != WL_POINTER_AXIS_HORIZONTAL_SCROLL) return;
++    int32_t delta = clamp_fp16(-wl_fixed_to_double(v) * (s->axis_fine ? 1.0 : 2.4));
++    uint32_t mods = xkb_mods(s->xkb_st) | (s->axis_fine ? UI_WHEEL_PRECISE : 0u);
++    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = mods,
++        .a = axis == WL_POINTER_AXIS_HORIZONTAL_SCROLL ? delta : 0,
++        .b = axis == WL_POINTER_AXIS_VERTICAL_SCROLL ? delta : 0, .t_ns = mono_ns() });
+ }
+--- a/linux/x11_linux.c
++++ b/linux/x11_linux.c
+@@ -1574,3 +1574,3 @@
+                         bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+-                } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
++                } else if (type == XCB_BUTTON_PRESS && bp->detail >= 4 && bp->detail <= 7) {
+                     // EV_SCROLL carries no point; emit EV_MOVE first with the same timestamp so
+@@ -1583,4 +1583,6 @@
+                                                   .b = clamp_fp16(bp->event_y / es), .t_ns = ts });
++                    int32_t delta = (bp->detail == 4 || bp->detail == 6 ? 24 : -24) * 16;
+                     ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = mods,
+-                                                  .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = ts });
++                                                  .a = bp->detail >= 6 ? delta : 0,
++                                                  .b = bp->detail <= 5 ? delta : 0, .t_ns = ts });
+                 }

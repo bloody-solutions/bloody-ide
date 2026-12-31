@@ -1,0 +1,107 @@
+namespace studio
+
+fn source_path(root: str, path: str) -> str {
+    if path.starts_with(root) && path.len() > root.len() {
+        let start = if root.ends_with("/") { root.len() } else { root.len() + 1 }
+        return path[start..].clone()
+    }
+    path.clone()
+}
+
+fn State.edited(mut s: State) {
+    s.change_rev += 1
+    if s.live && s.bundled && s.files.len() <= 256 {
+        s.check_due = std.perf.now_ns() + 900_000_000
+    }
+}
+
+// Use the same source selection, test discovery and debug protocol as Pages.
+// The worker gets only an editor snapshot. No project directory or native CLI.
+fn State.snapshot(mut s: State, action: str) -> str needs { std.sys.Fs } {
+    let paths: Vec<str> = []
+    let texts: Vec<str> = []
+    let remaining = 2_097_152u64
+    for i in 0..s.files.len() {
+        let path = source_path(s.root, s.files[i].path)
+        if path != "package.blood" && !is_job_source(path, action == "test") { continue }
+        if s.files[i].handle == 0 {
+            let info = std.sys.Fs.lstat(s.files[i].path) ?? return "Cannot read $path"
+            if info.len > remaining { return "Compiler input exceeds 2 MiB." }
+            if !s.files[i].load() { return "Cannot read $path" }
+        }
+        let b = s.files[i]
+        if b.meta[0].to_u64() > remaining || paths.len() > 256 { return "Compiler input exceeds 2 MiB or 256 files." }
+        let text = b.slice(0, b.meta[0])
+        if text.len() >= remaining { return "Compiler input exceeds 2 MiB." }
+        remaining -= text.len() + 1
+        texts.push(move text)
+        paths.push(move path)
+    }
+    s.jobs.start(action, paths, texts)
+    ""
+}
+
+fn State.begin_job(mut s: State, mut tx: Transport, dir: str, action: str, background: bool) needs { std.sys.Process, std.sys.Fs } {
+    if s.jobs.running { tx.stop(); s.jobs.stop() }
+    s.background = background
+    s.check_due = 0
+    s.job_rev = s.change_rev
+    let error = s.snapshot(action)
+    if !error.is_empty() { s.jobs.output = move error; s.jobs.failed = 1 }
+    s.running = !background && s.jobs.running
+    if !background { s.panel = true; s.output = if s.running { "Starting $action..." } else { s.jobs.output.clone() } }
+    s.health = if s.jobs.running { "Checking" } else { "Check failed" }
+    if s.jobs.running { tx.launch(dir, s.jobs.request) }
+    else { s.background = false }
+}
+
+fn State.job_line(mut s: State) needs { std.sys.Fs } {
+    if s.jobs.path.is_empty() || s.jobs.line == 0 || s.job_rev != s.change_rev { return }
+    for i in 0..s.files.len() {
+        if source_path(s.root, s.files[i].path) != s.jobs.path { continue }
+        s.visit(i)
+        if s.active != i { return }
+        let line = s.files[i].line((s.jobs.line - 1).to_u32(), true)
+        s.files[i].select(line[1], line[1])
+        s.files[i].reveal(s.rows, s.cols)
+        return
+    }
+}
+
+fn State.poll_job(mut s: State, mut tx: Transport) -> bool needs { std.sys.Process, std.sys.Fs } {
+    if !s.jobs.running || s.jobs.paused { return false }
+    let .Some(reply) = tx.poll() else { return false }
+    s.jobs.reply(reply)
+    if s.jobs.running && !s.jobs.paused {
+        tx.submit(s.jobs.request)
+        return false
+    }
+    if !s.jobs.running { tx.stop() }
+    if !s.background {
+        s.running = s.jobs.running
+        s.output = s.jobs.output.clone()
+        s.panel = true
+        s.job_line()
+    }
+    if s.job_rev == s.change_rev {
+        s.health = if s.jobs.failed > 0 { "Check failed" } else if s.jobs.paused { "Paused" } else { "Ready" }
+    } else { s.health = "Ready" }
+    s.background = false
+    true
+}
+
+fn State.job_command(mut s: State, mut tx: Transport, dir: str, action: str) needs { std.sys.Process, std.sys.Fs } {
+    if action == "stop" {
+        tx.stop()
+        s.jobs.stop()
+        s.running = false
+        s.background = false
+        s.output = s.jobs.output.clone()
+        s.health = "Ready"
+    } else if action == "continue" || action == "over" || action == "step" || action == "out" {
+        if !s.jobs.paused { return }
+        s.jobs.resume(action)
+        tx.submit(s.jobs.request)
+        s.health = "Running"
+    } else { s.begin_job(mut tx, dir, action, false) }
+}

@@ -13,7 +13,7 @@ fn State.refresh_outline(mut s: State) {
 
 priv const SYMBOL_BUDGET: u64 = 2 * 1024 * 1024
 
-priv fn State.load_symbols(mut s: State) -> str needs { std.sys.Fs } {
+fn State.load_symbols(mut s: State) -> str needs { std.sys.Fs } {
     let large = "Symbol search limited to 256 files and 2 MiB"
     if s.files.len() > 256 { return large }
     let remaining = SYMBOL_BUDGET
@@ -39,53 +39,11 @@ priv fn State.load_symbols(mut s: State) -> str needs { std.sys.Fs } {
     ""
 }
 
-priv fn State.show_references(mut s: State, hits: [Symbol]) {
-    if hits.is_empty() { s.status = "No references here"; return }
-    let out = ""
-    let prefix = if s.root.ends_with("/") { s.root.clone() } else { "${s.root}/" }
-    for hit in hits {
-        if out.len() >= 32_768 { out.push("More results omitted\n"); break }
-        let b = s.files[hit.file]
-        let loc = b.line(hit.start, false)
-        let path = b.path
-        let first = if path.starts_with(prefix) { prefix.len() } else { 0u64 }
-        out.push("${path[first..]}:${loc[0]}:${hit.start - loc[1] + 1}  ${hit.name}  ${hit.kind}\n")
-    }
-    s.status = "${hits.len()} matches including the declaration"
-    s.output = move out
-}
-
-priv fn State.complete_word(mut s: State, choices: [str]) {
-    if choices.is_empty() { s.status = "No completion here"; return }
-    let i = s.active
-    let pos = s.files[i].meta[3]
-    let start = word_start(s.files[i], pos)
-    // Complete just the part shared by every candidate. A second invocation
-    // after typing another character narrows the list without guessing.
-    let first = choices[0]
-    let common = first.len()
-    for word in choices {
-        common = std.num.min(common, word.len())
-        let n = 0u64
-        while n < common && word.byte(n) == first.byte(n) { n += 1 }
-        common = n
-    }
-    if common > (pos - start).to_u64() {
-        let units = std.utf16.utf8_to_utf16(first[..common])
-        s.files[i].change(start, pos, units, start + units.len().to_u32())
-    }
-    if choices.len() == 1 { s.status = "Completed $first"; return }
-    let out = "Completions\n"
-    for word in choices { out.push("$word\n") }
-    s.output = move out
-    s.status = "${choices.len()} completions. Type more to narrow the list"
-}
-
 fn State.edit_action(mut s: State, action: str) needs { std.sys.Fs } {
     let i = s.active
     if i >= s.files.len() || s.files[i].handle == 0 { return }
     let pos = s.files[i].meta[3]
-    if action == "format" && !s.files[i].path.ends_with(".blood") {
+    if (action == "format" || action == "format-selection") && !s.files[i].path.ends_with(".blood") {
         s.status = "Format is available for Blood source files"
         return
     }
@@ -96,15 +54,16 @@ fn State.edit_action(mut s: State, action: str) needs { std.sys.Fs } {
             return
         }
         let target = s.files[i].line(line - 1, true)[1]
+        if target != pos { s.record_location(s.location()) }
         s.files[i].select(target, target)
         s.files[i].reveal(s.rows, s.cols)
         s.status = "Line $line"
         return
     }
     match action {
-        "format" => {
+        "format" | "format-selection" => {
             let previous = s.files[i].meta
-            let error = format_buffer(mut s.files[i], false)
+            let error = format_buffer(mut s.files[i], action == "format-selection")
             if !error.is_empty() { s.status = move error; return }
             if previous == s.files[i].meta { s.status = "Already formatted"; return }
             s.status = "Formatted"
@@ -137,18 +96,22 @@ fn State.edit_action(mut s: State, action: str) needs { std.sys.Fs } {
                         s.status = if local { "No definition in this file" } else { "No unambiguous definition here" }
                         return
                     }
-                    s.active = hit.file + a
+                    let file = hit.file + a
+                    if file != i || pos != hit.end { s.record_location(s.location()) }
+                    s.active = file
+                    s.remember_tab()
                     s.files[s.active].select(hit.start, hit.end)
                     s.status = "Definition of ${hit.name}"
                 }
                 "references" => {
                     let hits = references(s.files, i, pos)
-                    s.show_references(hits)
+                    s.reference_list(hits)
                     return
                 }
                 "complete" => {
                     let choices = completions(s.files[a..z], i - a, pos)
-                    s.complete_word(choices)
+                    s.suggest(move choices)
+                    return
                 }
                 _ => {
                     let why = rename_symbol(mut s.files, i, pos, s.query.trim())

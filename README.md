@@ -4,7 +4,7 @@
 
 ## Desktop
 
-[Build the desktop editor](desktop/README.md) to work on local files in a native Blood window. It shares the browser's Blood document engine and syntax lexer. The native app uses the installed Blood compiler for Check, Test and Run. The browser edition includes the WebAssembly compiler, debugger and web previews.
+[Build the desktop editor](desktop/README.md) to work on local files in a native Blood window. Desktop and WebAssembly share Blood code for editing, syntax, menus, symbols and debugger commands. The packaged Linux app runs the bundled compiler offline and checks unsaved files. Hover over symbols for documentation, drag tabs to reorder them and use F5 to debug. The bottom bar shows which GPU or CPU renderer is active.
 
 On Linux with the [desktop prerequisites](desktop/README.md#build-from-the-repository), run these from `projects/bloide`.
 

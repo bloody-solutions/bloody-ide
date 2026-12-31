@@ -1,0 +1,151 @@
+namespace studio
+
+// Exactly one frame in flight. Keep a worker alive across discovery, test
+// cases and debugger pauses. Project text only ever travels on the pipe.
+struct Transport {
+    child: Option<std.sys.IoChild> = .None
+    outgoing: std.bytes.Bytes = std.bytes.Bytes.new()
+    sent: u64 = 0
+    incoming: std.bytes.Bytes = std.bytes.Bytes.new()
+    expected: Option<u64> = .None
+    failure: str = ""
+}
+
+fn Transport.close(move t: Transport) needs { std.sys.Process } {
+    let Transport { child, .. } = move t
+    match move child { .Some(c) => c.abort(), .None => () }
+}
+
+fn Transport.stop(mut t: Transport) needs { std.sys.Process } {
+    let child = t.child.take()
+    match move child { .Some(c) => c.abort(), .None => () }
+    t.outgoing.clear()
+    t.incoming.clear()
+    t.expected = .None
+    t.sent = 0
+    t.failure = ""
+}
+
+fn Transport.launch(mut t: Transport, dir: str, request: str) needs { std.sys.Process } {
+    t.stop()
+    if !dir.starts_with("/") || dir.contains(":") || dir.contains(";") {
+        t.failure = "Invalid compiler directory."
+        return
+    }
+    let cmd = std.sys.command(std.path.join(dir, "ld-linux-x86-64.so.2"))
+    std.sys.in_dir(mut cmd, dir)
+    std.sys.arg(mut cmd, "--library-path")
+    std.sys.arg(mut cmd, dir)
+    std.sys.arg(mut cmd, std.path.join(dir, "compiler-worker"))
+    let child = std.sys.spawn_io(cmd, .{
+        stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true,
+    }) catch {
+        std.sys.IoError { kind, .. } => {
+            t.failure = "Cannot start Blood compiler. ${kind.message()}"
+            return
+        },
+    }
+    let old = std.mem.replace(mut t.child, .Some(move child))
+    match move old { .Some(c) => c.abort(), .None => () }
+    t.submit(request)
+}
+
+priv fn Transport.frame(mut t: Transport, op: u32, mode: u64, handle: u64, first: str, second: str) {
+    if first.len() + second.len() > 2_097_152 { t.failure = "Compiler input exceeds 2 MiB."; return }
+    t.outgoing.push_str("$op $mode $handle ${first.len()} ${second.len()}\n")
+    t.outgoing.push_str(first)
+    t.outgoing.push_str(second)
+}
+
+fn Transport.submit(mut t: Transport, request: str) {
+    if !t.outgoing.is_empty() { t.failure = "Compiler request already pending."; return }
+    let data = std.json.Value.parse(request) ?? { t.failure = "Invalid compiler request."; return }
+    let op = job_string(data, "op")
+    if op == "run" {
+        t.frame(1, job_number(data, "mode"), 0, job_string(data, "source"), job_string(data, "entry"))
+    } else if op == "tests" {
+        t.frame(2, 0, 0, job_string(data, "source"), "")
+    } else if op == "resume" {
+        let handle = std.num.parse_u64(job_string(data, "handle")) ?? {
+            t.failure = "Invalid debugger handle."
+            return
+        }
+        t.frame(3, 0, handle, job_string(data, "command"), "")
+    } else {
+        t.failure = "Unknown compiler request."
+    }
+}
+
+// Read the short ASCII length prefix separately. A pipe read can split the
+// prefix or any UTF-8 character, so only decode a complete payload.
+priv fn transport_reply(mut incoming: std.bytes.Bytes, mut expected: Option<u64>) -> Option<str> {
+    if expected is .None {
+        let length = 0u64
+        for i in 0..incoming.len() {
+            let b = incoming.byte(i)
+            if b == 10 && length > 0 {
+                incoming.consume(i + 1)
+                expected = .Some(length)
+                break
+            }
+            if b < 48 || b > 57 || i >= 7 {
+                return .Some("error:Invalid compiler reply length.")
+            }
+            length = length * 10 + (b - 48).to_u64()
+            if length > 2_097_152 { return .Some("error:Compiler reply exceeds 2 MiB.") }
+        }
+    }
+    let .Some(total) = expected else { return .None }
+    if incoming.len() < total { return .None }
+    if incoming.len() > total { return .Some("error:Unexpected compiler reply data.") }
+    let text = incoming.to_str() ?? return .Some("error:Invalid UTF-8 from compiler.")
+    .Some(move text)
+}
+
+fn Transport.poll(mut t: Transport) -> Option<str> needs { std.sys.Process } {
+    if !t.failure.is_empty() {
+        let reason = "error:${t.failure}"
+        t.stop()
+        return .Some(move reason)
+    }
+    if t.outgoing.is_empty() { return .None }
+    let .Some(child) = move t.child else {
+        t.child = .None
+        t.outgoing.clear()
+        return .Some("error:Compiler worker is not running.")
+    }
+    // Bound the work on a frame even for a continuously writable pipe.
+    let result: Option<str> = .None
+    for _ in 0..32u64 {
+        if t.sent < t.outgoing.len() {
+            let chunk = t.outgoing.view_range(t.sent, t.outgoing.len())
+            let n = child.write_some(chunk) catch {
+                std.sys.IoError { kind: .WouldBlock, .. } => break,
+                std.sys.IoError { kind, .. } => {
+                    result = .Some("error:Compiler write failed. ${kind.message()}")
+                    break
+                },
+            }
+            t.sent += n
+            continue
+        }
+        let count = child.read_stdout_within(mut t.incoming, 0u64) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => break,
+            std.sys.IoError { kind, .. } => {
+                result = .Some("error:Compiler read failed. ${kind.message()}")
+                break
+            },
+        }
+        if count == 0 { result = .Some("error:Compiler worker closed its output."); break }
+        result = transport_reply(mut t.incoming, mut t.expected)
+        if result is .Some { break }
+    }
+    t.child = .Some(move child)
+    if result is .Some {
+        t.outgoing.clear()
+        t.sent = 0
+        t.incoming.clear()
+        t.expected = .None
+    }
+    move result
+}

@@ -1,0 +1,300 @@
+namespace studio
+
+struct HoverInfo {
+    signature: str = ""
+    docs: str = ""
+    origin: str = ""
+}
+
+struct SymbolHover {
+    due: u64 = 0
+    file: u64 = 0
+    start: u32 = 0
+    end: u32 = 0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    width: f32 = 0.0
+    height: f32 = 0.0
+    info: HoverInfo = HoverInfo {}
+    revision: u64 = 0
+    count: u64 = 0
+    index: Vec<UnitIndex> = []
+}
+
+fn State.hide_hover(mut s: State) {
+    s.hover.due = 0
+    s.hover.end = 0
+    s.hover.info = HoverInfo {}
+}
+
+priv fn hover_identifier(b: Buffer, pos: u32) -> bool {
+    let unit = [0u16]
+    let _ = editor.read(b.handle, pos, mut unit)
+    unit[0] <= 127 && (unit[0] == 95 || std.text.is_ascii_alnum(unit[0].to_u8()))
+}
+
+// The view can consume duplicate motion before queuing a model update. Never
+// suppress selection drags or the first event leaving the previous token.
+fn State.needs_move(s: State, ev: ui.InputEvent, cell: f32) -> bool {
+    if s.dragging || !(ev.kind is .Move) { return true }
+    let previous = s.hover.end != 0
+    if s.picker.open || !s.menu.is_empty() || s.active >= s.files.len() || cell <= 0.0 ||
+        ev.x < GUTTER || ev.y < 8.0 || ev.x >= ev.rect.w || ev.y >= ev.rect.h { return previous }
+    let b = s.files[s.active]
+    let row = b.top + ((ev.y - 8.0) / s.row_height).to_u32()
+    if row >= b.meta[1] || !symbol_source(b) { return previous }
+    let bounds = b.line(row, true)
+    let pos = bounds[1] + b.left + ((ev.x - GUTTER) / cell).to_u32()
+    if pos >= bounds[2] { return previous }
+    if previous {
+        return s.hover.file != s.active || pos < s.hover.start || pos >= s.hover.end ||
+            s.hover.width != ev.rect.w || s.hover.height != ev.rect.h
+    }
+    hover_identifier(b, pos)
+}
+
+// Pointer motion touches only the visible line and a small range around the
+// pointer. No file reads, project indexing, selection or caret changes here.
+fn State.hover_at(mut s: State, row: u32, col: u32, x: f32, y: f32) {
+    if s.active >= s.files.len() || s.picker.open || !s.menu.is_empty() || s.dragging {
+        s.hide_hover()
+        return
+    }
+    let b = s.files[s.active]
+    if b.top + row >= b.meta[1] || !symbol_source(b) { s.hide_hover(); return }
+    let line = b.line(b.top + row, true)
+    let pos = line[1] + b.left + col
+    if pos >= line[2] { s.hide_hover(); return }
+    if s.hover.file == s.active && s.hover.start <= pos && pos < s.hover.end { return }
+    if !hover_identifier(b, pos) { s.hide_hover(); return }
+    let range = [0u32; 5]
+    if editor.command(b.handle, 8, 4, [pos, pos], mut range) != 5 || range[0] > pos || range[1] <= pos {
+        s.hide_hover()
+        return
+    }
+    s.hover.info = HoverInfo {}
+    s.hover.start = range[0]
+    s.hover.end = range[1]
+    s.hover.file = s.active
+    s.hover.x = x
+    s.hover.y = y
+    s.hover.due = std.perf.now_ns() + 220_000_000
+}
+
+priv fn hover_docs(b: Buffer, line: u32) -> str {
+    let docs = ""
+    let i = line
+    while i > 1 && line - i < 6 {
+        i -= 1
+        let span = b.line(i - 1, true)
+        let text = b.slice(span[1], std.num.min(span[2], span[1] + 240)).trim()
+        if text.starts_with("@") && docs.is_empty() { continue }
+        if !text.starts_with("//") { break }
+        let doc = text[if text.starts_with("///") { 3u64 } else { 2u64 }..].trim()
+        if doc.is_empty() { break }
+        docs = if docs.is_empty() { doc.clone() } else { "$doc $docs" }
+    }
+    docs
+}
+
+// Keep the same scope and UTF-16 offsets as F12. The lexer already matches
+// braces in needs/fails lists, so multi-line signatures stop at the body.
+priv fn declaration_info(b: Buffer, unit: UnitIndex, slot: u64) -> HoverInfo {
+    let binding = unit.names[slot]
+    let words = unit.words
+    let at = binding.index
+    let kind = binding.kind
+    let line = b.line(words[at].pos, false)
+    let start = line[1]
+    let end = line[2]
+    if kind == "fn" || kind == "method" {
+        let body = body_start(words, at + 1)
+        if body != 0 { end = words[body].pos }
+    } else if kind == "parameter" || kind == "type parameter" {
+        start = words[at].pos
+        let next = at + 1
+        while next + 1 < words.len() && words[next].word != "," && words[next].word != ")" &&
+                words[next].word != ">" && words[next].pos < end {
+            next = std.num.max(next, words[next].close) + 1
+        }
+        end = std.num.min(end, words[next].pos)
+    } else if kind == "struct" || kind == "enum" || kind == "trait" || kind == "service" {
+        end = words[at].pos + symbol_width(words[at].word)
+    } else if kind == "let" || kind == "for" {
+        start = words[at - 1].pos
+        let next = at + 1
+        while next < words.len() && words[next].pos < end {
+            let word = words[next].word
+            if word == ";" || word == "}" || word == "{" { end = words[next].pos; break }
+            next += 1
+        }
+    }
+    let text = b.slice(start, std.num.min(end, start + 360)).trim().replace("\n", " ")
+    while text.contains("  ") { text = text.replace("  ", " ") }
+    let name = std.path.file_name(b.path) ?? b.path.clone()
+    let docs = if kind == "parameter" || kind == "type parameter" { "" } else { hover_docs(b, line[0]) }
+    HoverInfo { signature: move text, docs: move docs, origin: "$kind   ·   $name:${line[0]}   ·   F12" }
+}
+
+priv fn builtin_info(word: str) -> HoverInfo {
+    let primitive = match word {
+        "bool" => "Boolean value, true or false."
+        "str" => "UTF-8 text. Length and slice offsets count bytes."
+        "u8" | "u16" | "u32" | "u64" => "Unsigned ${word[1..]}-bit integer."
+        "i8" | "i16" | "i32" | "i64" => "Signed ${word[1..]}-bit integer."
+        "f32" | "f64" => "${word[1..]}-bit floating-point number."
+        _ => ""
+    }
+    if !primitive.is_empty() {
+        return HoverInfo { signature: word.clone(), docs: move primitive, origin: "Blood   ·   primitive type" }
+    }
+    let signature = match word {
+        "std" => "namespace std"
+        "std.sys" => "namespace std.sys"
+        "std.sys.Stdio" => "service std.sys.Stdio"
+        "std.sys.IoError" => "struct std.sys.IoError"
+        "std.sys.Stdio.write_out" | "std.sys.Stdio.write_err_bytes" => "fn $word(bytes: [u8]) fails { std.sys.IoError }"
+        "std.sys.Stdio.read_in" => "fn $word(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError }"
+        "std.sys.Stdio.eprintln" => "fn $word(s: str)"
+        "std.num.min" | "std.num.max" => "fn $word<T: std.Ord>(move a: T, move b: T) -> T"
+        "std.f32.sqrt" => "fn $word(x: f32) -> f32"
+        "std.f64.sqrt" => "fn $word(x: f64) -> f64"
+        "std.text.ascii_lower_str" | "std.text.ascii_upper_str" => "fn $word(s: str) -> str"
+        _ => ""
+    }
+    if signature.is_empty() { return HoverInfo {} }
+    HoverInfo { signature: move signature, origin: "Blood   ·   standard library" }
+}
+
+// Follow a declared receiver type, a struct literal or a simple function's
+// declared return type. Never infer ownership from a field name alone.
+priv fn receiver_type(index: [UnitIndex], file: u64, receiver: u64) -> Option<DeclId> {
+    let owner = resolve_name(index, file, receiver)?
+    let unit = index[owner.file]
+    let at = unit.names[owner.slot].index
+    if at + 3 >= unit.words.len() { return .None }
+    let sep = unit.words[at + 1].word
+    if sep != ":" && sep != "=" { return .None }
+    let target = resolve_name(index, owner.file, at + 2)?
+    let decl = index[target.file].names[target.slot]
+    if decl.kind == "struct" { return .Some(target) }
+    if decl.kind != "fn" || sep != "=" || unit.words[at+3].word != "(" { return .None }
+    let words = index[target.file].words
+    let body = body_start(words, decl.index + 1)
+    if body < 3 || words[body - 2].word != "->" { return .None }
+    resolve_name(index, target.file, body - 1)
+}
+
+priv fn field_info(files: [Buffer], index: [UnitIndex], file: u64, at: u64) -> HoverInfo {
+    let usage = index[file].words
+    if at < 3 || usage[at-1].word != "." { return HoverInfo {} }
+    let .Some(owner) = receiver_type(index, file, at - 2) else { return HoverInfo {} }
+    let unit = index[owner.file]
+    let binding = unit.names[owner.slot]
+    if binding.kind != "struct" { return HoverInfo {} }
+    let words = unit.words
+    let body = body_start(words, binding.index + 1)
+    if body == 0 { return HoverInfo {} }
+    let limit = words[body].close
+    let i = body + 1
+    while i + 1 < limit {
+        if words[i].word == usage[at].word && words[i+1].word == ":" {
+            let b = files[owner.file]
+            let line = b.line(words[i].pos, false)
+            let next = i + 2
+            while next < limit && words[next].word != "," && words[next].pos < line[2] {
+                next = std.num.max(next, words[next].close) + 1
+            }
+            let end = std.num.min(line[2], words[next].pos)
+            let signature = b.slice(words[i].pos, end).trim()
+            let name = std.path.file_name(b.path) ?? b.path.clone()
+            return HoverInfo {
+                signature: signature.clone(), docs: hover_docs(b, line[0]),
+                origin: "${words[binding.index].word}   ·   $name:${line[0]}"
+            }
+        }
+        i = std.num.max(i, words[i].close) + 1
+    }
+    HoverInfo {}
+}
+
+priv fn hover_info(files: [Buffer], index: [UnitIndex], file: u64, pos: u32) -> HoverInfo {
+    let words = index[file].words
+    // A word in a comment or literal has no identifier token.
+    let lo = 1u64
+    let hi = words.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if words[mid].pos < pos { lo = mid + 1 } else { hi = mid }
+    }
+    if lo + 1 >= words.len() || words[lo].pos != pos || !spelling(words[lo].word) { return HoverInfo {} }
+    if resolve_name(index, file, lo) is .Some(id) {
+        return declaration_info(files[id.file], index[id.file], id.slot)
+    }
+    if lo > 2 && words[lo-1].word == "." {
+        let field = field_info(files, index, file, lo)
+        if !field.signature.is_empty() { return move field }
+    }
+    let start = lo
+    while start > 2 && words[start - 1].word == "." && spelling(words[start - 2].word) { start -= 2 }
+    let word = ""
+    for i in start..lo+1 { word.push(words[i].word) }
+    builtin_info(word)
+}
+
+fn State.resolve_hover(mut s: State) needs { std.sys.Fs } {
+    if s.hover.due == 0 { return }
+    s.hover.due = 0
+    if s.hover.file != s.active || s.active >= s.files.len() || s.picker.open || !s.menu.is_empty() {
+        s.hide_hover()
+        return
+    }
+    if s.hover.count != s.files.len() || s.hover.revision != s.change_rev {
+        s.hover.index.clear()
+        s.hover.revision = s.change_rev
+        s.hover.count = s.files.len()
+        let _ = s.load_symbols()
+    }
+    // Yield between files if the index misses its frame budget. Reuse it for
+    // later hovers until the document revision changes.
+    let deadline = std.perf.now_ns() + 3_000_000
+    while s.hover.index.len() < s.files.len() {
+        let i = s.hover.index.len()
+        let b = s.files[i]
+        if b.meta[0] > 262_144 { s.hover.index.push(UnitIndex {}) }
+        else { s.hover.index.push(read_symbols(b)) }
+        if i + 1 < s.files.len() && std.perf.now_ns() >= deadline {
+            s.hover.due = std.perf.now_ns()
+            return
+        }
+    }
+    s.hover.info = hover_info(s.files, s.hover.index, s.active, s.hover.start)
+}
+
+fn hover_view(s: State, mut v: ui.View<Msg>) {
+    let h = s.hover
+    let info = h.info
+    if info.signature.is_empty() || h.file != s.active || h.width < 120.0 || h.height < 66.0 { return }
+    let width = std.num.min(520.0f32, h.width - 12.0)
+    let doc = !info.docs.is_empty()
+    let height = std.num.min(h.height - 8.0, if doc { 122.0f32 } else { 82.0f32 })
+    let x = std.num.max(4.0f32, std.num.min(h.x - 12.0, h.width - width - 6.0))
+    let below = h.y + s.row_height
+    let y = if below + height <= h.height - 4.0 { below }
+        else { std.num.max(4.0f32, h.y - height - s.row_height) }
+    let card = v.style(ui.Style {
+        bg: .Some(rgb(0x190f19)), border: .Some(rgb(0x80213d)), border_w: 1.0,
+        radius: 5.0, clip_children: true
+    })
+    let signature = label(mut v, 0x4af5a1, 13.5, s.art.mono)
+    let details = label(mut v, INK, 12.5, s.art.mono)
+    let origin = label(mut v, MUTED, 11.5, s.art.mono)
+    v.col("hover", ui.Box { h: .Fill, pad: ui.Insets { left: x, top: y } }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.xy(12.0, 8.0), gap: 5.0, style: card }) { mut v =>
+            v.text_box("declaration", info.signature, .Fill, .Hug, signature)
+            if doc { v.text_box("docs", info.docs, .Fill, .Hug, details) }
+            v.space()
+            v.text_box("source", info.origin, .Fill, .Hug, origin)
+        }
+    }
+}

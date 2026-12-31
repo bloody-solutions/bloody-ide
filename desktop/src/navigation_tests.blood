@@ -1,0 +1,81 @@
+namespace studio
+
+priv fn tab_example() -> State {
+    let s = State { root: "/project" }
+    for path in ["main.blood", "catalog.blood", "math.blood"] {
+        let file = Buffer { path: "/project/$path" }
+        file.open("namespace demo\nfn first() {}")
+        s.tabs.push(s.files.len())
+        s.files.push(move file)
+    }
+    move s
+}
+
+test "switches keep tab order, drag reorders by file and the last close keeps unsaved text" {
+    provide { std.sys.Host } {
+        let s = tab_example()
+        defer s.close()
+        s.visit(1)
+        s.visit(0)
+        assert s.tabs[0] == 0 && s.tabs[1] == 1
+        let w = ui.Scene.new<Msg>(1280.0, 800.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        w.input_with(mut s, .Down { x: 361.0, y: 76.0 }, draw, on)
+        assert w.is_dragging() && s.drag_tab.active
+        w.input_with(mut s, .Move { x: 370.0, y: 77.0 }, draw, on)
+        assert s.tabs[0] == 0
+        w.input_with(mut s, .Move { x: 530.0, y: 77.0 }, draw, on)
+        assert s.tabs[0] == 1 && s.tabs[1] == 0 && s.tabs[2] == 2
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        assert w.wants_frame()
+        w.input_with(mut s, .Up { x: 530.0, y: 77.0 }, draw, on)
+        assert !s.drag_tab.active && s.open_index is .Some(0)
+        s.open_index = .None
+        s.files[0].insert("// draft\n")
+        s.close_tab(2)
+        s.close_tab(1)
+        s.close_tab(0)
+        assert s.tabs.is_empty() && s.arranged && s.changed()
+        assert !w.quit && s.open_index is .None
+        s.switch_to(0)
+        assert s.tabs.len() == 1 && s.files[0].slice(0, 8) == "// draft"
+    }
+}
+
+test "desktop uses the web menu commands and opens find without moving code" {
+    let s = tab_example()
+    defer s.close()
+    let w = ui.Scene.new<Msg>(1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 180.0, y: 22.0 }, draw, on)
+    w.input_with(mut s, .Up { x: 180.0, y: 22.0 }, draw, on)
+    assert s.menu == "file-menu"
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Move { x: 217.0, y: 22.0 }, draw, on)
+    assert s.menu == "edit-menu"
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 260.0, y: 168.0 }, draw, on)
+    w.input_with(mut s, .Up { x: 260.0, y: 168.0 }, draw, on)
+    assert s.menu.is_empty() && s.picker.open && s.mode == "find"
+    assert s.files[0].meta[3] == 0 && !s.changed()
+}
+
+test "compiler snapshots keep unsaved text and breakpoints follow their source file" {
+    provide { std.sys.Host } {
+        let s = tab_example()
+        defer s.close()
+        s.bundled = true
+        s.files[0].insert("// draft\n")
+        let _ = on(mut s, .Action("breakpoint"), ui.Cmds.new<Msg>())
+        assert s.jobs.marked("main.blood", 2)
+        s.visit(1)
+        assert !s.jobs.marked("catalog.blood", 2)
+        let _ = on(mut s, .Start("debug"), ui.Cmds.new<Msg>())
+        assert s.pending.is_empty() && s.request == "debug"
+        assert s.snapshot("debug").is_empty()
+        assert s.jobs.request.contains("// draft") && s.files[0].dirty
+    }
+}

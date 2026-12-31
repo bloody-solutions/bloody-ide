@@ -59,12 +59,12 @@ await vector('blade', decode(gothic.blade), 80, 392, 0.5);
 await vector('divider', decode(gothic.divider), 352, 28);
 
 const names = {
-  files: 'Files', search: 'Search', braces: 'Braces', shield: 'ShieldCheck', terminal: 'Terminal',
+  files: 'Files', search: 'Search', braces: 'Braces', shield: 'ShieldCheck', terminal: 'SquareTerminal',
   book: 'BookOpen', settings: 'Settings', open: 'FolderOpen', save: 'Save', play: 'Play',
   check: 'ListChecks', test: 'FlaskConical', debug: 'Bug', new: 'FilePlus', folder: 'Folder',
   package: 'Package', text: 'FileText', down: 'ChevronDown', right: 'ChevronRight', panel: 'PanelLeft',
   back: 'ArrowLeft', forward: 'ArrowRight', more: 'Ellipsis', plus: 'Plus', close: 'X',
-  file: 'File', newfolder: 'FolderPlus', archive: 'Archive', drive: 'HardDrive', code: 'Code',
+  file: 'File', newfolder: 'FolderInput', archive: 'Archive', drive: 'HardDrive', code: 'Code',
 };
 for (const [name, id] of Object.entries(names)) {
   const shapes = icons[id].map(([tag, props]) => {

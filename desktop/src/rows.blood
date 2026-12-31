@@ -7,6 +7,10 @@ struct RowMarks {
     line: u32 = 0
     cell: f32 = 0.0
     active: bool = false
+    point: bool = false
+    paused: bool = false
+    size: f32 = CODE_SIZE
+    midnight: bool = false
     caret: u32 = 0 // 1-based, zero means outside the visible slice
     start: u32 = 0
     end: u32 = 0
@@ -63,14 +67,14 @@ fn CodeRow.tokens(row: CodeRow, mut v: ui.View<Msg>, art: Artwork) {
         if span.tone is .Space { continue }
         let next = tone(span.tone)
         if colour != 0 && colour != next {
-            let style = label(mut v, colour, CODE_SIZE, if colour == COMMENT { art.italic } else { art.mono })
+            let style = label(mut v, colour, row.marks.size, if colour == COMMENT { art.italic } else { art.mono })
             v.text_box("$from", row.text[from..span.start], .Hug, .Fill, style)
             from = span.start
         }
         colour = next
     }
     if colour != 0 {
-        let style = label(mut v, colour, CODE_SIZE, if colour == COMMENT { art.italic } else { art.mono })
+        let style = label(mut v, colour, row.marks.size, if colour == COMMENT { art.italic } else { art.mono })
         v.text_box("$from", row.text[from..], .Hug, .Fill, style)
     }
 }
@@ -79,7 +83,10 @@ fn CodeRow.paint(row: CodeRow, mut v: ui.View<Msg>, art: Artwork) {
     let m = row.marks
     let number = label(mut v, if m.active { ROSE } else { 0x998ba3 }, 14.0, art.mono)
     let inset = std.num.max(4.0f32, 45.0 - 8.5 * row.key.len().to_f32())
-    v.spacer("indent", .Fixed(inset), .Hug)
+    if m.point || m.paused {
+        let marker = label(mut v, if m.paused { GOLD } else { ROSE }, 16.0, art.mono)
+        v.text_box("mark", if m.paused { "▶" } else { "●" }, .Fixed(inset), .Hug, marker)
+    } else { v.spacer("indent", .Fixed(inset), .Hug) }
     v.text_box("number", row.key, .Fixed(GUTTER - inset), .Hug, number)
     if m.start == m.end && m.caret == 0 {
         row.tokens(mut v, art)
@@ -98,13 +105,13 @@ fn CodeRow.paint(row: CodeRow, mut v: ui.View<Msg>, art: Artwork) {
             v.row("cursor", ui.Box { h: .Fill, align: .Center }) { mut v =>
                 let style = fill(mut v, ROSE)
                 v.spacer("offset", .Fixed((m.caret - 1).to_f32() * m.cell), .Hug)
-                v.rect("caret", ui.Box { w: .Fixed(1.7), h: .Fixed(22.0), style: style })
+                v.rect("caret", ui.Box { w: .Fixed(1.7), h: .Fixed(m.size * 1.31), style: style })
             }
         }
     }
 }
 
-fn RowCache.draw(mut cache: RowCache, b: Buffer, mut v: ui.View<Msg>, height: u32, columns: u32, cell: f32, retain: bool, art: Artwork) {
+fn RowCache.draw(mut cache: RowCache, b: Buffer, mut v: ui.View<Msg>, height: u32, columns: u32, cell: f32, retain: bool, s: State) {
     let first = std.num.min(b.top + 1, b.meta[1])
     let last = std.num.min(first + height - 1, b.meta[1])
     let count = (last - first + 1).to_u64()
@@ -121,7 +128,9 @@ fn RowCache.draw(mut cache: RowCache, b: Buffer, mut v: ui.View<Msg>, height: u3
     let capacity = if batch { length } else { columns.to_u64() }
     if cache.data.len() < capacity { cache.data = Vec.filled<u16>(capacity, 0u16) }
     if batch { let _ = editor.read(b.handle, base, mut cache.data[..length]) }
-    let active = fill(mut v, 0x170910)
+    let path = source_path(s.root, b.path)
+    let paused = fill(mut v, 0x473220)
+    let active = fill(mut v, if s.midnight { 0x211c33 } else { 0x170910 })
     let lexer = syntax.start("blood")
     let lo = std.num.min(b.meta[2], b.meta[3])
     let hi = std.num.max(b.meta[2], b.meta[3])
@@ -130,7 +139,8 @@ fn RowCache.draw(mut cache: RowCache, b: Buffer, mut v: ui.View<Msg>, height: u3
         let a = std.num.min(cache.plan[at] + b.left, cache.plan[at + 1])
         let z = std.num.min(cache.plan[at + 1], a + columns)
         let current = n == cache.plan[2]
-        let marks = RowMarks { line: n, cell: cell, active: current }
+        let marks = RowMarks { line: n, cell: cell, active: current, size: s.code_size, midnight: s.midnight,
+            point: s.jobs.marked(path, n.to_u64()), paused: s.jobs.paused && s.jobs.path == path && s.jobs.line == n.to_u64() }
         if lo < z && hi > a && lo < hi {
             marks.start = std.num.max(a, lo) - a
             marks.end = std.num.min(z, hi) - a
@@ -142,24 +152,24 @@ fn RowCache.draw(mut cache: RowCache, b: Buffer, mut v: ui.View<Msg>, height: u3
         let slot = n.to_u64() % cache.rows.len()
         cache.rows[slot].sync(marks, cache.data[offset..offset + width], mut lexer, mut cache.revision)
         let row = cache.rows[slot]
-        let bg = if current { active } else { ui.StyleId.none() }
-        let bounds = ui.Box { h: .Fixed(ROW), style: bg, align: .Center }
+        let bg = if marks.paused { paused } else if current { active } else { ui.StyleId.none() }
+        let bounds = ui.Box { h: .Fixed(s.row_height), style: bg, align: .Center }
         if retain {
-            v.row_rev(row.key, row.revision, bounds) { mut v => row.paint(mut v, art) }
+            v.row_rev(row.key, row.revision, bounds) { mut v => row.paint(mut v, s.art) }
         } else {
-            v.row_ix(n.to_u64(), bounds) { mut v => row.paint(mut v, art) }
+            v.row_ix(n.to_u64(), bounds) { mut v => row.paint(mut v, s.art) }
         }
     }
 }
 
-fn code_rows(b: Buffer, mut v: ui.View<Msg>, height: u32, columns: u32, cell: f32, handle: u64, art: Artwork) {
+fn code_rows(b: Buffer, mut v: ui.View<Msg>, height: u32, columns: u32, cell: f32, handle: u64, s: State) {
     if height == 0 || b.meta[1] == 0 { return }
     if handle == 0 {
         let cache = RowCache {}
-        cache.draw(b, mut v, height, columns, cell, false, art)
+        cache.draw(b, mut v, height, columns, cell, false, s)
         return
     }
     let cache = std.hot.box_take<RowCache>(handle)
-    cache.draw(b, mut v, height, columns, cell, true, art)
+    cache.draw(b, mut v, height, columns, cell, true, s)
     std.hot.box_put<RowCache>(handle, move cache)
 }

@@ -6,6 +6,7 @@ Package {
     deps: [
         Dep { name: "editor", allow_ffi: true }
         Dep { name: "syntax" }
+        Dep { name: "zip" }
         Dep { name: "bloide", allow_ffi: true }
         Dep { name: "formatter", allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }

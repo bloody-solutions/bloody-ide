@@ -10,33 +10,52 @@ priv fn plain_entry(name: str) -> bool {
     true
 }
 
-// Project paths start at the resolved root. Recheck the parent on Save too,
-// since a directory can be replaced while its new buffer is open.
-fn safe_creation_parent(path: str) -> bool needs { std.sys.Fs } {
-    let parent = std.path.parent(path) ?? return false
-    let info = std.sys.Fs.lstat(parent) ?? return false
-    if !(info.kind is .Dir) { return false }
-    let resolved = std.sys.Fs.resolve(parent) ?? return false
-    resolved == parent
+// Only text formats supported by the editor enter bulk project operations.
+fn workspace_source(name: str) -> bool {
+    if name == "README" || name == "LICENSE" { return true }
+    let dot = name.rfind(".") ?? return false
+    match std.text.ascii_lower_str(name[dot..].clone()) {
+        ".blood" | ".md" | ".txt" | ".json" | ".toml" | ".yaml" | ".yml" |
+        ".html" | ".htm" | ".css" | ".js" | ".mjs" | ".ts" | ".tsx" | ".jsx" |
+        ".xml" | ".svg" | ".csv" | ".rs" | ".c" | ".h" | ".cpp" | ".hpp" | ".py" |
+        ".sh" | ".sql" | ".swift" | ".kt" | ".wgsl" | ".glsl" => true
+        _ => false
+    }
+}
+
+fn valid_project_name(path: str, folder: bool) -> bool {
+    if path.is_empty() || path.len() > 512 { return false }
+    let parts = path.split("/")
+    if parts.len() > (if folder { 12u64 } else { 13u64 }) { return false }
+    for i in 0..parts.len() {
+        let part = parts[i]
+        if !plain_entry(part) { return false }
+        if (folder || i + 1 != parts.len()) && (part == "target" || part == "node_modules") { return false }
+    }
+    folder || workspace_source(parts[parts.len() - 1])
+}
+
+fn State.expand_to(mut s: State, path: str) {
+    let n = s.collapsed.len()
+    while n > 0 {
+        n -= 1
+        let key = s.collapsed[n]
+        if key.is_empty() || path.starts_with("${key}/") { let _ = s.collapsed.try_remove(n) }
+    }
 }
 
 fn State.create_entry(mut s: State, folder: bool) needs { std.sys.Fs } {
     let name = s.query.trim()
     s.status = if folder { "Enter a folder name" } else { "Enter a file name, for example src/math.blood" }
-    if name.is_empty() || name.len() > 511 { return }
-    let parts = name.split("/")
-    if parts.len() > 2 || (folder && parts.len() != 1) { return }
-    for part in parts { if !plain_entry(part) { return } }
-    if (folder || parts.len() == 2) && (parts[0] == "target" || parts[0] == "node_modules") {
-        s.status = "Choose a folder shown in the project"
+    if name.is_empty() || name.len() > 512 { return }
+    let leaf = std.path.file_name(name) ?? return
+    let relative = name.clone()
+    if !folder && !leaf.contains(".") && !workspace_source(leaf) { relative.push(".blood") }
+    if !valid_project_name(relative, folder) {
+        s.status = "Choose a relative project path without hidden folders or .."
         return
     }
-    let leaf = parts[parts.len() - 1]
-    let relative = name.clone()
-    if !folder && !leaf.ends_with(".blood") {
-        if leaf.contains(".") || leaf.len() > 249 { s.status = "Choose a .blood file name"; return }
-        relative.push(".blood")
-    }
+    if !folder && s.files.len() >= 2048 { s.status = "Project file limit reached"; return }
     let path = std.path.join(s.root, relative)
     if !safe_creation_parent(path) {
         s.status = "Choose an existing project folder without symbolic links"
@@ -54,6 +73,7 @@ fn State.create_entry(mut s: State, folder: bool) needs { std.sys.Fs } {
     if folder {
         std.sys.Fs.create_dir(path) catch { _ => { s.status = "Cannot create $name"; return } }
         s.folders.push(name.clone())
+        s.expand_to(relative)
         s.explorer_rev += 1
         s.status = "Created folder $name"
         return
@@ -62,6 +82,7 @@ fn State.create_entry(mut s: State, folder: bool) needs { std.sys.Fs } {
     b.open("")
     let index = s.files.len()
     s.files.push(move b)
-    s.switch_to(index)
+    s.expand_to(relative)
+    s.visit(index)
     s.status = "Save to create $relative"
 }

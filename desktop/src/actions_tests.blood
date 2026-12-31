@@ -15,13 +15,28 @@ test "native symbol actions read siblings lazily and retain unsaved edits" {
             assert s.outline[0].name == "answer" && s.files[0].handle == 0
             assert s.files[1].find("spe")
             s.edit_action("complete")
+            assert s.picker.open && s.picker.rows[0].text == "speed"
+            let cmds = ui.Cmds.new<Msg>()
+            s.pick(.Submit, mut cmds)
+            assert !s.picker.open
             assert s.files[1].slice(0, s.files[1].meta[0]).ends_with("speed }")
             assert s.files[0].handle != 0 && !s.files[0].dirty
             s.edit_action("references")
-            assert s.output.contains("lib.blood:3:4") && s.output.contains("main.blood:2:")
+            assert s.picker.open && s.picker.rows.len() == 2
+            assert s.picker.rows[0].detail.contains("lib.blood:3:4")
+            assert s.picker.rows[1].detail.contains("main.blood:2:")
+            s.close_picker()
+            let origin = s.location()
             s.edit_action("definition")
             assert s.active == 0 && s.outline[0].name == "speed"
             assert s.files[0].slice(s.files[0].meta[2], s.files[0].meta[3]) == "speed"
+            assert s.tabs.contains(0) && s.tabs.contains(1)
+            assert s.history.len() == 1 && s.history[0] == origin
+            let dest = s.location()
+            s.navigate_to(false)
+            assert s.location() == origin
+            s.navigate_to(true)
+            assert s.location() == dest
             s.query = "velocity"
             s.edit_action("rename")
             assert s.files[0].dirty && s.files[1].dirty
@@ -57,8 +72,11 @@ test "native line and formatting commands use the shared editor selection" {
         defer s.close()
         s.edit_action("format")
         assert s.files[0].slice(0, s.files[0].meta[0]) == "fn answer() -> u64 {\n    42\n}\n"
+        let origin = s.location()
         s.edit_action("go-line")
         assert s.files[0].top == 1
+        s.edit_action("go-line")
+        assert s.history.len() == 1 && s.history[0] == origin
         let a = s.files[0].meta[3]
         assert s.files[0].slice(a, a + 6) == "    42"
         s.edit_action("outdent")

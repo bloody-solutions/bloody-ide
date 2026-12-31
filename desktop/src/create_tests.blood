@@ -9,7 +9,7 @@ test "new source opens a dirty tab and Save creates it exclusively" {
             let path = std.path.join(s.root, "stats.blood")
             s.query = "  stats  "
             s.create_entry(false)
-            assert s.active == 1 && s.tabs[0] == 1 && s.explorer_rev > 0
+            assert s.active == 1 && s.tabs.contains(1u64) && s.explorer_rev > 0
             let revision = s.explorer_rev
             assert s.files[1].path == path && s.files[1].fresh && s.changed()
             assert (try std.sys.Fs.lstat(path)) is .Err(e) && e.kind is .NotFound

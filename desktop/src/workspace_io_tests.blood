@@ -1,0 +1,155 @@
+namespace studio
+
+test "folders collapse entire subtrees and creation reveals hidden ancestors" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-nested") { dir =>
+            std.sys.Fs.write_atomic(std.path.join(dir, "main.blood"), "namespace demo")?
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            s.query = "src"
+            s.create_entry(true)
+            s.query = "src/nested"
+            s.create_entry(true)
+            s.toggle_folder("src")
+            s.query = "src/nested/library"
+            s.create_entry(false)
+            assert s.files.len() == 2 && s.files[s.active].path.ends_with("/src/nested/library.blood")
+            assert !s.collapsed.contains("src")
+            let tree = explorer_tree(s)
+            assert tree.rows == 5 && tree.groups.len() == 3
+            assert tree.groups[1].children[0] == 2 && tree.groups[2].members[0] == s.active
+            s.toggle_folder("src")
+            assert explorer_tree(s).rows == 3
+            s.toggle_folder("")
+            assert explorer_tree(s).rows == 1
+            assert sidebar_width(s, 800.0) == 246.0
+            assert sidebar_width(s, 1200.0) == 283.0
+            assert sidebar_width(s, 1600.0) == 340.0
+            s.sidebar_hidden = true
+            assert sidebar_width(s, 800.0) == 42.0 && sidebar_width(s, 1600.0) == 55.0
+        }?
+    }
+}
+
+test "export includes unsaved files, preserves CRLF and cannot replace a ZIP" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-zip") { dir =>
+            let path = std.path.join(dir, "main.blood")
+            std.sys.Fs.write_atomic(path, "namespace demo\r\n")?
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            s.files[s.active].insert("// test\n")
+            s.query = "notes.md"
+            s.create_entry(false)
+            s.files[s.active].insert("🍀")
+            s.query = "Bloide"
+            s.workspace_action("export")
+            let dest = std.path.join(dir, "Bloide.zip")
+            assert std.sys.Fs.exists(dest)?
+            assert std.sys.Fs.read_text(path)? == "namespace demo\r\n"
+            assert !(std.sys.Fs.exists(std.path.join(dir, "notes.md"))?)
+            let .Some(items) = read_zip(dest) else { assert false; return }
+            assert items.len() == 2 && items[0].text == "// test\r\nnamespace demo\r\n"
+            assert items[1].name == "notes.md" && items[1].text == "🍀"
+            s.workspace_action("export")
+            assert s.status.starts_with("Cannot export")
+            s.query = dest.clone()
+            s.workspace_action("import")
+            assert s.changed() && s.status.starts_with("Save your edits")
+            assert s.save(true)
+            s.trusted = true
+            s.live = false
+            s.bundled = true
+            s.workspace_action("import")
+            assert !s.trusted && s.root.ends_with("/Bloide-bloide")
+            assert s.bundled && !s.live
+            assert s.files.len() == 2 && std.sys.Fs.read_text(std.path.join(s.root, "notes.md"))? == "🍀"
+            s.query = dest.clone()
+            s.workspace_action("import")
+            assert s.status.starts_with("Cannot create")
+        }?
+    }
+}
+
+test "ZIP import rejects traversal, symbolic links and binary sources before creating files" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-zip-bad") { dir =>
+            let archive = zip.Archive.new()
+            archive.put("lib.blood", "/tmp/bad", .Stored)?
+            let items = archive.into_entries()
+            items[0].external_attrs = 0xa1ff0000u32
+            items[0].version_made_by = 788u16
+            let link = zip.Archive.new()
+            link.put_entry(items.remove(0)?)?
+            let dest = std.path.join(dir, "bad.zip")
+            std.sys.Fs.write_atomic(dest, link.to_bytes())?
+            assert read_zip(dest) is .None
+            let other = zip.Archive.new()
+            other.put("src/bad.blood", "a\0b", .Stored)?
+            std.sys.Fs.write_atomic(dest, other.to_bytes())?
+            assert read_zip(dest) is .None
+            assert !valid_project_name("src/../other.blood", false)
+            assert !valid_project_name("/absolute.blood", false)
+        }?
+    }
+}
+
+test "rename and trash preserve existing files, other tabs and user confirmation" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-files") { dir =>
+            std.sys.Fs.write_atomic(std.path.join(dir, "main.blood"), "namespace demo")?
+            std.sys.Fs.write_atomic(std.path.join(dir, "other.blood"), "namespace other")?
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            s.query = "other.blood"
+            s.workspace_action("rename-file")
+            assert s.files[s.active].path.ends_with("/main.blood")
+            s.query = "renamed.blood"
+            s.workspace_action("rename-file")
+            assert s.files[s.active].path.ends_with("/renamed.blood")
+            assert !std.sys.Fs.exists(std.path.join(dir, "main.blood"))?
+            assert std.sys.Fs.read_text(std.path.join(dir, "other.blood"))? == "namespace other"
+            s.query = "wrong.blood"
+            s.workspace_action("delete")
+            assert s.files.len() == 2
+            s.query = "renamed.blood"
+            s.workspace_action("delete")
+            assert s.files.len() == 1 && s.active == 0 && s.files[0].handle != 0
+            assert std.sys.Fs.read_text(std.path.join(dir, ".bloide-trash/renamed.blood"))? == "namespace demo"
+            s.query = "copy.blood"
+            s.workspace_action("download")
+            assert std.sys.Fs.read_text(std.path.join(dir, "copy.blood"))? == "namespace other"
+        }?
+    }
+}
+
+test "example reset opens a new home copy and preserves edits and existing folders" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-reset") { dir =>
+            let archive = zip.Archive.new()
+            archive.put("src/main.blood", "namespace demo", .Deflated)?
+            archive.put("src/catalog.blood", "namespace demo", .Deflated)?
+            std.sys.Fs.write_atomic(std.path.join(dir, "example.zip"), archive.to_bytes())?
+            std.sys.Fs.write_atomic(std.path.join(dir, "main.blood"), "namespace other")?
+            std.sys.Fs.create_dir(std.path.join(dir, "Bloide-1"))?
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            s.running = true
+            s.copy_example(dir, dir)
+            assert s.status.starts_with("Stop the running")
+            s.running = false
+            s.trusted = true
+            s.copy_example(dir, dir)
+            assert s.root.ends_with("/Bloide-2/example") && s.demo && !s.trusted
+            let path = s.files[s.active].path.clone()
+            s.files[s.active].insert("// save me\n")
+            s.copy_example(dir, dir)
+            assert s.changed() && s.status.starts_with("Save your edits")
+            assert s.save(true)
+            s.copy_example(dir, dir)
+            assert s.root.ends_with("/Bloide-3/example")
+            assert std.sys.Fs.read_text(path)? == "// save me\nnamespace demo"
+            assert std.sys.Fs.read_text(s.files[s.active].path)? == "namespace demo"
+        }?
+    }
+}

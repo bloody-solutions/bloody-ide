@@ -1,0 +1,118 @@
+namespace studio
+
+priv fn input_example(move source: str) -> State {
+    let b = Buffer { path: "main.blood" }
+    b.open(move source)
+    let s = State { root: "." }
+    s.files.push(move b)
+    s.tabs.push(0)
+    move s
+}
+
+priv fn State.simulate(mut s: State, move kind: ui.InputKind, x: f32, y: f32, mods: ui.Mods = ui.Mods {}) -> ui.Cmds<Msg> {
+    let queue = ui.Cmds.new<Msg>()
+    let event = ui.InputEvent {
+        kind: move kind, x, y, mods, time_ns: 1,
+        rect: ui.Rect { x: 0.0, y: 0.0, w: GUTTER + 200.0, h: 8.0 + 3.0 * s.row_height }
+    }
+    s.input(move event, 10.0, mut queue)
+    move queue
+}
+
+test "double click and drag select words in either direction, triple click selects the entire line" {
+    let s = input_example("alpha beta gamma\ndelta")
+    defer s.close()
+    let _ = s.simulate(.Down { button: .Left, clicks: 2 }, GUTTER + 80.0, 10.0)
+    assert s.dragging
+    assert s.files[0].meta[2] == 6 && s.files[0].meta[3] == 10
+    let _ = s.simulate(.Move, GUTTER + 130.0, 10.0)
+    assert s.files[0].meta[2] == 6 && s.files[0].meta[3] == 16
+    let _ = s.simulate(.Move, GUTTER + 20.0, 10.0)
+    assert s.files[0].meta[2] == 10 && s.files[0].meta[3] == 0
+    let _ = s.simulate(.Up { button: .Left }, GUTTER + 20.0, 10.0)
+    assert !s.dragging
+    let _ = s.simulate(.Move, GUTTER + 40.0, 10.0)
+    assert s.files[0].meta[2] == 10 && s.files[0].meta[3] == 0
+    let _ = s.simulate(.Down { button: .Left, clicks: 3 }, GUTTER + 12.0, 10.0)
+    assert s.files[0].meta[2] == 0 && s.files[0].meta[3] == 17
+    let _ = s.simulate(.Move, GUTTER + 16.0, 10.0 + s.row_height)
+    assert s.files[0].meta[2] == 0 && s.files[0].meta[3] == 22
+    assert !s.changed()
+}
+
+test "modified clicks preserve the anchor or request symbol lookup without editing" {
+    let s = input_example("alpha\nbeta\n")
+    defer s.close()
+    let _ = s.simulate(.Down { button: .Left, clicks: 1 }, GUTTER + 20.0, 10.0)
+    let _ = s.simulate(.Up { button: .Left }, GUTTER + 20.0, 10.0)
+    let _ = s.simulate(.Down { button: .Left, clicks: 1 }, GUTTER + 30.0, 10.0 + s.row_height, ui.Mods { shift: true })
+    assert s.files[0].meta[2] == 2 && s.files[0].meta[3] == 9
+    let _ = s.simulate(.Cancel, 0.0, 0.0)
+    let _ = s.simulate(.Down { button: .Left, clicks: 1 }, GUTTER + 10.0, 10.0, ui.Mods { cmd: true })
+    assert !s.dragging && s.request == "definition"
+    assert s.files[0].meta[2] == 1 && s.files[0].meta[3] == 1
+    let q = s.simulate(.Down { button: .Left, clicks: 1 }, 28.0, s.row_height + 10.0)
+    assert q.pop() is .Some(.Send { msg: .Action("breakpoint") })
+    assert !s.changed() && s.files[0].meta[3] == 6
+}
+
+test "precise wheel events accumulate, horizontal scrolling stays bounded and zoom leaves the document in place" {
+    let s = input_example("0123456789abcdefghijklmnopqrst\n".repeat(12))
+    defer s.close()
+    for _ in 0..3 {
+        let _ = s.simulate(.Wheel { dx: 0.0, dy: s.row_height / 4.0, precise: true }, 0.0, 0.0)
+    }
+    assert s.files[0].top == 0
+    let _ = s.simulate(.Wheel { dx: 0.0, dy: s.row_height / 4.0, precise: true }, 0.0, 0.0)
+    assert s.files[0].top == 1
+    let _ = s.simulate(.Wheel { dx: 25.0, dy: 0.0, precise: true }, 0.0, 0.0)
+    assert s.files[0].left == 2
+    let _ = s.simulate(.Wheel { dx: 0.0, dy: 500.0, precise: false }, 0.0, 0.0, ui.Mods { shift: true })
+    assert s.files[0].left == 11 && s.files[0].top == 1
+    let q = s.simulate(.Wheel { dx: 0.0, dy: -24.0, precise: false }, 0.0, 0.0, ui.Mods { cmd: true })
+    assert q.pop() is .Some(.Send { msg: .Action("zoom-in") })
+    assert s.files[0].left == 11 && s.files[0].top == 1
+    assert s.files[0].meta[3] == 0 && !s.changed()
+}
+
+test "pasting is literal and overwrite mode consumes one grapheme without joining lines" {
+    let s = input_example("🍀\nend")
+    defer s.close()
+    let _ = s.simulate(.Key { key: .Insert, repeat: false }, 0.0, 0.0)
+    let _ = s.simulate(.Text { text: "a" }, 0.0, 0.0)
+    assert s.files[0].slice(0, s.files[0].meta[0]) == "a\nend"
+    let _ = s.simulate(.Text { text: "b" }, 0.0, 0.0)
+    assert s.files[0].slice(0, s.files[0].meta[0]) == "ab\nend"
+    s.files[0].paste("(")
+    s.files[0].paste("x\r\ny")
+    assert s.files[0].slice(0, s.files[0].meta[0]) == "ab(x\ny\nend"
+    let _ = s.simulate(.Key { key: .Char { ch: 'Z' }, repeat: false }, 0.0, 0.0, ui.Mods { cmd: true })
+    assert s.files[0].slice(0, s.files[0].meta[0]) == "ab(\nend"
+    let _ = s.simulate(.Key { key: .Char { ch: 'Z' }, repeat: false }, 0.0, 0.0, ui.Mods { cmd: true, shift: true })
+    assert s.files[0].slice(0, s.files[0].meta[0]) == "ab(x\ny\nend"
+}
+
+test "the native editor routes web shortcuts through the command and project trust handlers" {
+    let s = input_example("abc")
+    defer s.close()
+    let cmds = ui.Cmds.new<Msg>()
+    let ctrl = ui.Mods { cmd: true }
+    let chord = ui.Mods { cmd: true, shift: true }
+    s.key(.Enter, ctrl, mut cmds)
+    assert cmds.pop() is .Some(.Send { msg: .Start("run") })
+    s.key(.F { n: 5 }, ui.Mods {}, mut cmds)
+    assert cmds.pop() is .Some(.Send { msg: .Start("debug") })
+    s.key(.F { n: 5 }, chord, mut cmds)
+    assert cmds.pop() is .Some(.Send { msg: .Start("stop") })
+    s.key(.Char { ch: 'P' }, chord, mut cmds)
+    assert cmds.pop() is .Some(.Send { msg: .Prompt("palette") })
+    s.key(.Char { ch: 'h' }, ctrl, mut cmds)
+    assert cmds.pop() is .Some(.Send { msg: .Prompt("replace") })
+    s.key(.Char { ch: 'f' }, chord, mut cmds)
+    assert cmds.pop() is .Some(.Send { msg: .Prompt("search") })
+    s.key(.Tab, ctrl, mut cmds)
+    assert cmds.is_empty() && !s.changed()
+    assert s.request.is_empty() && !s.trusted
+    s.key(.Char { ch: 'f' }, ui.Mods { cmd: true, opt: true }, mut cmds)
+    assert s.request == "format-selection"
+}

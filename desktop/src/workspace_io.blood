@@ -1,0 +1,292 @@
+namespace studio
+
+// Keep exported projects within the same limits as wasm/src/project.blood.
+priv const ZIP_FILE: u64 = 6_000_000
+priv const ZIP_TOTAL: u64 = 12_000_000
+priv const ZIP_LIMIT: u64 = 18_000_000
+
+priv fn source_text(b: Buffer) -> str {
+    let source = b.slice(0, b.meta[0])
+    if b.crlf { source.replace("\n", "\r\n") } else { move source }
+}
+
+// Link the complete sibling into place without replacing an existing path,
+// including a dangling symbolic link. Never truncate the requested target.
+priv fn publish_copy(path: str, data: [u8]) -> bool needs { std.sys.Fs } {
+    if !safe_creation_parent(path) { return false }
+    let tmp = std.sys.AtomicFile.create(path, 384) ?? return false
+    defer tmp.abort()
+    tmp.write_all(data) catch { _ => return false }
+    std.sys.Fs.link_os(tmp.temp_path(), std.path.OsPath.from_str(path)) catch { _ => return false }
+    true
+}
+
+priv fn export_zip(s: State, path: str) -> str needs { std.sys.Fs } {
+    if s.files.is_empty() || s.files.len() > 256 { return "ZIP projects support up to 256 files" }
+    let prefix = if s.root.ends_with("/") { s.root.clone() } else { "${s.root}/" }
+    let archive = zip.Archive.new()
+    let remaining = ZIP_TOTAL
+    for b in s.files {
+        if !b.path.starts_with(prefix) { return "Cannot export a file outside the project" }
+        let name = b.path[prefix.len()..].clone()
+        if !valid_project_name(name, false) { return "Unsupported ZIP entry $name" }
+        let limit = std.num.min(ZIP_FILE, remaining)
+        let text = ""
+        if b.handle != 0 {
+            if b.meta[0].to_u64() > limit { return "ZIP size limit exceeded at $name" }
+            text = source_text(b)
+        } else {
+            if !safe_creation_parent(b.path) { return "Cannot export $name through a symbolic link" }
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(b.path, limit) ?? return "Cannot read $name within ZIP limits"
+            text = std.text.from_utf8_slice(bytes.view_of()) ?? return "Invalid UTF-8 in $name"
+        }
+        if text.len() > limit || text.contains("\0") { return "Unsupported size or binary data in $name" }
+        remaining -= text.len()
+        archive.put(name, text, .Deflated) catch { _ => return "Cannot add $name to ZIP" }
+    }
+    let bytes = archive.to_bytes()
+    if bytes.len() > ZIP_LIMIT { return "ZIP exceeds 18 MB" }
+    if !publish_copy(path, bytes.view_of()) { return "Cannot export ZIP. Choose a new path in a writable folder" }
+    "Exported $path"
+}
+
+priv struct ImportedFile { name: str, text: str }
+
+// Validate every path, entry type, checksum and size before creating anything.
+// Directories are reconstructed from the file paths. No ZIP permissions,
+// symbolic links or executable bits are installed on the user's filesystem.
+priv fn read_zip(path: str) -> Option<Vec<ImportedFile>> needs { std.sys.Fs } {
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, ZIP_LIMIT) ?? return .None
+    let opts = zip.Options {
+        max_entries: 512, max_archive_bytes: ZIP_LIMIT, max_entry_bytes: ZIP_FILE,
+        max_inflated_bytes: ZIP_TOTAL, max_inflate_bytes: ZIP_FILE,
+    }
+    let archive = zip.Archive.from_bytes_with(data.view_of(), opts) ?? return .None
+    let items: Vec<ImportedFile> = []
+    for entry in archive.entries() {
+        let kind = (entry.external_attrs >> 16) & 61440u32
+        if entry.path.ends_with("/") {
+            if kind != 0 && kind != 16384 { return .None }
+            if !valid_project_name(entry.path[..entry.path.len() - 1].clone(), true) { return .None }
+            continue
+        }
+        if kind != 0 && kind != 32768 { return .None }
+        if !valid_project_name(entry.path, false) || items.len() >= 256 { return .None }
+        let raw = archive.bytes(entry.path, opts) ?? return .None
+        let text = std.text.from_utf8_slice(raw.view_of()) ?? return .None
+        if text.contains("\0") { return .None }
+        for earlier in items {
+            if earlier.name == entry.path || earlier.name.starts_with("${entry.path}/") ||
+                entry.path.starts_with("${earlier.name}/") { return .None }
+        }
+        items.push(ImportedFile { name: entry.path.clone(), text: move text })
+    }
+    if items.is_empty() { return .None }
+    .Some(move items)
+}
+
+priv fn import_files(root: str, items: [ImportedFile]) -> bool needs { std.sys.Fs } {
+    for f in items {
+        let parts = f.name.split("/")
+        let parent = root.clone()
+        for i in 0..parts.len() - 1 {
+            let path = std.path.join(parent, parts[i])
+            if !safe_creation_parent(path) { return false }
+            if !(std.sys.Fs.exists(path) ?? return false) {
+                std.sys.Fs.create_dir_mode(path, 448) catch { _ => return false }
+            }
+            parent = move path
+        }
+        if !publish_copy(std.path.join(root, f.name), f.text) { return false }
+    }
+    true
+}
+
+priv fn State.can_switch_project(mut s: State) -> bool {
+    if s.running { s.status = "Stop the running job before opening another project"; return false }
+    if s.changed() { s.status = "Save your edits before switching projects"; return false }
+    true
+}
+
+priv fn State.open_path(mut s: State, path: str, imported: bool) needs { std.sys.Fs } {
+    if !s.can_switch_project() { return }
+    let target = std.sys.Fs.resolve(path) ?? { s.status = "Invalid path"; return }
+    let info = std.sys.Fs.lstat(target) ?? { s.status = "Cannot open $path"; return }
+    let zipped = target.ends_with(".zip") && info.kind is .File
+    if imported && !zipped { s.status = "Choose a .zip project"; return }
+    if zipped {
+        let .Some(items) = read_zip(target) else {
+            s.status = "Invalid ZIP. Use a UTF-8 source project within the web editor limits"
+            return
+        }
+        target = "${target[..target.len() - 4]}-bloide"
+        std.sys.Fs.create_dir_mode(target, 448) catch { _ => {
+            s.status = "Cannot create $target. Choose a ZIP with an unused name"
+            return
+        } }
+        if !import_files(target, items) {
+            s.status = "Import failed. Check the new folder $target"
+            return
+        }
+    } else if !(info.kind is .File || info.kind is .Dir) {
+        s.status = "Choose a regular file or project folder"
+        return
+    }
+    s.enter_project(target, zipped)
+}
+
+priv fn State.enter_project(mut s: State, target: str, show_path: bool) needs { std.sys.Fs } {
+    let .Some(next) = project(target) else {
+        s.status = "Cannot read project $target"
+        return
+    }
+    // A project switch revokes previous trust and all file-index history.
+    // Keep only native window resources and appearance preferences.
+    next.host = s.host
+    next.row_cache = s.row_cache
+    next.renderer = std.mem.replace(mut s.renderer, "")
+    next.art = std.mem.replace(mut s.art, Artwork {})
+    next.row_height = s.row_height
+    next.code_size = s.code_size
+    next.scenery = s.scenery
+    next.midnight = s.midnight
+    next.bundled = s.bundled
+    next.live = s.live
+    next.rows = s.rows
+    next.cols = s.cols
+    next.explorer_rev = s.explorer_rev + 1
+    next.refresh_outline()
+    let old = std.mem.replace(mut s, move next)
+    old.close()
+    if show_path { s.status = "Opened $target" }
+}
+
+// Each reset is a new, editable project. Never trust an existing directory
+// or reuse a previous sample, even if its contents appear to be pristine.
+priv fn new_example_dir(home: str) -> Option<str> needs { std.sys.Fs } {
+    let base = std.sys.Fs.resolve(home) ?? return .None
+    for i in 1u64..10001u64 {
+        let parent = std.path.join(base, "Bloide-$i")
+        match try std.sys.Fs.create_dir_mode(parent, 448) {
+            .Err(e) => { if !(e.kind is .Exists) { return .None } }
+            .Ok(_) => {
+                let target = std.path.join(parent, "example")
+                std.sys.Fs.create_dir_mode(target, 448) catch { _ => return .None }
+                return .Some(move target)
+            }
+        }
+    }
+    .None
+}
+
+fn State.copy_example(mut s: State, dir: str, home: str) needs { std.sys.Fs } {
+    if !s.can_switch_project() { return }
+    if !dir.starts_with("/") { s.status = "Bundled example unavailable"; return }
+    if !home.starts_with("/") { s.status = "No home folder for the new example"; return }
+    let .Some(items) = read_zip(std.path.join(dir, "example.zip")) else {
+        s.status = "Cannot read the bundled example"
+        return
+    }
+    let .Some(target) = new_example_dir(home) else {
+        s.status = "Cannot create a new example folder in $home"
+        return
+    }
+    if !import_files(target, items) {
+        s.status = "Cannot copy the example to $target"
+        return
+    }
+    s.enter_project(target, true)
+}
+
+fn State.reset_example(mut s: State, dir: str) needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.home_dir() ?? ""
+    s.copy_example(dir, home)
+}
+
+// Use non-replacing hard links on the same filesystem to move an editor
+// file. An existing name, stale file, or symlink is never replaced.
+priv fn relocate(b: Buffer, target: str) -> bool needs { std.sys.Fs } {
+    if !safe_creation_parent(target) || !safe_creation_parent(b.path) { return false }
+    if std.sys.Fs.exists(target) ?? true { return false }
+    if b.fresh { return true }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(b.path, 32u64 * 1024 * 1024) ?? return false
+    let original = std.text.from_utf8_slice(bytes.view_of()) ?? return false
+    if original != b.saved { return false }
+    std.sys.Fs.link_os(std.path.OsPath.from_str(b.path), std.path.OsPath.from_str(target)) catch { _ => return false }
+    let before = std.sys.Fs.lstat(b.path) ?? return false
+    let after = std.sys.Fs.lstat(target) ?? return false
+    if !(before.kind is .File && after.kind is .File) || before.file_id() != after.file_id() { return false }
+    std.sys.Fs.remove(b.path) catch { _ => return false }
+    true
+}
+
+priv fn State.rename_file(mut s: State, relative: str) needs { std.sys.Fs } {
+    if !valid_project_name(relative, false) { s.status = "Choose a relative source file name"; return }
+    let target = std.path.join(s.root, relative)
+    for file in s.files { if file.path == target { s.status = "Name already in use"; return } }
+    if !relocate(s.files[s.active], target) {
+        s.status = "Cannot rename. Check for an existing name, external edits or a missing folder"
+        return
+    }
+    s.files[s.active].path = move target
+    s.expand_to(relative)
+    s.refresh_outline()
+    s.status = "Renamed to $relative"
+}
+
+priv fn State.trash_file(mut s: State, confirm: str) needs { std.sys.Fs } {
+    let i = s.active
+    if s.files.len() == 1 { s.status = "Keep one file in the project"; return }
+    if s.files[i].dirty || s.files[i].fresh { s.status = "Save the current file before moving it to trash"; return }
+    let name = std.path.file_name(s.files[i].path) ?? return
+    if name != confirm { s.status = "Type $name to confirm"; return }
+    // Load the replacement tab first. A stale path must not strand the
+    // editor on an unopened buffer after the current file has moved.
+    let successor = if i + 1 < s.files.len() { i + 1 } else { i - 1 }
+    for j in s.tabs { if j != i { successor = j } }
+    if !s.files[successor].load() { s.status = "Open another file before moving this file to trash"; return }
+    let dir = std.path.join(s.root, ".bloide-trash")
+    if !(std.sys.Fs.exists(dir) ?? true) {
+        std.sys.Fs.create_dir_mode(dir, 448) catch { _ => { s.status = "Cannot create .bloide-trash"; return } }
+    }
+    let target = std.path.join(dir, name)
+    if !relocate(s.files[i], target) {
+        s.status = "Cannot move to .bloide-trash. Check for existing names or external edits"
+        return
+    }
+    let .Some(old) = s.files.try_remove(i) else { return }
+    editor.destroy(old.handle)
+    s.history.clear()
+    s.future.clear()
+    let tabs: Vec<u64> = []
+    for j in s.tabs {
+        if j != i { tabs.push(if j > i { j - 1 } else { j }) }
+    }
+    s.tabs = move tabs
+    let idx = if successor > i { successor - 1 } else { successor }
+    s.active = idx
+    s.switch_to(idx)
+    s.status = "Moved to .bloide-trash/$name"
+}
+
+fn State.workspace_action(mut s: State, action: str) needs { std.sys.Fs } {
+    let name = s.query.trim().clone()
+    if name.is_empty() { s.status = "Enter a path"; return }
+    let path = if name.starts_with("/") { name.clone() } else { std.path.join(s.root, name) }
+    match action {
+        "open" | "import" => s.open_path(path, action == "import")
+        "export" => {
+            if !path.ends_with(".zip") { path.push(".zip") }
+            s.status = export_zip(s, path)
+        }
+        "download" => {
+            let text = source_text(s.files[s.active])
+            s.status = if publish_copy(path, text) { "Saved a copy at $path" } else { "Cannot save copy. Use a new path" }
+        }
+        "rename-file" | "delete" => {
+            if s.running { s.status = "Stop the running job first"; return }
+            if action == "rename-file" { s.rename_file(name) } else { s.trash_file(name) }
+        }
+        _ => {}
+    }
+}

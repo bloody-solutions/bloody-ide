@@ -4,13 +4,23 @@
 # All keyboard input goes to an isolated Xvfb server.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-archive=${1:-.build/Bloide-Linux-x86_64-v4.tar.gz}
+archive=${1:-.build/Bloide-Linux-x86_64-v5.tar.gz}
 mkdir -p .build
 work=$(mktemp -d "$PWD/.build/desktop test.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 tar -xzf "$archive" -C "$work"
-cd "$work/Bloide-v4"
+cd "$work/Bloide-v5"
 mkdir -m 700 "$work/home"
+# Use the packaged loader and libraries only, from a path containing spaces.
+# No host Blood toolchain is installed or available on PATH.
+(
+    cd runtime
+    src=$'namespace demo\npub fn main() -> u8 { 7u8 + 2u8 }\n'
+    entry=demo.main
+    result=$(printf '1 0 0 %d %d\n%s%s' "${#src}" "${#entry}" "$src" "$entry" |
+        env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path "$PWD" "$PWD/compiler-worker")
+    [[ $result == $'9\nstdout:9:' ]]
+)
 { printf '%s\n' '// bloide smoke 123'; cat example/src/main.blood; } > "$work/expected"
 # Verify the explicit CPU option independently, even on a GPU-equipped runner.
 env -i HOME="$work/home" PATH=/usr/bin:/bin ./bloide --graphics --software example \

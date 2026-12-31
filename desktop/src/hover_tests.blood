@@ -1,0 +1,156 @@
+namespace studio
+
+priv fn hover_example(move source: str) -> State {
+    let b = Buffer { path: "main.blood" }
+    b.open(move source)
+    let s = State { root: "." }
+    s.files.push(move b)
+    move s
+}
+
+priv fn State.settle_hover(mut s: State) needs { std.sys.Fs } {
+    for _ in 0..s.files.len()+1 {
+        if s.hover.due == 0 { break }
+        s.resolve_hover()
+    }
+    assert s.hover.due == 0
+}
+
+test "hover resolves cross-file declarations and docs at scrolled offsets without moving the caret" {
+    provide { std.sys.Host } {
+        let s = hover_example("namespace demo\nfn main() {\n    calc(42)\n}\n")
+        defer s.close()
+        let other = Buffer { path: "/source/math.blood" }
+        other.open("namespace demo\n/// Double the value.\nfn calc(x: u64) -> u64\n    requires x > 0\n{\n    x * 2\n}")
+        s.files.push(move other)
+        s.files[0].select(2, 5)
+        s.files[0].top = 1
+        s.files[0].left = 3
+        s.hover_at(1, 1, 120.0, 60.0)
+        let due = s.hover.due
+        assert due != 0 && s.hover.index.is_empty()
+        s.hover_at(1, 2, 130.0, 60.0)
+        assert s.hover.due == due
+        s.settle_hover()
+        assert s.hover.info.signature == "fn calc(x: u64) -> u64 requires x > 0"
+        assert s.hover.info.docs == "Double the value."
+        assert s.hover.info.origin.contains("math.blood:3")
+        assert s.files[0].meta[2] == 2 && s.files[0].meta[3] == 5 && !s.changed()
+        s.hover_at(1, 5, 170.0, 60.0)
+        assert s.hover.info.signature.is_empty() && s.hover.due == 0
+        s.hover_at(1, 2, 120.0, 60.0)
+        s.hide_hover()
+        s.settle_hover()
+        assert s.hover.info.signature.is_empty()
+    }
+}
+
+test "hover skips comments and literals and recognises primitives and qualified library calls" {
+    provide { std.sys.Host } {
+        let s = hover_example("fn f(x: u64) {\n    // u64\n    \"u64\"\n    std.sys.Stdio.write_out(\"x\")?\n    x\n}")
+        defer s.close()
+        s.hover_at(0, 9, 180.0, 18.0)
+        s.settle_hover()
+        assert s.hover.info.signature == "u64"
+        assert s.hover.info.docs.contains("64-bit")
+        s.hover_at(1, 8, 166.0, 44.0)
+        s.settle_hover()
+        assert s.hover.info.signature.is_empty()
+        s.hover_at(2, 6, 146.0, 70.0)
+        s.settle_hover()
+        assert s.hover.info.signature.is_empty()
+        s.hover_at(3, 19, 276.0, 96.0)
+        s.settle_hover()
+        assert s.hover.info.signature.contains("write_out(bytes: [u8])")
+        s.hover_at(4, 4, 126.0, 122.0)
+        s.settle_hover()
+        assert s.hover.info.signature == "x: u64"
+        s.dragging = true
+        s.hover_at(0, 9, 180.0, 18.0)
+        assert s.hover.due == 0 && s.hover.info.signature.is_empty()
+    }
+}
+
+test "hover invalidates stale declarations on edit and hides on pointer leave" {
+    provide { std.sys.Host } {
+        let s = hover_example("fn inc() -> u64 { 2 }\nfn main() { inc() }")
+        defer s.close()
+        s.hover_at(1, 13, 216.0, 44.0)
+        s.settle_hover()
+        assert s.hover.info.signature == "fn inc() -> u64"
+        let queue = ui.Cmds.new<Msg>()
+        let leave = ui.InputEvent { kind: .Leave, x: 0.0, y: 0.0, mods: ui.Mods {}, time_ns: 2, rect: ui.Rect { x: 0.0, y: 0.0, w: 600.0, h: 480.0 } }
+        s.input(move leave, 10.0, mut queue)
+        assert s.hover.due == 0 && s.hover.info.signature.is_empty()
+        s.files[0].change(12, 15, std.utf16.utf8_to_utf16("u32"), 15)
+        s.change_rev += 1
+        s.hover_at(1, 13, 216.0, 44.0)
+        s.settle_hover()
+        assert s.hover.info.signature == "fn inc() -> u32"
+    }
+}
+
+test "hover resolves the documented field of an explicitly typed parameter across files" {
+    provide { std.sys.Host } {
+        let s = hover_example("namespace demo\nfn travel(planet: Planet) -> u64 {\n    planet.distance_km\n}")
+        defer s.close()
+        let other = Buffer { path: "catalog.blood" }
+        other.open("namespace demo\nstruct Planet {\n    /// Mean distance in kilometres.\n    distance_km: u64,\n}")
+        s.files.push(move other)
+        s.hover_at(2, 14, 220.0, 60.0)
+        s.settle_hover()
+        assert s.hover.info.signature == "distance_km: u64"
+        assert s.hover.info.docs == "Mean distance in kilometres."
+        assert s.hover.info.origin.contains("catalog.blood:4")
+    }
+}
+
+test "the view suppresses repeated motion over a token but never drops selection drags or exits" {
+    let s = hover_example("fn example() {}")
+    defer s.close()
+    let ev = ui.InputEvent {
+        kind: .Move, x: GUTTER + 40.0, y: 12.0, mods: ui.Mods {}, time_ns: 7,
+        rect: ui.Rect { x: 0.0, y: 0.0, w: 600.0, h: 480.0 }
+    }
+    assert s.needs_move(ev, 10.0)
+    s.hover.width = ev.rect.w
+    s.hover.height = ev.rect.h
+    s.hover_at(0, 4, ev.x, ev.y)
+    ev.x += 20.0
+    assert !s.needs_move(ev, 10.0)
+    s.dragging = true
+    assert s.needs_move(ev, 10.0)
+    s.dragging = false
+    ev.x = GUTTER + 20.0
+    assert s.needs_move(ev, 10.0)
+    s.hide_hover()
+    assert !s.needs_move(ev, 10.0)
+}
+
+test "native hover stays inside the code area and leaves the caret alone" {
+    provide { std.sys.Host } {
+        let s = hover_example("fn example() {}")
+        defer s.close()
+        s.tabs.push(0)
+        let w = ui.Scene.new<Msg>(1120.0, 760.0)
+        let sh = ui.FakeShell {}
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let code = code_id()
+        let area = w.rect_of(code) ?? fail std.NotFound {}
+        w.input_with(mut s, .Move { x: area.x + GUTTER + 45.0, y: area.y + 16.0 }, draw, on)
+        assert s.hover.due != 0
+        s.settle_hover()
+        assert s.hover.info.signature == "fn example()"
+        s.hover.x = area.w - 8.0
+        s.hover.y = area.h - 4.0
+        w.invalidate()
+        let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+        let card = w.rect_of(code.child("hover").child("card")) ?? fail std.NotFound {}
+        assert card.x > area.x && card.y > area.y
+        assert card.x + card.w <= area.x + area.w
+        assert card.y + card.h <= area.y + area.h
+        w.input_with(mut s, .Move { x: area.x - 20.0, y: area.y + 16.0 }, draw, on)
+        assert s.hover.info.signature.is_empty()
+        assert s.files[0].meta[3] == 0 && !s.changed()
+    }
+}

@@ -30,20 +30,23 @@ fetch() {
 # Blood v0.0.26. Keep the UI and its dependencies in a separate workspace.
 rev=5e39bf1df33b6f948a10ad29dc8060682bf0233d
 if [[ -n ${BLOOD_SOURCE:-} || ! -f "$stage/pkg/.$rev" ]] ||
+    [[ ! -d "$stage/pkg/zip" ]] || ! cmp -s desktop/input.patch "$stage/pkg/.input.patch" ||
     ! cmp -s desktop/renderer.patch "$stage/pkg/.renderer.patch"; then
     rm -rf "$stage/pkg"
     if [[ -n ${BLOOD_SOURCE:-} ]]; then
         mkdir "$stage/pkg"
-        cp -R "$BLOOD_SOURCE"/pkg/{abi,color,gpu,motion,ui,verify} "$stage/pkg/"
+        cp -R "$BLOOD_SOURCE"/pkg/{abi,color,gpu,motion,ui,verify,zip} "$stage/pkg/"
     else
         archive="$out/blood-$rev.tar.gz"
         fetch "$archive" 36fb208d58bd6f8c749ca3d540fd16a3fa39a9d50f78456350c7fe72bf13f6ac \
             "https://codeload.github.com/anomalyco/blood/tar.gz/$rev"
-        tar -xzf "$archive" -C "$stage" --strip-components=1 "blood-$rev"/pkg/{abi,color,gpu,motion,ui,verify}
+        tar -xzf "$archive" -C "$stage" --strip-components=1 "blood-$rev"/pkg/{abi,color,gpu,motion,ui,verify,zip}
     fi
     rm -rf "$stage"/pkg/abi/export_tests "$stage"/pkg/ui/{android,app,desktop,examples,terminal,web}
     # Query the adapter already selected by the UI. Patch only the staged copy.
     patch -sf -p1 -d "$stage/pkg/ui" < desktop/renderer.patch
+    patch -sf -p1 -d "$stage/pkg/ui" < desktop/input.patch
+    cp desktop/input.patch "$stage/pkg/.input.patch"
     cp desktop/renderer.patch "$stage/pkg/.renderer.patch"
     if [[ -z ${BLOOD_SOURCE:-} ]]; then touch "$stage/pkg/.$rev"; fi
 fi
@@ -62,11 +65,13 @@ if [[ ${BLOIDE_FETCH_WGPU:-0} == 1 && $(uname -s) == Linux ]]; then
     unzip -qjo "$zip" lib/libwgpu_native.so -d "$out"
     {
         printf '#!/usr/bin/env bash\ncc=%q\n' "${BLOOD_CC:-clang}"
+        # Test cohorts are linked into a private temporary directory.
+        if [[ ${1:-} == test ]]; then printf 'rpath=%q\n' "$out"; else printf '%s\n' "rpath='\$ORIGIN'"; fi
         cat <<'CLANG'
 dir=$(cd "$(dirname "$0")" && pwd)
 if [[ $1 == -v && $# -le 2 ]]; then exec "$cc" "$@"; fi
 exec "$cc" -Qunused-arguments -DUI_LINUX_HAS_SHELL=1 -DUI_LINUX_HAS_TEXT=1 -DUI_LINUX_HAS_WGPU=1 \
-    -I"$dir/include" -L"$dir" '-Wl,-rpath,$ORIGIN' "$@"
+    -I"$dir/include" -L"$dir" "-Wl,-rpath,$rpath" "$@"
 CLANG
     } > "$out/wgpu-clang"
     chmod +x "$out/wgpu-clang"
@@ -78,7 +83,7 @@ rm -rf "$stage"/{app,editor,syntax,engine,formatter}
 mkdir -p "$stage"/{app/src,editor,engine,formatter}
 cp desktop/workspace.blood "$stage/"
 cp desktop/package.blood "$stage/app/"
-cp desktop/src/*.blood wasm/src/{format,symbols,format_tests,symbols_tests}.blood "$stage/app/src/"
+cp desktop/src/*.blood wasm/src/{menu,format,symbols,format_tests,symbols_tests,jobs,jobs_tests}.blood "$stage/app/src/"
 cp -R browser/syntax "$stage/"
 # Native callers use plain Blood functions. Only the browser needs the Wasm ABI.
 for pair in browser/host/blood-editor:editor browser/host/blood-format:formatter browser/engine:engine; do

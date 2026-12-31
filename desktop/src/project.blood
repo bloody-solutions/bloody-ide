@@ -2,6 +2,26 @@ namespace studio
 
 struct State {
     root: str
+    input_state: InputState = InputState {}
+    picker: Picker = Picker {}
+    history: Vec<Location> = []
+    future: Vec<Location> = []
+    code_size: f32 = CODE_SIZE
+    row_height: f32 = ROW
+    midnight: bool = false
+    hover: SymbolHover = SymbolHover {}
+    drag_tab: TabDrag = TabDrag {}
+    jobs: Jobs = Jobs {}
+    live: bool = true
+    check_due: u64 = 0
+    background: bool = false
+    change_rev: u64 = 0
+    job_rev: u64 = 0
+    health: str = "Ready"
+    panel: bool = false
+    arranged: bool = false
+    menu_pick: u64 = 0
+    bundled: bool = false
     files: Vec<Buffer> = []
     active: u64 = 0
     explorer_rev: u64 = 0
@@ -15,6 +35,9 @@ struct State {
     trusted: bool = false
     running: bool = false
     closing: bool = false
+    resetting: bool = false
+    manual_tabs: bool = false
+    tab_offset: u64 = 0
     dragging: bool = false
     rows: u32 = 23
     cols: u32 = 90
@@ -60,16 +83,21 @@ fn State.save(mut s: State, all: bool) -> bool needs { std.sys.Fs } {
     true
 }
 
-fn sources(dir: str, depth: u32, mut paths: Vec<str>) needs { std.sys.Fs } {
+fn sources(dir: str, depth: u32, mut paths: Vec<str>, mut folders: Vec<str>, base: u64) needs { std.sys.Fs } {
     if depth > 12 || paths.len() >= 2048 { return }
     let entries = std.sys.Fs.list(dir) ?? return
     for item in entries {
         if paths.len() >= 2048 { break }
         if item.name.starts_with(".") { continue }
-        if item.kind is .File && item.name.ends_with(".blood") {
+        if item.kind is .File && workspace_source(item.name) {
             paths.push(std.path.join(dir, item.name))
         } else if item.kind is .Dir && item.name != "target" && item.name != "node_modules" {
-            sources(std.path.join(dir, item.name), depth + 1, mut paths)
+            let child = std.path.join(dir, item.name)
+            let before = paths.len()
+            sources(child, depth + 1, mut paths, mut folders, base)
+            if before == paths.len() && folders.len() < 2048 {
+                folders.push(child[base..].clone())
+            }
         }
     }
 }
@@ -81,14 +109,7 @@ fn project(input: str) -> Option<State> needs { std.sys.Fs } {
     let root = if dir { path.clone() } else { std.path.parent(path) ?? return .None }
     let s = State { root: root.clone() }
     let paths: Vec<str> = []
-    if dir && root.ends_with("/example") {
-        let readme = std.path.join(root, "README.md")
-        let docs = std.sys.Fs.list(root) ?? return .None
-        for item in docs {
-            if item.kind is .File && item.name == "README.md" { paths.push(readme.clone()) }
-        }
-    }
-    if dir { sources(root, 0, mut paths) } else { paths.push(path.clone()) }
+    if dir { sources(root, 0, mut paths, mut s.folders, if root.ends_with("/") { root.len() } else { root.len()+1 }) } else { paths.push(path.clone()) }
     std.slice.sort(mut paths.view_of_mut())
     for name in paths {
         if name == "${root}/src/main.blood" || name == "${root}/main.blood" {
@@ -117,6 +138,7 @@ fn project(input: str) -> Option<State> needs { std.sys.Fs } {
 }
 
 fn State.switch_to(mut s: State, i: u64) needs { std.sys.Fs } {
+    if i >= s.files.len() { return }
     if s.files[i].load() {
         s.explorer_rev += 1
         s.active = i
@@ -131,7 +153,7 @@ fn State.switch_to(mut s: State, i: u64) needs { std.sys.Fs } {
 fn State.clipboard(mut s: State, ch: u32) needs { ui.WindowHost } {
     if ch == 'v' {
         if ui.engine.host_clipboard_read(s.host) is .Some(text) {
-            s.files[s.active].insert(text.replace("\r\n", "\n"))
+            s.files[s.active].paste(text)
         }
         return
     }
@@ -143,14 +165,9 @@ fn State.clipboard(mut s: State, ch: u32) needs { ui.WindowHost } {
     } else { s.status = "Clipboard unavailable" }
 }
 
-// Keep a short list of recently visited buffers. Evicting a tab never
-// unloads a document, its undo history or an unsaved change.
 fn State.remember_tab(mut s: State) {
-    let next: Vec<u64> = [s.active]
-    for i in s.tabs {
-        if i != s.active && next.len() < 6 { next.push(i) }
-    }
-    s.tabs = move next
+    s.manual_tabs = false
+    if !s.tabs.contains(s.active) { s.tabs.push(s.active) }
 }
 
 fn State.open_match(mut s: State) {

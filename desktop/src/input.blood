@@ -1,0 +1,270 @@
+namespace studio
+
+struct InputState {
+    wheel_x: f32 = 0.0
+    wheel_y: f32 = 0.0
+    wheel_file: u64 = 0
+    drag_file: u64 = 0
+    drag_start: u32 = 0
+    drag_end: u32 = 0
+    clicks: u32 = 0
+    overwrite: bool = false
+}
+
+priv fn State.typed(mut s: State, text: str) {
+    if text.is_empty() { return }
+    if text.len() > 12_000_000 || text.contains("\0") {
+        s.status = "Cannot insert binary or oversized text"
+        return
+    }
+    let i = s.active
+    let at = s.files[i].meta[3]
+    if s.input_state.overwrite && s.files[i].meta[2] == at &&
+        !text.contains("\n") && at < s.files[i].line(at, false)[2] {
+        let next = editor.boundary(s.files[i].handle, at, true, false)
+        let units = std.utf16.utf8_to_utf16(text)
+        s.files[i].change(at, next, units, at + units.len().to_u32())
+        return
+    }
+    if text.contains("\r\n") { s.files[i].insert(text.replace("\r\n", "\n")) }
+    else { s.files[i].insert(text) }
+}
+
+priv fn State.next_tab(s: State, previous: bool, mut cmds: ui.Cmds<Msg>) {
+    let count = s.tabs.len()
+    if count < 2 { return }
+    for j in 0..count {
+        if s.tabs[j] == s.active {
+            let at = if previous { (j + count - 1) % count } else { (j + 1) % count }
+            cmds.send(.Open(s.tabs[at]))
+            return
+        }
+    }
+}
+
+fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
+    if s.completion_key(key, mods, mut cmds) { return }
+    let ctrl = mods.cmd || mods.ctrl
+    let i = s.active
+    let h = s.files[i].handle
+    let direction: u32 = match key {
+        .Left => 0, .Right => 1, .Up => 2, .Down => 3,
+        .Home => 4, .End => 5, .PageUp => 6, .PageDown => 7,
+        _ => 8,
+    }
+    if direction < 8 {
+        if mods.opt && direction < 2 {
+            cmds.send(.Action(if direction == 0 { "back" } else { "forward" }))
+            return
+        }
+        editor.navigate(h, direction, mods.shift, ctrl || mods.opt, s.rows, mut s.files[i].meta)
+        return
+    }
+    match key {
+        .Char { ch } => {
+            let c = if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch }
+            if mods.opt && (ctrl || mods.shift) && c == 'f' {
+                s.request = if ctrl { "format-selection" } else { "format" }
+                return
+            }
+            if !ctrl || mods.opt { return }
+            match c {
+                'a' => s.files[i].select(0, s.files[i].meta[0])
+                'c' | 'v' | 'x' => s.clip = c
+                'z' | 'y' => {
+                    if editor.replay(h, c == 'y' || mods.shift, mut s.files[i].meta) {
+                        s.files[i].dirty = true
+                    }
+                }
+                'f' => cmds.send(.Prompt(if mods.shift { "search" } else { "find" }))
+                'h' => cmds.send(.Prompt("replace"))
+                'p' => cmds.send(.Prompt(if mods.shift { "palette" } else { "file" }))
+                'o' => cmds.send(.Prompt("open"))
+                'n' => cmds.send(.Prompt("new"))
+                'g' => cmds.send(.Prompt("go-line"))
+                'w' => cmds.send(.CloseTab(i))
+                'b' => { if mods.shift { cmds.send(.Start("check")) } }
+                't' => { if mods.shift { cmds.send(.Start("test")) } }
+                '+' | '=' => cmds.send(.Action("zoom-in"))
+                '-' => cmds.send(.Action("zoom-out"))
+                '0' => cmds.send(.Action("zoom-reset"))
+                96 => cmds.send(.Panel("output"))
+                '/' => s.request = "comment"
+                '[' => s.request = "outdent"
+                ']' => s.request = "indent"
+                ' ' => s.request = "complete"
+                's' => s.request = if mods.shift { "save-all" } else { "save" }
+                'q' => cmds.send(.Close)
+                _ => {}
+            }
+        }
+        .Backspace => s.files[i].command(if ctrl || mods.opt { 6 } else { 4 })
+        .Delete => {
+            if mods.shift && !ctrl && s.files[i].meta[2] != s.files[i].meta[3] { s.clip = 'x' }
+            else { s.files[i].command(if ctrl || mods.opt { 7 } else { 5 }) }
+        }
+        .Insert => {
+            if ctrl { s.clip = 'c' }
+            else if mods.shift { s.clip = 'v' }
+            else {
+                s.input_state.overwrite = !s.input_state.overwrite
+                s.status = if s.input_state.overwrite { "Overwrite" } else { "Insert" }
+            }
+        }
+        .Enter => { if ctrl { cmds.send(.Start("run")) } else { s.files[i].command(3) } }
+        .Tab => {
+            if ctrl { s.next_tab(mods.shift, mut cmds) }
+            else if mods.shift { s.request = "outdent" }
+            else if s.files[i].meta[2] != s.files[i].meta[3] { s.request = "indent" }
+            else { s.files[i].command(10) }
+        }
+        .Space => { if ctrl { s.request = "complete" } else { s.typed(" ") } }
+        .F { n: 2 } => cmds.send(.Prompt("rename"))
+        .F { n: 3 } => { if mods.shift { cmds.send(.Pick(.Previous)) } else { cmds.send(.Find) } }
+        .F { n: 5 } => cmds.send(.Start(if mods.shift { "stop" } else if ctrl { "run" } else { "debug" }))
+        .F { n: 9 } => cmds.send(.Action("breakpoint"))
+        .F { n: 10 } => cmds.send(.Action("over"))
+        .F { n: 11 } => cmds.send(.Action(if mods.shift { "out" } else { "step" }))
+        .F { n: 12 } => s.request = if mods.shift { "references" } else { "definition" }
+        .Escape => cmds.send(.Cancel)
+        _ => {}
+    }
+}
+
+// Point-precise trackpads deliver many fractional deltas per row. Preserve
+// the unused portion instead of advancing at least one row per event.
+priv fn scroll_axis(current: u32, limit: u32, amount: f32, unit: f32, mut remainder: f32) -> u32 {
+    if amount == 0.0 { return current }
+    let total = remainder + amount
+    let count = (std.f32.abs(total) / unit).to_u32()
+    let forward = total >= 0.0
+    let next = if forward { current + std.num.min(count, limit - std.num.min(limit, current)) }
+        else { current - std.num.min(count, current) }
+    remainder = if (forward && next >= limit) || (!forward && next == 0) { 0.0 }
+        else if forward { total - count.to_f32() * unit } else { total + count.to_f32() * unit }
+    next
+}
+
+priv fn Buffer.horizontal_limit(b: Buffer, rows: u32, cols: u32) -> u32 {
+    let longest = 0u32
+    let end = std.num.min(b.top + rows, b.meta[1])
+    for n in b.top..end {
+        let line = b.line(n, true)
+        longest = std.num.max(longest, line[2] - line[1])
+    }
+    longest + 1 - std.num.min(cols, longest + 1)
+}
+
+priv fn State.wheel(mut s: State, x: f32, y: f32, precise: bool, cell: f32, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
+    let i = s.active
+    if s.input_state.wheel_file != i {
+        s.input_state.wheel_x = 0.0
+        s.input_state.wheel_y = 0.0
+        s.input_state.wheel_file = i
+    }
+    if mods.ctrl || mods.cmd {
+        if y != 0.0 { cmds.send(.Action(if y < 0.0 { "zoom-in" } else { "zoom-out" })) }
+        return
+    }
+    let sideways = mods.shift && x == 0.0
+    let dx = if sideways { y } else { x }
+    if !sideways && y != 0.0 {
+        let last = s.files[i].meta[1] - std.num.min(s.rows, s.files[i].meta[1])
+        let step = if precise { s.row_height } else { 24.0 }
+        s.files[i].top = scroll_axis(s.files[i].top, last, y, step, mut s.input_state.wheel_y)
+    }
+    if dx != 0.0 {
+        let last = s.files[i].horizontal_limit(s.rows, s.cols)
+        s.files[i].left = scroll_axis(s.files[i].left, last, dx, cell, mut s.input_state.wheel_x)
+    }
+}
+
+// Use the shared editor's token selection. The plan handles non-ASCII
+// identifiers and does not depend on the syntax highlight cache.
+priv fn Buffer.unit_range(b: Buffer, clicks: u32) -> (u32, u32) {
+    let pos = b.meta[3]
+    if clicks >= 3 {
+        let line = b.line(pos, false)
+        return (line[1], std.num.min(line[2] + 1, b.meta[0]))
+    }
+    if clicks == 2 {
+        let plan = [0u32; 5]
+        if editor.command(b.handle, 8, 4, [pos, pos], mut plan) == 5 && plan[1] > plan[0] {
+            return (plan[0], plan[1])
+        }
+        return (pos, editor.boundary(b.handle, pos, true, false))
+    }
+    (pos, pos)
+}
+
+priv fn State.pointer_event(mut s: State, x: f32, y: f32, cell: f32, mods: ui.Mods, clicks: u32, mut cmds: ui.Cmds<Msg>) {
+    let i = s.active
+    let row = (std.num.max(0.0f32, y - 8.0) / s.row_height).to_u32()
+    let col = (std.num.max(0.0f32, x - GUTTER) / cell + 0.5).to_u32()
+    if clicks == 0 {
+        if !s.dragging || s.input_state.drag_file != i { return }
+        if y < 8.0 && s.files[i].top > 0 { s.files[i].top -= 1 }
+        s.files[i].pointer(row, col, true)
+        if s.input_state.clicks > 1 {
+            let range = s.files[i].unit_range(s.input_state.clicks)
+            if range.0 < s.input_state.drag_start { s.files[i].select(s.input_state.drag_end, range.0) }
+            else { s.files[i].select(s.input_state.drag_start, range.1) }
+        }
+        return
+    }
+    s.close_picker()
+    s.dragging = false
+    if x < GUTTER && row + s.files[i].top < s.files[i].meta[1] {
+        let start = s.files[i].line(row + s.files[i].top, true)[1]
+        s.files[i].select(start, start)
+        cmds.send(.Action("breakpoint"))
+        return
+    }
+    s.files[i].pointer(row, col, mods.shift)
+    if mods.ctrl || mods.cmd { s.request = "definition"; return }
+    s.input_state.drag_file = i
+    s.input_state.clicks = clicks
+    if clicks > 1 {
+        let range = s.files[i].unit_range(clicks)
+        s.input_state.drag_start = range.0
+        s.input_state.drag_end = range.1
+        s.files[i].select(range.0, range.1)
+    }
+    s.dragging = true
+}
+
+fn State.input(mut s: State, move ev: ui.InputEvent, cell: f32, mut cmds: ui.Cmds<Msg>) {
+    let i = s.active
+    s.rows = std.num.max(1u32, (std.num.max(0.0f32, ev.rect.h - 8.0) / s.row_height).to_u32())
+    s.cols = std.num.max(1u32, ((std.num.max(GUTTER, ev.rect.w) - GUTTER) / cell).to_u32())
+    let was_dirty = s.files[i].dirty
+    let before = s.files[i].meta
+    if !(ev.kind is .Move) { s.hide_hover() }
+    match move ev.kind {
+        .Text { text } => s.typed(text)
+        .Key { key, .. } => s.key(key, ev.mods, mut cmds)
+        .Wheel { dx, dy, precise } => { s.wheel(dx, dy, precise, cell, ev.mods, mut cmds); return }
+        .Down { button: .Left, clicks } => s.pointer_event(ev.x, ev.y, cell, ev.mods, std.num.max(1u32, clicks), mut cmds)
+        .Down { button: .Right, .. } => { s.close_picker(); cmds.send(.Panel("edit")); return }
+        .Move => {
+            if !s.dragging {
+                if ev.x >= GUTTER && ev.y >= 8.0 && ev.x < ev.rect.w && ev.y < ev.rect.h {
+                    s.hover.width = ev.rect.w
+                    s.hover.height = ev.rect.h
+                    s.hover_at(((ev.y - 8.0) / s.row_height).to_u32(), ((ev.x - GUTTER) / cell).to_u32(), ev.x, ev.y)
+                } else { s.hide_hover() }
+                return
+            }
+            s.pointer_event(ev.x, ev.y, cell, ev.mods, 0, mut cmds)
+        }
+        .Up { .. } | .Cancel | .Blur => { s.dragging = false; return }
+        _ => return
+    }
+    let after = s.files[i].meta
+    if before[0] != after[0] || before[4] != after[4] || before[5] != after[5] || was_dirty != s.files[i].dirty {
+        s.outline_due = std.perf.now_ns() + 300_000_000
+        if s.picker.open && s.mode == "complete" { s.update_completion() }
+    }
+    if was_dirty != s.files[i].dirty { s.explorer_rev += 1 }
+    if before != after { s.files[i].reveal(s.rows, s.cols) }
+}

@@ -2,6 +2,13 @@ namespace studio
 
 enum Msg {
     Input(ui.InputEvent, f32)
+    Pick(PickMsg)
+    DragTab(u64, ui.DragEvent)
+    ScrollTabs(u64, u64, bool)
+    ResetExample
+    MenuHover(str)
+    MenuCommand(str)
+    MenuKey(ui.KeyIn)
     Open(u64)
     Save
     Find
@@ -23,188 +30,178 @@ enum Msg {
     HideOutput
 }
 
-fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) {
-    let ctrl = mods.cmd || mods.ctrl
-    let i = s.active
-    let h = s.files[i].handle
-    let direction: u32 = match key {
-        .Left => 0, .Right => 1, .Up => 2, .Down => 3,
-        .Home => 4, .End => 5, .PageUp => 6, .PageDown => 7,
-        _ => 8,
-    }
-    if direction < 8 {
-        editor.navigate(h, direction, mods.shift, ctrl || mods.opt, s.rows, mut s.files[i].meta)
-        return
-    }
-    match key {
-        .Char { ch } => {
-            if mods.opt && mods.shift && (ch == 'f' || ch == 'F') { s.request = "format"; return }
-            if !ctrl { return }
-            match ch {
-                'a' => s.files[i].select(0, s.files[i].meta[0])
-                'c' | 'v' | 'x' => s.clip = ch
-                'z' | 'y' => {
-                    if editor.replay(h, ch == 'y' || mods.shift, mut s.files[i].meta) {
-                        s.files[i].dirty = true
-                    }
-                }
-                'f' => cmds.send(.Prompt("find"))
-                'p' => cmds.send(.Prompt("file"))
-                'g' => cmds.send(.Prompt("go-line"))
-                '/' => s.request = "comment"
-                '[' => s.request = "outdent"
-                ']' => s.request = "indent"
-                ' ' => s.request = "complete"
-                's' => s.request = if mods.shift { "save-all" } else { "save" }
-                'q' => cmds.send(.Close)
-                _ => {}
-            }
-        }
-        .Backspace => s.files[i].command(if ctrl || mods.opt { 6 } else { 4 })
-        .Delete => s.files[i].command(if ctrl || mods.opt { 7 } else { 5 })
-        .Enter => s.files[i].command(3)
-        .Tab => {
-            if ctrl && s.tabs.len() > 1 { cmds.send(.Open(s.tabs[1])) }
-            else if mods.shift { s.request = "outdent" }
-            else if s.files[i].meta[2] != s.files[i].meta[3] { s.request = "indent" }
-            else { s.files[i].command(10) }
-        }
-        .Space => { if ctrl { s.request = "complete" } else { s.files[i].insert(" ") } }
-        .F { n: 2 } => cmds.send(.Prompt("rename"))
-        .F { n: 12 } => s.request = if mods.shift { "references" } else { "definition" }
-        .Escape => cmds.send(.Cancel)
-        .F { n: 5 } => cmds.send(.Start(if s.running { "stop" } else { "run" }))
-        .F { n: 3 } => cmds.send(.Find)
-        _ => {}
-    }
-}
-
-fn State.input(mut s: State, move ev: ui.InputEvent, cell: f32, mut cmds: ui.Cmds<Msg>) {
-    let i = s.active
-    s.rows = std.num.max(1u32, (std.num.max(0.0f32, ev.rect.h - 8.0) / ROW).to_u32())
-    s.cols = std.num.max(1u32, ((std.num.max(GUTTER, ev.rect.w) - GUTTER) / cell).to_u32())
-    let was_dirty = s.files[i].dirty
-    let before = s.files[i].meta
-    match move ev.kind {
-        .Text { text } => s.files[i].insert(text)
-        .Key { key, .. } => s.key(key, ev.mods, mut cmds)
-        .Wheel { dy, .. } => {
-            let top = s.files[i].top
-            let last = s.files[i].meta[1] - std.num.min(s.rows, s.files[i].meta[1])
-            let delta = std.num.max(1u32, (std.f32.abs(dy) / ROW).to_u32())
-            if dy < 0.0 { top -= std.num.min(top, delta) }
-            if dy > 0.0 { top = std.num.min(top + delta, last) }
-            s.files[i].top = top
-            return
-        }
-        .Down { .. } | .Move => {
-            let row = (std.num.max(0.0f32, ev.y - 8.0) / ROW).to_u32()
-            let col = (std.num.max(0.0f32, ev.x - GUTTER) / cell + 0.5).to_u32()
-            s.files[i].pointer(row, col, s.dragging || ev.mods.shift)
-            s.dragging = true
-        }
-        .Up { .. } | .Cancel | .Blur => { s.dragging = false; return }
-        _ => return
-    }
-    let after = s.files[i].meta
-    if before[0] != after[0] || before[4] != after[4] || before[5] != after[5] ||
-        (before[2] != before[3] && s.files[i].dirty) {
-        s.outline_due = std.perf.now_ns() + 300_000_000
-    }
-    if was_dirty != s.files[i].dirty { s.explorer_rev += 1 }
-    s.files[i].reveal(s.rows, s.cols)
-}
-
 fn State.start(mut s: State, action: str) {
     if action == "stop" { s.request = "stop"; return }
+    if s.jobs.paused && action == "debug" { s.request = "continue"; return }
     if s.running { return }
+    if s.bundled { s.request = action.clone(); return }
     if !s.trusted { s.pending = action.clone(); return }
     s.request = action.clone()
 }
 
 fn State.ask_close(mut s: State) -> bool {
     if !s.changed() { return true }
+    s.menu = ""
+    s.close_picker()
+    s.resetting = false
     s.closing = true
     s.pending = ""
     false
 }
 
+fn code_id() -> ui.Id {
+    ui.key("window").child("root").child("body").child("main").child("code")
+}
+
+fn State.menu_key(mut s: State, key: ui.KeyIn, mut cmds: ui.Cmds<Msg>) {
+    if s.menu.is_empty() { return }
+    let menus = ["file-menu", "edit-menu", "view-menu", "help-menu"]
+    let index = 0u64
+    for i in 0..menus.len() { if menus[i] == s.menu { index = i } }
+    let count = 0u64
+    for item in palette_items() {
+        if item.menu != s.menu { continue }
+        count += 1
+        if key is .Enter && count == s.menu_pick { cmds.send(.MenuCommand(item.id.clone())); return }
+    }
+    match key {
+        .Left | .Right => {
+            s.menu = menus[(index + (if key is .Left { 3u64 } else { 1u64 })) % 4].clone()
+            s.menu_pick = 0
+        }
+        .Up => s.menu_pick = if s.menu_pick <= 1 { count } else { s.menu_pick - 1 }
+        .Down => s.menu_pick = if s.menu_pick >= count { 1 } else { s.menu_pick + 1 }
+        .Escape => cmds.send(.Cancel)
+        _ => {}
+    }
+}
+
+fn State.show_panel(mut s: State, name: str) {
+    if name.ends_with("-menu") || name == "edit" {
+        let id = if name == "edit" { "edit-menu" } else { name.clone() }
+        s.menu = if s.menu == id { "" } else { move id }
+        s.menu_pick = 0
+        return
+    }
+    s.menu = ""
+    if name == "output" {
+        s.panel = !s.panel
+        if s.output.is_empty() { s.output = "No command running. Use Check, Test or Run." }
+        return
+    }
+    s.panel = true
+    if name == "help" {
+        s.output = "Keyboard shortcuts\n"
+        for item in palette_items() {
+            if !item.shortcut.is_empty() { s.output.push("${item.shortcut}    ${item.name}\n") }
+        }
+        s.output.push("F9    Toggle breakpoint\nF10   Step over\nF11   Step into\nShift F11   Step out")
+    } else if name == "about" {
+        s.output = "Bloide   ·   A Blood IDE\nNative desktop   ·   Blood document engine\nRenderer   ${s.renderer}"
+    } else {
+        let engine = if s.bundled { "Bundled Blood WASM" } else { "System Blood CLI" }
+        s.output = "Local workspace   ${s.root}\n${s.files.len()} files\nRenderer   ${s.renderer}\nCompiler   $engine"
+    }
+}
+
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
-    let code = ui.key("root").child("body").child("main").child("code")
+    let code = code_id()
+    if s.arranged && s.tabs.is_empty() {
+        let needs_file = match msg {
+            .Prompt(id) => id == "find" || id == "rename" || id == "rename-file" || id == "delete" || id == "download" || id == "go-line"
+            .Action(id) => match id {
+                "undo" | "redo" | "select-all" | "breakpoint" | "format" | "format-selection" | "rename" |
+                "comment" | "indent" | "outdent" | "complete" | "definition" | "references" => true
+                _ => false
+            }
+            .Save | .Find => true
+            _ => false
+        }
+        if needs_file { s.status = "Open a file first"; return move cmds }
+    }
+    if !(msg is .Input) { s.hide_hover() }
     match move msg {
         .Input(e, cell) => s.input(move e, cell, mut cmds)
-        .Panel(name) => {
-            if name == "help" {
-                s.output = "Bloide   ·   Keyboard shortcuts\nCtrl+P  Go to file       Ctrl+G  Go to line       Ctrl+F  Find       F3  Next match\nCtrl+/  Comment          Alt+Shift+F  Format      Ctrl+Space  Complete\nF12  Definition          Shift+F12  References    F2  Rename\nCtrl+S  Save             Ctrl+Shift+S  Save all   F5  Run or stop"
-                s.menu = ""
-            } else if name == "output" {
-                s.output = if s.output.is_empty() { "Output\nNo command running. Use Check, Test or Run." } else { "" }
-                s.menu = ""
-            } else if name == "project" {
-                s.output = "Local workspace   ${s.root}\n${s.files.len()} files\nRenderer   ${s.renderer}\nCommands   blood check, blood test, blood run, blood run --dev --symbols"
-                s.menu = ""
-            } else {
-                s.menu = if name == s.menu { "" } else { move name }
+        .Panel(name) => { s.close_picker(); s.show_panel(name); cmds.focus(code) }
+        .MenuHover(name) => {
+            if !s.menu.is_empty() { s.menu = move name; s.menu_pick = 0 }
+        }
+        .MenuCommand(id) => {
+            s.menu = ""
+            cmds.focus(code)
+            cmds.send(command_for(id))
+        }
+        .MenuKey(key) => s.menu_key(key, mut cmds)
+        .ScrollTabs(first, n, previous) => {
+            s.manual_tabs = true
+            s.tab_offset = first
+            if n < s.tabs.len() {
+                if previous && s.tab_offset > 0 { s.tab_offset -= 1 }
+                else if !previous && s.tab_offset + n < s.tabs.len() { s.tab_offset += 1 }
             }
+        }
+        .ResetExample => { s.resetting = false; s.request = "example"; cmds.focus(code) }
+        .DragTab(i, ev) => {
+            s.tab_drag(i, ev)
+            if ev.kind is .End { cmds.focus(code) }
         }
         .ToggleSidebar => { s.sidebar_hidden = !s.sidebar_hidden; s.menu = "" }
         .ToggleFolder(folder) => s.toggle_folder(folder)
-        .CloseTab(i) => {
-            if s.files[i].dirty { s.status = "Save changes before closing this tab" }
-            else if s.tabs.len() < 2 { cmds.send(.Close) }
-            else {
-                let kept: Vec<u64> = []
-                for item in s.tabs { if item != i { kept.push(item) } }
-                s.tabs = move kept
-                if i == s.active { s.open_index = .Some(s.tabs[0]) }
-            }
-            cmds.focus(code)
-        }
-        .Open(i) => { s.menu = ""; s.open_index = .Some(i); cmds.focus(code) }
+        .CloseTab(i) => { s.close_tab(i); s.close_picker(); cmds.focus(code) }
+        .Open(i) => { s.menu = ""; s.close_picker(); s.open_index = .Some(i); cmds.focus(code) }
         .Save => { s.menu = ""; s.request = "save"; cmds.focus(code) }
-        .Query(q) => s.query = move q
-        .Prompt(mode) => {
-            s.menu = ""
-            if s.mode == "find" { s.last_query = s.query.clone() }
-            s.mode = move mode
-            s.query = if s.mode == "find" { s.last_query.clone() } else { "" }
-            cmds.focus(ui.key("root").child("toolbar").child("query"))
-        }
-        .Submit => {
-            if s.mode == "find" { cmds.send(.Find) }
-            else {
-                if s.mode == "file" { s.open_match() }
-                else { s.request = s.mode.clone() }
-                cmds.focus(code)
-            }
-        }
+        .Query(q) => s.pick(.Query(move q), mut cmds)
+        .Prompt(mode) => { s.menu = ""; s.pick(.Show(move mode), mut cmds) }
+        .Submit => s.pick(.Submit, mut cmds)
+        .Pick(event) => s.pick(move event, mut cmds)
+        .Find => s.pick(.Next, mut cmds)
         .Action(action) => {
             s.menu = ""
-            if action == "scenery" { s.scenery = !s.scenery }
-            else if action == "undo" || action == "redo" {
-                let ch = if action == "undo" { 'z' } else { 'y' }
-                s.key(.Char { ch }, ui.Mods { ctrl: true }, mut cmds)
-                s.outline_due = std.perf.now_ns() + 300_000_000
-                s.explorer_rev += 1
-                s.files[s.active].reveal(s.rows, s.cols)
-            } else { s.request = move action }
+            let i = s.active
+            match action {
+                "example" => { s.resetting = true; s.pending = "" }
+                "scenery" => s.scenery = !s.scenery
+                "theme" => { s.midnight = !s.midnight; s.explorer_rev += 1 }
+                "live" => {
+                    s.live = !s.live
+                    s.status = if s.live { "Automatic checks enabled" } else { "Automatic checks disabled" }
+                    s.check_due = if s.live && s.bundled { std.perf.now_ns() + 1 } else { 0 }
+                }
+                "zoom-in" | "zoom-out" | "zoom-reset" => {
+                    s.code_size = if action == "zoom-in" { std.num.min(32.0f32, s.code_size + 1.0) }
+                        else if action == "zoom-out" { std.num.max(10.0f32, s.code_size - 1.0) }
+                        else { CODE_SIZE }
+                    s.row_height = ROW * s.code_size / CODE_SIZE
+                }
+                "select-all" => s.files[i].select(0, s.files[i].meta[0])
+                "close-current" => s.close_tab(i)
+                "breakpoint" => {
+                    let path = source_path(s.root, s.files[i].path)
+                    let line = s.files[i].line(s.files[i].meta[3], false)[0].to_u64()
+                    s.jobs.point(path, line)
+                    s.status = if s.jobs.marked(path, line) { "Breakpoint on line $line" } else { "Removed breakpoint on line $line" }
+                }
+                "undo" | "redo" => {
+                    let ch = if action == "undo" { 'z' } else { 'y' }
+                    s.key(.Char { ch }, ui.Mods { ctrl: true }, mut cmds)
+                    s.outline_due = std.perf.now_ns() + 300_000_000
+                    s.explorer_rev += 1
+                    s.files[s.active].reveal(s.rows, s.cols)
+                }
+                _ => s.request = move action
+            }
             cmds.focus(code)
         }
         .Jump(j) => {
             if j < s.outline.len() && s.outline_due == 0 {
                 let pos = s.outline[j].start
+                let here = s.location()
+                s.record_location(here)
+                s.remember_tab()
                 s.files[s.active].select(pos, pos)
                 s.files[s.active].reveal(s.rows, s.cols)
                 cmds.focus(code)
             }
-        }
-        .Find => {
-            if s.mode == "find" { s.last_query = s.query.clone() }
-            if s.files[s.active].find(s.last_query) {
-                s.files[s.active].reveal(s.rows, s.cols)
-                s.status = "Match"
-            } else { s.status = "No match" }
-            cmds.focus(code)
         }
         .Start(action) => { s.menu = ""; s.start(action) }
         .Trust => {
@@ -212,10 +209,12 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.trusted = true
             s.start(action)
         }
-        .HideOutput => s.output = ""
+        .HideOutput => s.panel = false
         .Cancel => {
             s.pending = ""
+            s.resetting = false
             s.closing = false
+            s.close_picker()
             s.mode = "file"
             s.menu = ""
             s.query = ""
@@ -226,6 +225,12 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Discard => cmds.quit()
     }
     move cmds
+}
+
+priv fn bundled_worker(dir: str) -> bool needs { std.sys.Fs } {
+    if dir.is_empty() { return false }
+    let info = std.sys.Fs.lstat(std.path.join(dir, "compiler-worker")) ?? return false
+    info.kind is .File
 }
 
 fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -245,6 +250,10 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
     s.row_cache = new_row_cache()
     defer drop_row_cache(s.row_cache)
     let scene = ui.Scene.new<Msg>(1120.0, 760.0)
+    let dir = std.sys.Env.var_non_empty("BLOIDE_ASSETS") ?? ""
+    s.bundled = bundled_worker(dir)
+    let tx = Transport {}
+    defer tx.close()
     let runner = Runner {}
     defer runner.close()
     let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
@@ -253,6 +262,19 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
         if s.outline_due != 0 && std.perf.now_ns() >= s.outline_due {
             s.refresh_outline()
             scene.invalidate()
+        }
+        let now = std.perf.now_ns()
+        if s.hover.due != 0 && now >= s.hover.due {
+            s.resolve_hover()
+            scene.invalidate()
+        }
+        if s.poll_job(mut tx) { scene.invalidate() }
+        if s.check_due != 0 && now >= s.check_due && !s.running {
+            s.check_due = 0
+            if s.live && s.bundled {
+                s.begin_job(mut tx, dir, "check", true)
+                scene.invalidate()
+            }
         }
         if runner.poll() {
             s.output = runner.output.clone()
@@ -266,13 +288,13 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
         }
         if first {
             first = false
-            scene.input_with(mut s, .Focus { id: ui.key("root").child("body").child("main").child("code") }, draw, on)
+            scene.input_with(mut s, .Focus { id: code_id() }, draw, on)
         }
         // Keep polling responsive while a frame is waiting on the compositor.
         // Idle windows sleep until the next input or outline deadline.
         let delay = if window.has_pending_submit() { 4u64 }
-            else if active || s.running { 16u64 }
-            else if s.outline_due != 0 { 32u64 }
+            else if active || (s.jobs.running && !s.jobs.paused) || runner.running { 16u64 }
+            else if s.outline_due != 0 || s.hover.due != 0 || (s.check_due != 0 && !s.running) { 32u64 }
             else { 250u64 }
         let n = window.poll_window(delay, mut events, mut scene, ui.OutlineText {})
         for j in 0..n {
@@ -281,9 +303,10 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
                 scene.invalidate()
                 continue
             }
+            let previous_due = s.outline_due
             if !window.route_event_with(events[j], mut scene, mut s, draw, on) { return 0 }
             if s.open_index is .Some(i) {
-                s.switch_to(i)
+                s.visit(i)
                 s.open_index = .None
                 if s.mode == "file" { s.query = "" }
                 scene.invalidate()
@@ -305,20 +328,46 @@ fn run(mut s: State) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Env, 
                     s.create_entry(action == "newfolder")
                     s.mode = "file"
                     s.query = ""
-                } else if action == "stop" || action == "run" || action == "test" || action == "check" || action == "debug" {
-                    if action == "stop" || (s.trusted && s.save(true)) {
+                    s.edited()
+                } else if action == "example" {
+                    if s.background { tx.stop(); s.jobs.stop(); s.background = false }
+                    s.reset_example(dir)
+                } else if action == "open" || action == "import" || action == "rename-file" || action == "delete" || action == "download" || action == "export" {
+                    if s.background { tx.stop(); s.jobs.stop(); s.background = false }
+                    s.workspace_action(action)
+                    s.mode = "file"
+                    s.query = ""
+                    s.edited()
+                } else if action == "diagnostics" {
+                    if !s.background {
+                        s.output = s.jobs.output.clone()
+                        s.panel = true
+                        s.job_line()
+                    }
+                } else if action == "back" || action == "forward" {
+                    s.navigate_to(action == "forward")
+                } else if action.starts_with("picker-") {
+                    s.picker_action(action)
+                } else if action == "stop" || action == "run" || action == "test" || action == "check" || action == "debug" ||
+                          action == "step" || action == "over" || action == "out" || action == "continue" {
+                    if s.bundled {
+                        s.job_command(mut tx, dir, action)
+                    } else if action == "stop" || (s.trusted && !s.running && (action == "check" || action == "test" || action == "run" || action == "debug") && s.save(true)) {
                         if action == "stop" { runner.stop() } else { runner.start(s.root, action) }
                         s.running = runner.running
                         s.output = runner.output.clone()
+                        s.panel = true
                     }
                 } else {
-                    let old = s.active
                     s.edit_action(action)
-                    if old != s.active { s.remember_tab() }
-                    if s.mode != "find" { s.mode = "file"; s.query = "" }
+                    if !s.picker.open { s.mode = "file"; s.query = "" }
+                    if action == "rename" || action.starts_with("format") || action == "comment" || action.ends_with("dent") {
+                        s.edited()
+                    }
                 }
                 scene.invalidate()
             }
+            if s.outline_due != 0 && s.outline_due != previous_due { s.edited() }
         }
     }
     0

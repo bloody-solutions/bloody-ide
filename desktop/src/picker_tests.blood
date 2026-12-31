@@ -1,0 +1,192 @@
+namespace studio
+
+test "file and command filters keep distinct paths and wrap through rows" {
+    let s = State { root: "/work" }
+    for path in ["src/parser.blood", "tests/parser.blood", "src/main.blood"] {
+        s.files.push(Buffer { path: "/work/$path" })
+    }
+    let cmds = ui.Cmds.new<Msg>()
+    s.pick(.Show("file"), mut cmds)
+    assert s.picker.open && s.picker.rows.len() == 3
+    s.pick(.Query("Parser"), mut cmds)
+    assert s.picker.rows.len() == 2 && s.picker.rows[1].text == "tests/parser.blood"
+    s.pick(.Previous, mut cmds)
+    assert s.picker.index == 1
+    s.pick(.Next, mut cmds)
+    assert s.picker.index == 0
+    s.pick(.Query("TESTS/"), mut cmds)
+    assert s.picker.rows[0].file == 1
+    s.pick(.Show("palette"), mut cmds)
+    let items = palette_items()
+    let shared = 0u64
+    for line in shared_commands().split("\n") {
+        let fields = line.trim().split("|")
+        if fields.len() != 4 { continue }
+        let entry = items[shared]
+        assert entry.menu == fields[0] && entry.id == fields[1]
+        assert entry.name == fields[2] && entry.shortcut == fields[3]
+        shared += 1
+    }
+    assert shared > 0 && shared < items.len()
+    for entry in items[shared..] { assert entry.menu == "native" }
+    s.pick(.Scroll(0.5, 8), mut cmds)
+    assert s.picker.index == 0
+    s.pick(.Scroll(0.5, 8), mut cmds)
+    assert s.picker.first == 1 && s.picker.index == 1
+    s.pick(.Scroll(99.0, 8), mut cmds)
+    assert s.picker.first + 8 == s.picker.rows.len()
+    s.pick(.Query("format seL"), mut cmds)
+    assert s.picker.index == 0 && s.picker.first == 0
+    assert s.picker.rows.len() == 1
+    assert s.picker.rows[0].command == "format-selection"
+    s.close_picker()
+    assert !s.picker.open && s.query == ""
+}
+
+test "find, previous, match case and whole word all share the document selection" {
+    let s = State { root: "/work" }
+    let b = Buffer { path: "/work/test.blood" }
+    b.open("🍀 app App apple app")
+    s.files.push(move b)
+    defer s.close()
+    let cmds = ui.Cmds.new<Msg>()
+    s.tabs.push(0)
+    s.files[0].select(6, 3)
+    s.pick(.Show("find"), mut cmds)
+    assert s.query == "app" && s.last_query == "app"
+    s.pick(.Submit, mut cmds)
+    assert s.files[0].meta[2] == 7
+    s.pick(.Whole, mut cmds)
+    s.pick(.Next, mut cmds)
+    assert s.files[0].meta[2] == 17
+    s.pick(.Case, mut cmds)
+    s.pick(.Previous, mut cmds)
+    assert s.files[0].meta[2] == 3
+    s.close_picker()
+    s.pick(.Previous, mut cmds)
+    assert s.files[0].meta[2] == 17 && !s.files[0].dirty
+}
+
+test "replace all searches the original text just once and one undo restores it" {
+    let s = State { root: "/work" }
+    let b = Buffer { path: "/work/main.blood" }
+    b.open("Go go goat\nGO")
+    s.files.push(move b)
+    defer s.close()
+    let cmds = ui.Cmds.new<Msg>()
+    s.tabs.push(0)
+    s.pick(.Show("replace"), mut cmds)
+    s.pick(.Query("go"), mut cmds)
+    s.pick(.Whole, mut cmds)
+    s.pick(.Replacement("🍀 go"), mut cmds)
+    s.pick(.ReplaceAll, mut cmds)
+    assert s.files[0].slice(0, s.files[0].meta[0]) == "🍀 go 🍀 go goat\n🍀 go"
+    assert s.files[0].meta[3] == 5 && s.files[0].dirty
+    assert editor.replay(s.files[0].handle, false, mut s.files[0].meta)
+    assert s.files[0].slice(0, s.files[0].meta[0]) == "Go go goat\nGO"
+    s.pick(.Replacement(""), mut cmds)
+    s.pick(.Replace, mut cmds)
+    assert s.files[0].slice(0, s.files[0].meta[0]) == " go goat\nGO"
+    assert s.files[0].meta[2] == 1 && s.files[0].meta[3] == 3
+}
+
+test "interactive completion waits for acceptance and filters as typing continues" {
+    let s = State { root: "/work" }
+    let b = Buffer { path: "/work/main.blood" }
+    b.open("pub fn word() { sta }")
+    b.select(19, 19)
+    s.files.push(move b)
+    defer s.close()
+    let cmds = ui.Cmds.new<Msg>()
+    s.suggest(["state", "stamp", "statue"])
+    assert s.picker.open && s.picker.rows.len() == 3 && !s.files[0].dirty
+    s.files[0].insert("t")
+    s.update_completion()
+    assert s.picker.rows.len() == 2
+    s.pick(.Next, mut cmds)
+    s.pick(.Submit, mut cmds)
+    assert !s.picker.open && s.files[0].slice(0, s.files[0].meta[0]) == "pub fn word() { statue }"
+}
+
+test "project search includes unsaved text, opens the selected hit and leaves other files alone" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-picker") { dir =>
+            std.sys.Fs.write_atomic(std.path.join(dir, "lib.blood"), "namespace demo\nfn apple() {}")?
+            std.sys.Fs.write_atomic(std.path.join(dir, "main.blood"), "namespace demo\n")?
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            let cmds = ui.Cmds.new<Msg>()
+            s.files[s.active].insert("// apple\n")
+            s.pick(.Show("search"), mut cmds)
+            s.pick(.Query("APPLE"), mut cmds)
+            assert s.files[0].handle == 0
+            s.pick(.Submit, mut cmds)
+            assert s.request == "picker-search"
+            s.picker_action("picker-search")
+            assert s.picker.rows.len() == 2
+            assert s.picker.rows[0].detail == "lib.blood:2:4"
+            s.pick(.Choose(0), mut cmds)
+            assert s.request == "picker-jump"
+            s.picker_action("picker-jump")
+            assert s.active == 0 && !s.picker.open
+            assert s.files[0].slice(s.files[0].meta[2], s.files[0].meta[3]) == "apple"
+            assert s.files[1].dirty
+            assert std.sys.Fs.read_text(std.path.join(dir, "main.blood"))? == "namespace demo\n"
+        }?
+    }
+}
+
+test "the dialog owns typing and restores editor focus on Escape or an outside click" {
+    let b = Buffer { path: "/app/main.blood" }
+    b.open("apple")
+    let s = State { root: "/app" }
+    s.files.push(move b)
+    s.tabs.push(0)
+    defer s.close()
+    let w = ui.Scene.new<Msg>(1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let code = code_id()
+    w.input_with(mut s, .Focus { id: code }, draw, on)
+    w.input_with(mut s, .Key { key: .Char { ch: 'f' }, mods: ui.Mods { ctrl: true } }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Commit { text: "apple" }, draw, on)
+    w.input_with(mut s, .Key { key: .Tab }, draw, on)
+    w.input_with(mut s, .Commit { text: "pear" }, draw, on)
+    assert s.query == "apple" && s.picker.replacement == "pear" && !s.files[0].dirty
+    w.input_with(mut s, .Key { key: .Escape }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert !s.picker.open
+    w.input_with(mut s, .Key { key: .Char { ch: 'p' }, mods: ui.Mods { ctrl: true } }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.picker.open && s.mode == "file"
+    w.input_with(mut s, .Down { x: 914.0, y: 450.0 }, draw, on)
+    w.input_with(mut s, .Up { x: 914.0, y: 450.0 }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert !s.picker.open
+    w.input_with(mut s, .Commit { text: "green " }, draw, on)
+    assert s.files[0].slice(0, s.files[0].meta[0]) == "green apple"
+}
+
+test "a palette command transfers keyboard focus to the next prompt" {
+    let b = Buffer { path: "/app/main.blood" }
+    b.open("apple")
+    let s = State { root: "/app" }
+    s.files.push(move b)
+    s.tabs.push(0)
+    defer s.close()
+    let w = ui.Scene.new<Msg>(1120.0, 760.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Focus { id: code_id() }, draw, on)
+    w.input_with(mut s, .Key { key: .Char { ch: 'p' }, mods: ui.Mods { ctrl: true, shift: true } }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Commit { text: "go to line" }, draw, on)
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    assert s.picker.open && s.mode == "go-line"
+    w.input_with(mut s, .Commit { text: "1" }, draw, on)
+    w.input_with(mut s, .Key { key: .Enter }, draw, on)
+    assert s.request == "go-line" && s.query == "1" && !s.picker.open
+    assert !s.changed()
+}

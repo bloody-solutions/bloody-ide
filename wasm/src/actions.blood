@@ -5,47 +5,7 @@ priv fn item(action: str, label: str, key: str) -> str {
 }
 
 priv fn commands(menu: str, query: str, first: bool) -> str {
-    let source = """
-    file-menu|new|New file|
-    file-menu|open|Open file|Ctrl O
-    file-menu|import|Open ZIP project|
-    file-menu|files|Go to file|Ctrl P
-    file-menu|rename-file|Rename file|
-    file-menu|delete|Delete file|
-    file-menu|save|Save locally|Ctrl S
-    file-menu|download|Download file|
-    file-menu|export|Download ZIP project|
-    file-menu|example|Reset example|
-    edit-menu|undo|Undo|Ctrl Z
-    edit-menu|redo|Redo|Ctrl Shift Z
-    edit-menu|select-all|Select all|Ctrl A
-    edit-menu|find|Find and replace|Ctrl F
-    edit-menu|goto|Go to line|Ctrl G
-    edit-menu|complete|Complete word|Ctrl Space
-    edit-menu|definition|Go to definition|F12
-    edit-menu|refs|Find references|Shift F12
-    edit-menu|rename|Rename symbol|F2
-    edit-menu|comment|Toggle comment|Ctrl /
-    edit-menu|indent|Indent|Tab
-    edit-menu|outdent|Outdent|Shift Tab
-    edit-menu|format|Format file|Alt Shift F
-    edit-menu|format-selection|Format selection|
-    view-menu|toggle-side|Toggle sidebar|
-    view-menu|toggle-panel|Toggle output|
-    view-menu|theme|Switch colour theme|
-    view-menu|zoom-in|Increase font|Ctrl +
-    view-menu|zoom-out|Decrease font|Ctrl -
-    view-menu|zoom-reset|Reset font|Ctrl 0
-    view-menu|live|Toggle automatic checks|
-    help-menu|palette|All commands|Ctrl Shift P
-    help-menu|help|Keyboard shortcuts|
-    help-menu|about|About Bloide|
-    compiler|run|Run|Ctrl Enter
-    compiler|check|Check|
-    compiler|test|Test|
-    compiler|debug|Debug|F5
-    compiler|stop|Stop|
-    """
+    let source = shared_commands()
     let html = ""
     let needle = std.text.ascii_lower_str(query)
     for line in source.split("\n") {

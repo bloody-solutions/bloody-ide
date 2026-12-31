@@ -1,0 +1,50 @@
+namespace studio
+
+test "compiler requests are byte framed and preserve source separators and full debugger handles" {
+    provide { std.sys.Host } {
+        let tx = Transport {}
+        defer tx.close()
+        tx.submit(r#"{"op":"run","mode":2,"entry":"demo.main","source":"a\u0000β\n"}"#)
+        assert (tx.outgoing.to_str() ?? "") == "1 2 0 5 9\na\0β\ndemo.main"
+        tx.stop()
+        tx.submit(r#"{"op":"tests","source":"💚"}"#)
+        assert (tx.outgoing.to_str() ?? "") == "2 0 0 4 0\n💚"
+        tx.stop()
+        tx.submit(r#"{"op":"resume","handle":"18446744073709551615","command":"{}"}"#)
+        assert (tx.outgoing.to_str() ?? "") == "3 0 18446744073709551615 2 0\n{}"
+        tx.stop()
+        assert tx.poll() is .None
+        tx.submit(r#"{"op":"resume","handle":"abc","command":"{}"}"#)
+        assert tx.poll() is .Some("error:Invalid debugger handle.")
+        assert tx.poll() is .None
+    }
+}
+
+test "compiler replies can split in the prefix and in the middle of a UTF-8 character" {
+    let b = std.bytes.Bytes.new()
+    let expected: Option<u64> = .None
+    b.push_str("1")
+    assert transport_reply(mut b, mut expected) is .None
+    b.push_str("0\nstdout:0")
+    assert transport_reply(mut b, mut expected) is .None
+    assert expected == .Some(10u64)
+    b.push_byte(0xc3)
+    assert transport_reply(mut b, mut expected) is .None
+    b.push_byte(0xa9)
+    assert transport_reply(mut b, mut expected) is .Some("stdout:0é")
+}
+
+test "compiler replies reject oversized lengths, unexpected bytes and invalid UTF-8" {
+    for frame in ["-1\n", "\n", "0\n", "2097153\n", "1\nab", "1.5\n"] {
+        let b = std.bytes.Bytes.new()
+        let expected: Option<u64> = .None
+        b.push_str(frame)
+        let raw = transport_reply(mut b, mut expected) ?? ""
+        assert raw.starts_with("error:")
+    }
+    let b = std.bytes.Bytes.new()
+    let expected: Option<u64> = .None
+    b.push_str("1\n")
+    b.push_byte(0xff)
+    assert transport_reply(mut b, mut expected) is .Some("error:Invalid UTF-8 from compiler.")
+}

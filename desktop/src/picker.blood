@@ -1,0 +1,633 @@
+namespace studio
+
+// As with the WebAssembly shell, file and command pickers match substrings.
+// Keep project I/O in explicit actions, outside the query callback and draw pass.
+enum PickMsg {
+    Show(str)
+    Query(str)
+    Replacement(str)
+    FocusReplacement
+    FocusQuery
+    Next
+    Previous
+    Scroll(f32, u64)
+    Submit
+    Choose(u64)
+    Replace
+    ReplaceAll
+    Case
+    Whole
+    Dismiss
+}
+
+struct PickRow {
+    text: str
+    detail: str = ""
+    command: str = ""
+    file: u64 = 0
+    start: u32 = 0
+    end: u32 = 0
+}
+
+struct Picker {
+    open: bool = false
+    rows: Vec<PickRow> = []
+    index: u64 = 0
+    first: u64 = 0
+    wheel: f32 = 0.0
+    replacement: str = ""
+    match_case: bool = false
+    whole: bool = false
+    searched: bool = false
+    truncated: bool = false
+    suggestions: Vec<str> = []
+    start: u32 = 0
+}
+
+priv fn Picker.reset_list(mut p: Picker) {
+    p.rows.clear()
+    p.index = 0
+    p.first = 0
+    p.wheel = 0.0
+    p.searched = false
+    p.truncated = false
+}
+
+fn State.close_picker(mut s: State) {
+    if !s.picker.open { return }
+    s.picker.open = false
+    s.picker.reset_list()
+    s.picker.suggestions.clear()
+    s.query = ""
+    s.mode = "file"
+}
+
+priv fn State.picker_path(s: State, i: u64) -> str {
+    let path = s.files[i].path
+    let base = s.root.len() + (if s.root.ends_with("/") { 0u64 } else { 1u64 })
+    if path.len() <= base || !path.starts_with(s.root) { return path.clone() }
+    path[base..].clone()
+}
+
+priv fn State.filter_picker(mut s: State) {
+    s.picker.reset_list()
+    let needle = std.text.ascii_lower_str(s.query)
+    if s.mode == "file" {
+        for i in 0..s.files.len() {
+            let path = s.picker_path(i)
+            if !std.text.ascii_lower_str(path).contains(needle) { continue }
+            let detail = if s.files[i].dirty { "Modified" } else if s.tabs.contains(i) { "Open" } else { "" }
+            s.picker.rows.push(PickRow { text: move path, detail: move detail, file: i })
+        }
+    } else if s.mode == "palette" {
+        for item in palette_items() {
+            if std.text.ascii_lower_str(item.name).contains(needle) {
+                s.picker.rows.push(PickRow { text: item.name.clone(), command: item.id.clone(), detail: item.shortcut.clone() })
+            }
+        }
+    }
+}
+
+priv fn State.prompt_picker(mut s: State, mode: str) {
+    s.close_picker()
+    s.menu = ""
+    s.mode = if mode == "replace" { "find" } else { mode.clone() }
+    s.picker.open = true
+    s.query = ""
+    if !s.files.is_empty() && (s.mode == "find" || s.mode == "search") {
+        let b = s.files[s.active]
+        let a = std.num.min(b.meta[2], b.meta[3])
+        let z = std.num.max(b.meta[2], b.meta[3])
+        if a < z && z - a <= 4096 {
+            let selection = b.slice(a, z)
+            if !selection.contains("\n") { s.last_query = move selection }
+        }
+        s.query = s.last_query.clone()
+    }
+    s.filter_picker()
+}
+
+priv fn State.after_picker_edit(mut s: State) {
+    s.explorer_rev += 1
+    s.outline_due = std.perf.now_ns() + 300_000_000
+    s.files[s.active].reveal(s.rows, s.cols)
+}
+
+priv fn find_from(b: Buffer, pattern: [u16], from: u32, backwards: bool, p: Picker) -> i32 {
+    let hit = editor.find(b.handle, pattern, from, backwards, !p.match_case, p.whole)
+    if hit >= 0 { return hit }
+    let edge = if backwards { b.meta[0] } else { 0u32 }
+    editor.find(b.handle, pattern, edge, backwards, !p.match_case, p.whole)
+}
+
+// Read the original once and replace the entire result in a single undo step.
+// The next match is always sought in the unchanged document.
+priv fn State.replace_all(mut s: State, pattern: [u16]) {
+    let i = s.active
+    let b = s.files[i]
+    let length = b.meta[0].to_u64()
+    let insertion = std.utf16.utf8_to_utf16(s.picker.replacement)
+    let hit = editor.find(b.handle, pattern, 0, false, !s.picker.match_case, s.picker.whole)
+    if hit < 0 { s.status = "No matches"; return }
+    let original = Vec.filled<u16>(length, 0u16)
+    let _ = editor.read(b.handle, 0, mut original.view_of_mut())
+    let output = Vec.with_capacity<u16>(length)
+    let cursor = 0u64
+    let caret = 0u32
+    let count = 0u64
+    while hit >= 0 {
+        let start = hit.to_u64()
+        if output.len() + start - cursor + insertion.len() > 32_000_000 {
+            s.status = "Replacement too large"
+            return
+        }
+        for unit in original[cursor..start] { output.push(unit) }
+        for unit in insertion { output.push(unit) }
+        if count == 0 { caret = output.len().to_u32() }
+        count += 1
+        cursor = start + pattern.len()
+        hit = editor.find(b.handle, pattern, cursor.to_u32(), false, !s.picker.match_case, s.picker.whole)
+    }
+    if output.len() + length - cursor > 32_000_000 { s.status = "Replacement too large"; return }
+    for unit in original[cursor..] { output.push(unit) }
+    s.files[i].change(0, length.to_u32(), output, caret)
+    s.after_picker_edit()
+    s.status = "Replaced $count"
+}
+
+priv fn State.find_text(mut s: State, backwards: bool, replace: bool, all: bool) {
+    if s.files.is_empty() || s.tabs.is_empty() { s.status = "Open a file first"; return }
+    if s.last_query.is_empty() { s.status = "Enter text to find"; return }
+    let pattern = std.utf16.utf8_to_utf16(s.last_query)
+    if all { s.replace_all(pattern); return }
+    let i = s.active
+    let a = std.num.min(s.files[i].meta[2], s.files[i].meta[3])
+    let z = std.num.max(s.files[i].meta[2], s.files[i].meta[3])
+    let from = if backwards { a } else { z }
+    if replace {
+        let hit = find_from(s.files[i], pattern, a, false, s.picker)
+        if hit < 0 { s.status = "No matches"; return }
+        let start = hit.to_u32()
+        let insertion = std.utf16.utf8_to_utf16(s.picker.replacement)
+        from = start + insertion.len().to_u32()
+        s.files[i].change(start, start + pattern.len().to_u32(), insertion, from)
+        s.after_picker_edit()
+    }
+    let hit = find_from(s.files[i], pattern, from, backwards, s.picker)
+    if hit < 0 {
+        s.status = if replace { "Replaced" } else { "No matches" }
+        return
+    }
+    s.files[i].select(hit.to_u32(), hit.to_u32() + pattern.len().to_u32())
+    s.files[i].reveal(s.rows, s.cols)
+    s.status = if replace { "Replaced" } else { "Match" }
+}
+
+// Keep line indexes and any unsaved edits from the existing editor. The shared
+// search routine takes UTF-16 offsets, as do the reference ranges.
+priv fn State.add_location(mut s: State, file: u64, a: u32, z: u32) {
+    let path = s.picker_path(file)
+    let b = s.files[file]
+    let line = b.line(a, false)
+    let first = std.num.max(line[1], a - std.num.min(30u32, a))
+    let last = std.num.min(line[2], a + 95)
+    let text = b.slice(first, last)
+    let detail = "${path}:${line[0]}:${a - line[1] + 1}"
+    s.picker.rows.push(PickRow { file, start: a, end: z, text: text.trim().clone(), detail: move detail })
+}
+
+fn State.reference_list(mut s: State, hits: [Symbol]) {
+    s.close_picker()
+    if hits.is_empty() { s.status = "No references here"; return }
+    s.picker.open = true
+    s.mode = "references"
+    s.query = ""
+    for hit in hits { s.add_location(hit.file, hit.start, hit.end) }
+    s.status = "${hits.len()} matches including the declaration"
+}
+
+// Scan an explicit search on Enter. Never synchronously open the project on
+// each keystroke. Bound both filesystem reads and retained result strings.
+priv fn State.search_project(mut s: State) needs { std.sys.Fs } {
+    if s.query.is_empty() { s.status = "Enter text to search"; return }
+    let pattern = std.utf16.utf8_to_utf16(s.query)
+    s.picker.reset_list()
+    s.picker.searched = true
+    let remaining = 8u64 * 1024 * 1024
+    for i in 0..s.files.len() {
+        if i >= 256 || s.picker.rows.len() >= 512 { s.picker.truncated = true; break }
+        if s.files[i].handle == 0 {
+            let path = s.files[i].path
+            let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, remaining) ?? {
+                s.picker.truncated = true
+                continue
+            }
+            let text = std.text.from_utf8_slice(bytes.view_of()) ?? {
+                s.picker.truncated = true
+                continue
+            }
+            s.files[i].open(move text)
+        }
+        let b = s.files[i]
+        let size = std.num.max(b.saved.len(), b.meta[0].to_u64())
+        if size > remaining { s.picker.truncated = true; continue }
+        remaining -= size
+        let h = b.handle
+        let cursor = 0u32
+        while cursor < s.files[i].meta[0] {
+            let hit = editor.find(h, pattern, cursor, false, !s.picker.match_case, s.picker.whole)
+            if hit < 0 { break }
+            if s.picker.rows.len() >= 512 { s.picker.truncated = true; break }
+            cursor = hit.to_u32() + pattern.len().to_u32()
+            s.add_location(i, hit.to_u32(), cursor)
+        }
+    }
+    let count = s.picker.rows.len()
+    s.status = if s.picker.truncated { "$count matches in partial results" } else { "$count matches" }
+}
+
+fn State.picker_action(mut s: State, action: str) needs { std.sys.Fs } {
+    if !s.picker.open { return }
+    if action == "picker-search" { s.search_project(); return }
+    if action != "picker-jump" || s.picker.index >= s.picker.rows.len() { return }
+    let row = s.picker.rows[s.picker.index]
+    let file = row.file
+    let start = row.start
+    let end = row.end
+    s.close_picker()
+    if file >= s.files.len() { return }
+    let here = s.location()
+    s.visit(file)
+    if here.file == file && here.pos != end { s.record_location(here) }
+    if s.active != file || end > s.files[file].meta[0] { return }
+    s.files[file].select(start, end)
+    s.files[file].reveal(s.rows, s.cols)
+}
+
+fn State.suggest(mut s: State, move choices: Vec<str>) {
+    s.close_picker()
+    if choices.is_empty() { s.status = "No completions"; return }
+    s.mode = "complete"
+    s.picker.open = true
+    s.picker.suggestions = move choices
+    let b = s.files[s.active]
+    s.picker.start = word_start(b, b.meta[3])
+    s.update_completion()
+}
+
+fn State.update_completion(mut s: State) {
+    if !s.picker.open || s.mode != "complete" { return }
+    let b = s.files[s.active]
+    let at = b.meta[3]
+    if at < s.picker.start || at - s.picker.start > 512 || word_start(b, at) != s.picker.start {
+        s.close_picker()
+        return
+    }
+    let word = b.slice(s.picker.start, at)
+    s.picker.reset_list()
+    for choice in s.picker.suggestions {
+        if choice.starts_with(word) && choice != word {
+            s.picker.rows.push(PickRow { text: choice.clone(), file: s.active, start: s.picker.start, end: at })
+        }
+    }
+    if s.picker.rows.is_empty() { s.close_picker() }
+}
+
+fn State.completion_key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>) -> bool {
+    if !s.picker.open || (s.mode != "complete" && s.mode != "references") { return false }
+    match key {
+        .Escape => { s.close_picker(); return true }
+        .Up => cmds.send(.Pick(.Previous))
+        .Down => cmds.send(.Pick(.Next))
+        .Enter | .Tab => cmds.send(.Pick(.Submit))
+        .Backspace => {
+            if s.mode != "complete" { s.close_picker() }
+            return false
+        }
+        .Char { .. } => {
+            if mods.cmd || mods.ctrl || s.mode != "complete" { s.close_picker() }
+            return false
+        }
+        _ => { s.close_picker(); return false }
+    }
+    true
+}
+
+priv fn State.pick_submit(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    let code = code_id()
+    if s.mode == "find" {
+        s.find_text(false, false, false)
+        return
+    }
+    if s.mode == "search" && !s.picker.searched {
+        s.request = "picker-search"
+        return
+    }
+    if !s.picker.open { return }
+    if s.mode != "file" && s.mode != "palette" && s.mode != "references" && s.mode != "complete" && s.mode != "search" {
+        if s.query.trim().is_empty() { s.status = "Enter a value"; return }
+        s.request = s.mode.clone()
+        // The filesystem action consumes query after this event. Preserve it until then.
+        s.picker.open = false
+        cmds.focus(code)
+        return
+    }
+    if s.picker.index >= s.picker.rows.len() { s.status = "No matches"; return }
+    let row = s.picker.rows[s.picker.index]
+    cmds.focus(code)
+    if s.mode == "file" {
+        let i = row.file
+        s.close_picker()
+        cmds.send(.Open(i))
+    } else if s.mode == "palette" {
+        let action = row.command.clone()
+        s.close_picker()
+        cmds.send(command_for(action))
+    } else if s.mode == "complete" {
+        let i = row.file
+        let start = row.start
+        let end = row.end
+        let chars = std.utf16.utf8_to_utf16(row.text)
+        s.close_picker()
+        if i != s.active || s.files[i].meta[3] != end { return }
+        s.files[i].change(start, end, chars, start + chars.len().to_u32())
+        s.after_picker_edit()
+    } else {
+        s.request = "picker-jump"
+    }
+}
+
+priv fn State.pick_move(mut s: State, backwards: bool) {
+    if !s.picker.open || s.mode == "find" {
+        s.find_text(backwards, false, false)
+        return
+    }
+    let n = s.picker.rows.len()
+    if n > 0 { s.picker.index = (s.picker.index + (if backwards { n - 1 } else { 1u64 })) % n }
+}
+
+priv fn Picker.first_visible(p: Picker, count: u64) -> u64 {
+    if p.rows.len() <= count { return 0 }
+    let first = std.num.min(p.first, p.rows.len() - count)
+    if p.index < first { return p.index }
+    if p.index >= first + count { return p.index + 1 - count }
+    first
+}
+
+priv fn Picker.scroll(mut p: Picker, rows: f32, count: u64) {
+    if p.rows.len() <= count { return }
+    p.wheel += rows
+    let n = std.f32.abs(p.wheel).to_u64()
+    if n == 0 { return }
+    let first = p.first_visible(count)
+    if p.wheel > 0.0 {
+        p.first = first + std.num.min(n, p.rows.len() - count - first)
+        p.wheel -= n.to_f32()
+    } else {
+        p.first = first - std.num.min(n, first)
+        p.wheel += n.to_f32()
+    }
+    p.index = p.first + (p.index - first)
+}
+
+priv fn picker_field() -> ui.Id {
+    ui.key("window").child("picker").child("place").child("dialog").child("prompt").child("query")
+}
+
+fn State.pick(mut s: State, move event: PickMsg, mut cmds: ui.Cmds<Msg>) {
+    match move event {
+        .Show(mode) => {
+            s.prompt_picker(mode)
+            cmds.focus(picker_field())
+        }
+        .Query(q) => {
+            if s.mode == "complete" || s.mode == "references" { s.close_picker() }
+            s.query = move q
+            if s.mode == "file" { s.picker.open = true }
+            if s.mode == "find" || s.mode == "search" { s.last_query = s.query.clone() }
+            if s.picker.open { s.filter_picker() }
+        }
+        .Replacement(q) => s.picker.replacement = move q
+        .FocusReplacement => cmds.focus(ui.key("window").child("picker").child("place").child("dialog").child("replace").child("value"))
+        .FocusQuery => cmds.focus(picker_field())
+        .Next => s.pick_move(false)
+        .Previous => s.pick_move(true)
+        .Scroll(rows, count) => s.picker.scroll(rows, count)
+        .Submit => s.pick_submit(mut cmds)
+        .Choose(i) => {
+            if i < s.picker.rows.len() { s.picker.index = i; s.pick_submit(mut cmds) }
+        }
+        .Replace => s.find_text(false, true, false)
+        .ReplaceAll => s.find_text(false, true, true)
+        .Case => { s.picker.match_case = !s.picker.match_case; if s.mode == "search" { s.filter_picker() } }
+        .Whole => { s.picker.whole = !s.picker.whole; if s.mode == "search" { s.filter_picker() } }
+        .Dismiss => {
+            s.close_picker()
+            cmds.focus(code_id())
+        }
+    }
+}
+
+priv fn picker_keys(mut v: ui.View<Msg>) {
+    v.on_key(.Enter, ui.Mods {}, .Pick(.Submit))
+    v.on_key(.Enter, ui.Mods { shift: true }, .Pick(.Previous))
+    v.on_key(.Up, ui.Mods {}, .Pick(.Previous))
+    v.on_key(.Down, ui.Mods {}, .Pick(.Next))
+    v.on_key(.F { n: 3 }, ui.Mods {}, .Pick(.Next))
+    v.on_key(.F { n: 3 }, ui.Mods { shift: true }, .Pick(.Previous))
+}
+
+priv fn picker_title(s: State) -> str {
+    match s.mode {
+        "file" => "Go to file"
+        "palette" => "Commands"
+        "search" => "Search project"
+        "find" => "Find and replace"
+        "references" => "References"
+        "go-line" => "Go to line"
+        "new" => "New file"
+        "newfolder" => "New folder"
+        "rename" => "Rename symbol"
+        "open" => "Open file or folder"
+        "import" => "Open ZIP project"
+        "download" => "Save a copy"
+        "export" => "Export ZIP project"
+        "rename-file" => "Rename file"
+        "delete" => "Move file to trash"
+        _ => "Bloide"
+    }
+}
+
+priv fn picker_hint(s: State) -> str {
+    match s.mode {
+        "file" => "Type a file name..."
+        "palette" => "Type a command..."
+        "search" => "Search across project files"
+        "find" => "Find"
+        "go-line" => "Line number"
+        "new" => "src/untitled.blood"
+        "newfolder" => "Folder name"
+        "rename" => "New symbol name"
+        "open" => "Absolute or project-relative path"
+        "import" => "Path to a .zip project"
+        "download" => "New destination path"
+        "export" => "New .zip destination path"
+        "rename-file" => s.picker_path(s.active)
+        "delete" => {
+            let name = std.path.file_name(s.files[s.active].path) ?? "file"
+            "Type $name to confirm"
+        }
+        _ => "Type a value"
+    }
+}
+
+priv fn picker_button(mut v: ui.View<Msg>, s: State, key: str, text: str, move action: PickMsg, primary: bool) {
+    let font = ui.Font.sized(if s.art.title == ui.FACE_USER { 17.0 } else { 13.0 }, s.art.title)
+    let button = v.style(ui.Style {
+        color: .Some(rgb(0xfff0de)), bg: .Some(rgb(if primary { 0xa60027 } else { 0x22131d })),
+        hover_bg: .Some(rgb(if primary { 0xd00034 } else { 0x401527 })),
+        border: if primary { .Some(rgb(ROSE)) } else { .None }, border_w: if primary { 1.0 } else { 0.0 },
+        font, pad: ui.Insets.xy(11.0, 5.0)
+    })
+    v.button_styled(key, text, button, .Pick(move action))
+}
+
+priv fn picker_prompt(s: State, mut v: ui.View<Msg>) {
+    let field = v.style(ui.Style {
+        bg: .Some(rgb(0x070509)), color: .Some(rgb(INK)), border: .Some(rgb(0x523143)), border_w: 1.0,
+        font: ui.Font.sized(14.0, s.art.mono), pad: ui.Insets.xy(9.0, 5.0)
+    })
+    let label = match s.mode {
+        "find" => "Next"
+        "search" => if s.picker.searched { "Open" } else { "Search" }
+        "delete" => "Move to trash"
+        _ => "OK"
+    }
+    v.row("prompt", ui.Box { h: .Fixed(43.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        let hint = picker_hint(s)
+        v.field("query", hint, s.query, ui.FieldSpec { w: .Fill, h: .Fixed(34.0), style: field }) { move q => .Pick(.Query(move q)) }
+        picker_keys(mut v)
+        if s.mode == "find" {
+            v.on_key(.Tab, ui.Mods {}, .Pick(.FocusReplacement))
+            picker_button(mut v, s, "previous", "Previous", .Previous, false)
+        }
+        picker_button(mut v, s, "submit", label, .Submit, true)
+    }
+    if s.mode == "find" {
+        v.row("replace", ui.Box { h: .Fixed(43.0), align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            v.field("value", "Replace with", s.picker.replacement, ui.FieldSpec {
+                w: .Fill, h: .Fixed(34.0), style: field
+            }) { move q => .Pick(.Replacement(move q)) }
+            picker_keys(mut v)
+            v.on_key(.Tab, ui.Mods { shift: true }, .Pick(.FocusQuery))
+            picker_button(mut v, s, "replace", "Replace", .Replace, false)
+            picker_button(mut v, s, "all", "All", .ReplaceAll, false)
+        }
+    }
+}
+
+priv fn picker_results(s: State, mut v: ui.View<Msg>, count: u64) {
+    let num = s.picker.rows.len()
+    let selected = s.picker.index
+    let visible = std.num.min(num, count)
+    let start = s.picker.first_visible(count)
+    let mono = label(mut v, INK, 13.0, s.art.mono)
+    let dim = label(mut v, MUTED, 11.5, s.art.mono)
+    if num == 0 {
+        let info = if s.mode == "search" && !s.picker.searched { "Press Enter to search" } else { "No matches" }
+        v.row("hint", ui.Box { h: .Fixed(33.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => v.text("hint", info, dim) }
+        return
+    }
+    let hover = v.style(ui.Style { hover_bg: .Some(rgb(0x261621)), clip_children: true })
+    let current = fill(mut v, 0x3c1020)
+    for j in start..start + visible {
+        let item = s.picker.rows[j]
+        v.row_ix(j, ui.Box {
+            h: .Fixed(31.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), gap: 10.0,
+            style: if selected == j { current } else { hover }
+        }) { mut v =>
+            v.on_click(.Pick(.Choose(j)))
+            if s.mode == "file" {
+                if item.text.ends_with("package.blood") { icon(mut v, s.art, "icon", "package", 15.0) }
+                else if item.text.ends_with(".blood") && !s.art.vial.is_none() {
+                    v.image("vial", ui.Size { w: 12.0, h: 16.0 }, s.art.vial)
+                } else { icon(mut v, s.art, "icon", "text", 15.0) }
+            }
+            if s.mode == "references" || s.mode == "search" {
+                v.text_box("detail", item.detail, .Fixed(211.0), .Hug, dim)
+            }
+            v.text_box("name", item.text, .Fill, .Hug, mono)
+            if !item.detail.is_empty() && s.mode != "references" && s.mode != "search" {
+                v.text("detail", item.detail, dim)
+            }
+        }
+    }
+}
+
+priv fn picker_header(s: State, mut v: ui.View<Msg>) {
+    let heading = label(mut v, 0xf6e7d0, if s.art.title == ui.FACE_USER { 18.0 } else { 14.0 }, s.art.title)
+    let dim = label(mut v, MUTED, 11.5, s.art.mono)
+    let n = s.picker.rows.len()
+    v.row("title", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets.xy(9.0, 0.0), gap: 8.0 }) { mut v =>
+        let title = picker_title(s)
+        v.text("title", title, heading)
+        v.space()
+        if s.mode == "find" || s.mode == "search" {
+            picker_button(mut v, s, "case", "Aa", .Case, s.picker.match_case)
+            picker_button(mut v, s, "whole", "Whole word", .Whole, s.picker.whole)
+        }
+        if n > 0 {
+            let suffix = if s.picker.truncated { "+" } else { "" }
+            v.text("count", "${s.picker.index + 1}/${n}${suffix}", dim)
+            if n > 1 {
+                icon(mut v, s.art, "back", "back", 15.0)
+                v.on_click(.Pick(.Previous))
+                icon(mut v, s.art, "forward", "forward", 15.0)
+                v.on_click(.Pick(.Next))
+            }
+        }
+        icon(mut v, s.art, "close", "close", 16.0)
+        v.on_click(.Pick(.Dismiss))
+    }
+}
+
+fn picker_view(s: State, mut v: ui.View<Msg>) {
+    if !s.picker.open { return }
+    let popup = s.mode == "complete"
+    let modal = !popup && s.mode != "references"
+    let width = if popup { 240.0f32 } else { std.num.min(490.0f32, v.width() * 0.92) }
+    let top = if popup { 146.0f32 } else { 64.0f32 }
+    let pad = ui.Insets { top, right: if popup { 18.0 } else { 0.0 } }
+    let panel = v.style(ui.Style {
+        bg: .Some(rgb(if s.midnight { 0x171727 } else { 0x0d0911 })), border: .Some(rgb(0x6b3b40)),
+        border_w: 1.0, shadow_alpha: 0.75, shadow_blur: 24.0, shadow_dy: 10.0
+    })
+    let backdrop = v.style(ui.Style { overlay: true, blocks_input: modal })
+    let limit = if v.height() >= 580.0 { 8u64 } else { 6u64 }
+    v.stack("picker", ui.Box { h: .Fill, style: backdrop }) { mut v =>
+        // A click on a dialog button moves focus off the query field.
+        // Escape must dismiss the dialog from every control, including buttons.
+        v.key(.Escape, ui.Mods {}, .Pick(.Dismiss))
+        if !popup {
+            v.rect("away", ui.Box { h: .Fill })
+            v.on_click(.Pick(.Dismiss))
+        }
+        v.col("place", ui.Box { h: .Fill, align: if popup { .End } else { .Center }, pad }) { mut v =>
+            v.col("dialog", ui.Box { w: .Fixed(width), pad: ui.Insets.all(7.0), style: panel }) { mut v =>
+                if !popup { picker_header(s, mut v) }
+                if modal { picker_prompt(s, mut v) }
+                if popup || s.mode == "references" || s.mode == "file" || s.mode == "palette" || s.mode == "search" {
+                    v.key(.PageDown, ui.Mods {}, .Pick(.Scroll(limit.to_f32(), limit)))
+                    v.key(.PageUp, ui.Mods {}, .Pick(.Scroll(-limit.to_f32(), limit)))
+                    picker_results(s, mut v, limit)
+                }
+            }
+            v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
+                if ev.kind is .Wheel { dy, precise, .. } {
+                    let rows = dy / (if precise { 31.0f32 } else { 24.0f32 })
+                    .Send(.Pick(.Scroll(rows, limit)))
+                } else { .Pass }
+            }
+        }
+    }
+}

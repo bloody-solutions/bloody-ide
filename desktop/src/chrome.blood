@@ -8,6 +8,7 @@ fn command_button(mut v: ui.View<Msg>, s: State, key: str, glyph: str, text: str
     let font = label(mut v, if primary { 0xfff4e3 } else { IVORY }, if s.art.title == ui.FACE_USER { 18.0 } else { 13.0 }, s.art.title)
     let style = v.style(ui.Style {
         bg: if primary { .Some(rgb(0xb8002c)) } else { .None },
+        gradient: if primary { .Some(ui.Gradient { from: rgb(0xd5002f), to: rgb(0x77041f) }) } else { .None },
         hover_bg: .Some(rgb(if primary { 0xe50039 } else { 0x321520 })),
         border: if primary { .Some(rgb(ROSE)) } else { .None }, border_w: if primary { 1.0 } else { 0.0 }
     })
@@ -19,145 +20,176 @@ fn command_button(mut v: ui.View<Msg>, s: State, key: str, glyph: str, text: str
     v.on_click(move action)
 }
 
-fn toolbar(s: State, mut v: ui.View<Msg>, width: f32) {
-    let title = label(mut v, ROSE, 30.0, s.art.title)
-    let panel = fill(mut v, PANEL)
-    let border = fill(mut v, 0x481325)
-    let wide = width >= 1050.0
-    v.row("toolbar", ui.Box { h: .Fixed(54.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 4.0, style: panel }) { mut v =>
-        if !s.art.heart.is_none() { v.image("heart", ui.Size { w: 40.0, h: 40.0 }, s.art.heart) }
-        v.text_box("brand", "Bloide", .Fixed(if wide { 98.0 } else { 83.0 }), .Hug, title)
-        command_button(mut v, s, "file", "", "File", .Panel("file"))
-        if width >= 905.0 { command_button(mut v, s, "edit", "", "Edit", .Panel("edit")) }
-        if wide {
-            command_button(mut v, s, "view", "", "View", .Panel("view"))
-            command_button(mut v, s, "help", "", "Help", .Panel("help"))
-        }
-        let hint = match s.mode {
-            "file" => "Go to file..."
-            "go-line" => "Line number"
-            "rename" => "New symbol name"
-            "new" => "New file name"
-            "newfolder" => "New folder name"
-            _ => "Find in file"
-        }
-        let field = v.style(ui.Style {
-            bg: .Some(rgb(0x08060c)), color: .Some(rgb(INK)), border: .Some(rgb(0x523143)), border_w: 1.0,
-            font: ui.Font.sized(13.0, ui.FACE_MONO), pad: ui.Insets.xy(10.0, 4.0)
-        })
-        if wide { v.spacer("gap", .Fixed(8.0), .Hug) }
-        icon(mut v, s.art, "glass", "search", 15.0)
-        v.field("query", hint, s.query, ui.FieldSpec { w: .Fill, h: .Fixed(32.0), style: field }) { move q => .Query(move q) }
-        v.on_key(.Enter, ui.Mods {}, .Submit)
-        if width >= 1180.0 && s.mode == "file" && s.query.is_empty() {
-            let shortcut = label(mut v, GOLD, 11.0, s.art.mono)
-            v.text("accelerator", "Ctrl P", shortcut)
-            v.on_click(.Prompt("file"))
-        }
-        if wide { v.spacer("after", .Fixed(8.0), .Hug) }
-        if s.mode == "file" {
-            if s.query.is_empty() { command_button(mut v, s, "open", "open", "Open", .Prompt("file")) }
-            else { command_button(mut v, s, "open", "open", "Open", .Submit) }
-        } else {
-            let action = match s.mode {
-                "rename" => "Rename"
-                "new" | "newfolder" => "Create"
-                "go-line" => "Go"
-                _ => "Find"
-            }
-            command_button(mut v, s, "submit", "", action, .Submit)
-        }
-        command_button(mut v, s, "save", "save", "Save", .Save)
-        if s.running { command_button(mut v, s, "stop", "", "Stop", .Start("stop"), true) }
-        else { command_button(mut v, s, "run", "play", "Run", .Start("run"), true) }
-        command_button(mut v, s, "check", "check", "Check", .Start("check"))
-        command_button(mut v, s, "test", "test", "Test", .Start("test"))
-        if width >= 950.0 { command_button(mut v, s, "debug", "debug", "Debug", .Start("debug")) }
+priv fn heading(s: State, mut v: ui.View<Msg>, key: str, name: str, width: f32) {
+    let selected = s.menu == key
+    let font = label(mut v, IVORY, if s.art.title == ui.FACE_USER { 18.0 } else { 13.0 }, s.art.title)
+    let style = v.style(ui.Style {
+        bg: if selected { .Some(rgb(0x491322)) } else { .None },
+        hover_bg: .Some(rgb(0x321520)), radius: 3.0
+    })
+    v.row(key, ui.Box { w: .Fixed(width), h: .Fixed(32.0), align: .Center, justify: .Center, style }) { mut v =>
+        v.text("label", name, font)
     }
-    v.rect("top-edge", ui.Box { h: .Fixed(1.0), style: border })
-    if !s.menu.is_empty() {
-        v.row("menu", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0), gap: 7.0, style: panel }) { mut v =>
-            if s.menu == "file" {
-                command_button(mut v, s, "new", "new", "New file", .Prompt("new"))
-                command_button(mut v, s, "folder", "newfolder", "New folder", .Prompt("newfolder"))
-                command_button(mut v, s, "open", "open", "Go to file", .Prompt("file"))
-                command_button(mut v, s, "save", "save", "Save all", .Action("save-all"))
-                command_button(mut v, s, "quit", "", "Quit", .Close)
-            } else if s.menu == "view" {
-                command_button(mut v, s, "side", "panel", "Toggle sidebar", .ToggleSidebar)
-                command_button(mut v, s, "theme", "", if s.scenery { "Hide castle" } else { "Show castle" }, .Action("scenery"))
-                command_button(mut v, s, "output", "terminal", "Output", .Panel("output"))
-                command_button(mut v, s, "project", "drive", "Workspace", .Panel("project"))
-                command_button(mut v, s, "help", "book", "Shortcuts", .Panel("help"))
-            } else {
-                command_button(mut v, s, "undo", "", "Undo", .Action("undo"))
-                command_button(mut v, s, "redo", "", "Redo", .Action("redo"))
-                command_button(mut v, s, "find", "search", "Find", .Prompt("find"))
-                command_button(mut v, s, "line", "", "Go to line", .Prompt("go-line"))
-                command_button(mut v, s, "format", "code", "Format", .Action("format"))
-                command_button(mut v, s, "rename", "", "Rename", .Prompt("rename"))
-                command_button(mut v, s, "jump", "", "Definition", .Action("definition"))
-            }
-            v.space()
-            icon(mut v, s.art, "close", "close", 16.0)
+    v.on_click(.Panel(key.clone()))
+    if !selected && !s.menu.is_empty() {
+        v.on_input_masked(ui.InputMask.of(.Move)) { move ev => .Send(.MenuHover(key.clone())) }
+    }
+}
+
+fn menu_view(s: State, mut v: ui.View<Msg>) {
+    if s.menu.is_empty() { return }
+    let items = palette_items()
+    let count = 0u64
+    for item in items { if item.menu == s.menu { count += 1 } }
+    if count == 0 { return }
+    let left = (if v.width() >= 1050.0 { 162.0f32 } else { 147.0f32 }) + match s.menu {
+        "edit-menu" => 44.0f32, "view-menu" => 89.0f32, "help-menu" => 139.0f32, _ => 0.0f32
+    }
+    let height = std.num.min(v.height() - 64.0, count.to_f32() * 32.0 + 12.0)
+    let normal = label(mut v, IVORY, 14.0, ui.FACE_REGULAR)
+    let hint = label(mut v, MUTED, 12.0, s.art.mono)
+    let card = v.style(ui.Style {
+        bg: .Some(rgb(if s.midnight { 0x171727 } else { 0x0d0911 })), border: .Some(rgb(0x6b3b40)),
+        border_w: 1.0, shadow_alpha: 0.75, shadow_blur: 20.0, shadow_dy: 8.0, fade_enter: true
+    })
+    let row = v.style(ui.Style { hover_bg: .Some(rgb(0x421222)) })
+    let selected = fill(mut v, 0x421222)
+    v.col("flyout", ui.Box { h: .Fill }) { mut v =>
+        v.spacer("head", .Hug, .Fixed(49.0))
+        v.stack("below", ui.Box { h: .Fill }) { mut v =>
+            v.rect("away", ui.Box { h: .Fill })
             v.on_click(.Cancel)
+            v.row("place", ui.Box { h: .Fill, pad: ui.Insets { left } }) { mut v =>
+                v.col("card", ui.Box { w: .Fixed(288.0), h: .Fixed(height), pad: ui.Insets.all(6.0), style: card }) { mut v =>
+                    v.scroll("items", ui.Box { h: .Fill }) { mut v =>
+                        let index = 0u64
+                        for item in items {
+                            if item.menu != s.menu { continue }
+                            index += 1
+                            let style = if index == s.menu_pick { selected } else { row }
+                            v.row(item.id, ui.Box { h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(11.0, 0.0), style }) { mut v =>
+                                v.text("action", item.name, normal)
+                                v.space()
+                                v.text("shortcut", item.shortcut, hint)
+                            }
+                            v.on_click(.MenuCommand(item.id.clone()))
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
+fn toolbar(s: State, mut v: ui.View<Msg>, width: f32) {
+    let title = label(mut v, if s.midnight { 0xae88ff } else { ROSE }, 30.0, s.art.title)
+    let panel = fill(mut v, if s.midnight { 0x111121 } else { PANEL })
+    let border = fill(mut v, 0x481325)
+    let wide = width >= 1050.0
+    v.row("toolbar", ui.Box { h: .Fixed(54.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 4.0, style: panel }) { mut v =>
+        if !s.art.heart.is_none() { v.image("heart", ui.Size { w: 40.0, h: 40.0 }, s.art.heart) }
+        else { v.spacer("heart", .Fixed(40.0), .Hug) }
+        v.on_click(.Panel("about"))
+        v.text_box("brand", "Bloide", .Fixed(if wide { 98.0 } else { 83.0 }), .Hug, title)
+        v.on_click(.Panel("about"))
+        heading(s, mut v, "file-menu", "File", 40.0)
+        heading(s, mut v, "edit-menu", "Edit", 41.0)
+        heading(s, mut v, "view-menu", "View", 46.0)
+        heading(s, mut v, "help-menu", "Help", 45.0)
+        let field = v.style(ui.Style {
+            bg: .Some(rgb(0x08060c)), hover_bg: .Some(rgb(0x1e101a)), border: .Some(rgb(0x523143)), border_w: 1.0, clip_children: true
+        })
+        let text = label(mut v, MUTED, 13.0, s.art.mono)
+        let shortcut = label(mut v, GOLD, 11.0, s.art.mono)
+        if wide { v.spacer("gap", .Fixed(8.0), .Hug) }
+        v.row("query", ui.Box { h: .Fixed(32.0), style: field, align: .Center, pad: ui.Insets.xy(10.0, 0.0), gap: 8.0 }) { mut v =>
+            icon(mut v, s.art, "glass", "search", 15.0)
+            v.text_box("label", "Go to file...", .Fill, .Hug, text)
+            if wide { v.text("accelerator", "Ctrl P", shortcut) }
+        }
+        v.on_click(.Prompt("file"))
+        if wide { v.spacer("after", .Fixed(8.0), .Hug) }
+        if width >= 885.0 { command_button(mut v, s, "open", "open", "Open", .Prompt("open")) }
+        command_button(mut v, s, "save", "save", "Save", .Save)
+        if s.running { command_button(mut v, s, "stop", "", "Stop", .Start("stop"), true) }
+        else { command_button(mut v, s, "run", "play", "Run", .Start("run"), true) }
+        command_button(mut v, s, "check", "check", "Check", .Start("check"))
+        if width >= 820.0 { command_button(mut v, s, "test", "test", "Test", .Start("test")) }
+        if width >= 945.0 { command_button(mut v, s, "debug", "debug", "Debug", .Start("debug")) }
+    }
+    v.rect("top-edge", ui.Box { h: .Fixed(1.0), style: border })
+}
+
 fn file_strip(s: State, mut v: ui.View<Msg>, width: f32) {
-    let side = fill(mut v, 0x0d0a11)
+    let side = fill(mut v, if s.midnight { 0x0b0e1c } else { 0x0d0a11 })
     let edge = fill(mut v, EDGE)
-    let red = fill(mut v, ROSE)
-    let canvas = fill(mut v, 0x060409)
+    let red = fill(mut v, if s.midnight { 0xae88ff } else { ROSE })
+    let canvas = v.style(ui.Style { animate: true, clip_children: true, bg: .Some(rgb(if s.midnight { 0x171727 } else { 0x060409 })) })
+    let tab = v.style(ui.Style { animate: true, clip_children: true, bg: .Some(rgb(0x0d0a11)), hover_bg: .Some(rgb(0x1c101c)) })
     let mono = label(mut v, INK, 14.0, s.art.mono)
     let dim = label(mut v, MUTED, 14.0, s.art.mono)
     let small = label(mut v, MUTED, 12.0, ui.FACE_REGULAR)
     let b = s.files[s.active]
     let name = std.path.file_name(b.path) ?? "main.blood"
+    let shown = std.num.min(s.tabs.len(), std.num.max(1u64, ((width - 174.0) / 197.0).to_u64()))
+    let first = 0u64
+    for k in 0..s.tabs.len() {
+        if s.tabs[k] == s.active && k >= shown && shown != 0 { first = k + 1 - shown }
+    }
+    if s.manual_tabs { first = std.num.min(s.tab_offset, s.tabs.len() - shown) }
     v.row("tabs", ui.Box { h: .Fixed(43.0), style: side, align: .Center, gap: 0.0 }) { mut v =>
-        let shown = std.num.min(s.tabs.len(), std.num.max(1u64, ((width - 150.0) / 176.0).to_u64()))
-        if shown == 0 { v.text("file", name, mono) }
-        for j in 0..shown {
+        for j in first..first + shown {
             let i = s.tabs[j]
             let f = s.files[i]
             let text = std.path.file_name(f.path) ?? "main.blood"
             let selected = i == s.active
             let tw = std.num.min(196.0f32, std.num.max(140.0f32, v.measure_text(text, ui.Font.sized(14.0, s.art.mono)) + 77.0))
-            v.col_ix(j, ui.Box { w: .Fixed(tw), h: .Fill, style: if selected { canvas } else { side } }) { mut v =>
+            v.col_ix(i, ui.Box { w: .Fixed(tw), h: .Fill, style: if selected { canvas } else { tab } }) { mut v =>
                 v.rect("active", ui.Box { h: .Fixed(2.0), style: if selected { red } else { side } })
                 v.row("content", ui.Box { h: .Fill, pad: ui.Insets.xy(13.0, 0.0), gap: 9.0, align: .Center }) { mut v =>
                     v.row("switch", ui.Box { h: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        v.on_click(.Open(i))
                         if !s.art.vial.is_none() { v.image("vial", ui.Size { w: 12.0, h: 16.0 }, s.art.vial) }
                         v.text_box("name", text, .Fill, .Hug, if selected { mono } else { dim })
                     }
-                    if f.dirty { v.text("dirty", "•", mono) }
+                    v.on_drag { ev => .Some(.DragTab(i, ev)) }
+                    if f.dirty { v.text("dirty", "•", mono); v.on_click(.CloseTab(i)) }
                     else { icon(mut v, s.art, "close", "close", 13.0); v.on_click(.CloseTab(i)) }
                 }
             }
             v.rect("edge$j", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
         }
+        if s.tabs.len() > shown {
+            v.text("overflow", " +${s.tabs.len() - shown}", small)
+            v.on_click(.Prompt("file"))
+        }
         v.spacer("indent", .Fixed(10.0), .Hug)
         icon(mut v, s.art, "plus", "plus", 17.0)
         v.on_click(.Prompt("new"))
         v.space()
-        if s.tabs.len() > 1 {
+        if width >= 410.0 {
             icon(mut v, s.art, "back", "back", 17.0)
-            v.on_click(.Open(s.tabs[1]))
+            v.on_click(.Action("back"))
             v.spacer("g1", .Fixed(11.0), .Hug)
             icon(mut v, s.art, "forward", "forward", 17.0)
-            v.on_click(.Open(s.tabs[s.tabs.len() - 1]))
+            v.on_click(.Action("forward"))
             v.spacer("g2", .Fixed(11.0), .Hug)
         }
         icon(mut v, s.art, "find", "search", 16.0)
         v.on_click(.Prompt("find"))
         v.spacer("g3", .Fixed(12.0), .Hug)
         icon(mut v, s.art, "more", "more", 17.0)
-        v.on_click(.Panel("edit"))
+        v.on_click(.Prompt("palette"))
         v.spacer("g4", .Fixed(15.0), .Hug)
     }
+    if s.tabs.len() > shown {
+        v.on_input_masked(ui.InputMask.of(.Wheel)) { move ev =>
+            if ev.kind is .Wheel { dx, dy, .. } {
+                .Send(.ScrollTabs(first, shown, dx + dy < 0.0))
+            } else { .Pass }
+        }
+    }
     v.rect("tab-line", ui.Box { h: .Fixed(1.0), style: edge })
+    if s.arranged && s.tabs.is_empty() { return }
     v.row("breadcrumb", ui.Box { h: .Fixed(36.0), pad: ui.Insets.xy(20.0, 0.0), gap: 10.0, align: .Center }) { mut v =>
         v.text("root", if s.demo { "Bloide" } else { std.path.file_name(s.root) ?? "Project" }, small)
         v.on_click(.Panel("project"))

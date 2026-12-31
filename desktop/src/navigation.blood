@@ -1,0 +1,91 @@
+namespace studio
+
+@derive(Copy, Eq)
+struct Location { file: u64, pos: u32 }
+
+struct TabDrag {
+    active: bool = false
+    file: u64 = 0
+    start: u64 = 0
+    width: f32 = 0.0
+}
+
+fn State.location(s: State) -> Location {
+    Location { file: s.active, pos: s.files[s.active].meta[3] }
+}
+
+fn State.record_location(mut s: State, loc: Location) {
+    if s.history.is_empty() || s.history[s.history.len() - 1] != loc {
+        if s.history.len() >= 512 { let _ = s.history.remove(0) ?? return }
+        s.history.push(loc)
+    }
+    s.future.clear()
+}
+
+fn State.visit(mut s: State, i: u64) needs { std.sys.Fs } {
+    let here = s.location()
+    s.hide_hover()
+    s.switch_to(i)
+    if here.file != s.active { s.record_location(here) }
+}
+
+fn State.navigate_to(mut s: State, forward: bool) needs { std.sys.Fs } {
+    let target = if forward { s.future.try_pop() } else { s.history.try_pop() }
+    let .Some(loc) = target else { return }
+    let here = s.location()
+    if loc.file >= s.files.len() { return }
+    s.switch_to(loc.file)
+    if s.active != loc.file { return }
+    if forward { s.history.push(here) } else { s.future.push(here) }
+    let pos = std.num.min(s.files[loc.file].meta[0], loc.pos)
+    s.files[loc.file].select(pos, pos)
+    s.files[loc.file].reveal(s.rows, s.cols)
+}
+
+fn State.close_tab(mut s: State, file: u64) {
+    for j in 0..s.tabs.len() {
+        if s.tabs[j] != file { continue }
+        let _ = s.tabs.remove(j) ?? return
+        s.arranged = true
+        if s.active == file && !s.tabs.is_empty() {
+            s.open_index = .Some(s.tabs[std.num.min(j, s.tabs.len()-1)])
+        }
+        if s.files[file].dirty { s.status = "Edits kept in Explorer. Save all to write changes." }
+        s.explorer_rev += 1
+        return
+    }
+}
+
+// Tab identity follows the document, not its position in the strip. The
+// native UI animates the displaced neighbours between their old and new slots.
+fn State.tab_drag(mut s: State, file: u64, ev: ui.DragEvent) {
+    let current = 0u64
+    while current < s.tabs.len() && s.tabs[current] != file { current += 1 }
+    if current >= s.tabs.len() { return }
+    if ev.kind is .Start {
+        s.drag_tab = TabDrag { file, active: true, start: current, width: std.num.max(1.0f32, ev.rect.w + 38.0) }
+        return
+    }
+    if !s.drag_tab.active || s.drag_tab.file != file { return }
+    if ev.kind is .Move || ev.kind is .Cancel {
+        let dest = if ev.kind is .Cancel { s.drag_tab.start } else { std.num.min(s.tabs.len() - 1, std.num.max(0.0f32, s.drag_tab.start.to_f32() + 0.5 + ev.dx / s.drag_tab.width).to_u64()) }
+        if ev.kind is .Cancel { s.drag_tab = TabDrag {} }
+        while current < dest {
+            let other = s.tabs[current + 1]
+            s.tabs[current + 1] = file
+            s.tabs[current] = other
+            current += 1
+        }
+        while current > dest {
+            let other = s.tabs[current - 1]
+            s.tabs[current - 1] = file
+            s.tabs[current] = other
+            current -= 1
+        }
+        return
+    }
+    if ev.kind is .End {
+        s.open_index = .Some(file)
+        s.drag_tab = TabDrag {}
+    }
+}

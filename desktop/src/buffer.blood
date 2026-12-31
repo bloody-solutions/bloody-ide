@@ -135,3 +135,23 @@ fn Buffer.pointer(mut b: Buffer, row: u32, col: u32, extend: bool) {
     }
     b.select(if extend { b.meta[2] } else { at }, at)
 }
+
+// Project paths start at the resolved root. Recheck the parent on Save too,
+// since a directory can be replaced while its new buffer is open.
+fn safe_creation_parent(path: str) -> bool needs { std.sys.Fs } {
+    let parent = std.path.parent(path) ?? return false
+    let info = std.sys.Fs.lstat(parent) ?? return false
+    if !(info.kind is .Dir) { return false }
+    let resolved = std.sys.Fs.resolve(parent) ?? return false
+    resolved == parent
+}
+
+// Clipboard content is literal. In particular a pasted delimiter must not
+// pair with a neighbour or jump over the character under the caret.
+fn Buffer.paste(mut b: Buffer, text: str) {
+    if text.is_empty() || text.contains("\0") || text.len() > 12_000_000 { return }
+    let a = std.num.min(b.meta[2], b.meta[3])
+    let z = std.num.max(b.meta[2], b.meta[3])
+    let units = std.utf16.utf8_to_utf16(text.replace("\r\n", "\n"))
+    b.change(a, z, units, a + units.len().to_u32())
+}
