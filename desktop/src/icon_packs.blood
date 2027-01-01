@@ -1,0 +1,184 @@
+namespace studio
+
+// Extension graphics are plain data. Each row describes exactly 16 pixels.
+// A dot is transparent, # is Bloide red, and digits index the RGB palette.
+@derive(std.Json)
+struct IconSpec {
+    name: str
+    rows: Vec<str>
+    colours: Vec<str> = []
+}
+
+struct PackIcon {
+    name: str
+    image: ui.ImageId
+}
+
+const MAX_PACK_ICONS: u64 = 12
+
+fn icon_colour(text: str) -> Option<u32> {
+    if text.len() != 7 || text.byte(0) != '#' { return .None }
+    let colour = 0u32
+    for at in 1..7u64 {
+        let c = text.byte(at)
+        let digit = if c >= '0' && c <= '9' { c - 48 }
+            else if c >= 'a' && c <= 'f' { c - 87 }
+            else if c >= 'A' && c <= 'F' { c - 55 }
+            else { return .None }
+        colour = colour * 16 + digit.to_u32()
+    }
+    .Some(colour)
+}
+
+priv fn icon_key(name: str) -> bool {
+    if name.is_empty() || name.len() > 64 { return false }
+    if !name.starts_with("ext:") { return standard_icon(name) }
+    if name.len() == 4 || name.byte(4) == '.' || name.ends_with(".") || name.contains("..") { return false }
+    for i in 4..name.len() {
+        let c = name.byte(i)
+        if c != '.' && c != '-' && c != '_' && !std.text.is_ascii_alnum(c) { return false }
+    }
+    true
+}
+
+fn icon_pixels(spec: IconSpec) -> Option<Vec<u8>> {
+    if !icon_key(spec.name) || spec.rows.len() != 16 || spec.colours.len() > 10 { return .None }
+    let palette = [0u32; 10]
+    for i in 0..spec.colours.len() {
+        palette[i] = icon_colour(spec.colours[i]) ?? return .None
+    }
+    let pixels = Vec.filled<u8>(1024,0)
+    let visible = false
+    for y in 0..16u64 {
+        let row = spec.rows[y]
+        if row.len() != 16 { return .None }
+        for x in 0..16u64 {
+            let code = row.byte(x)
+            if code == '.' { continue }
+            let colour = 0xff3452u32
+            if code != '#' {
+                if code < '0' || code > '9' { return .None }
+                let index = code.to_u64()-48
+                if index >= spec.colours.len() { return .None }
+                colour = palette[index]
+            }
+            visible = true
+            let at = (y*16+x)*4
+            pixels[at] = (colour >> 16).to_u8()
+            pixels[at+1] = ((colour >> 8) & 255).to_u8()
+            pixels[at+2] = (colour & 255).to_u8()
+            pixels[at+3] = 255
+        }
+    }
+    if !visible { return .None }
+    .Some(move pixels)
+}
+
+priv fn Artwork.pack_item(art: Artwork, name: str) -> ui.ImageId {
+    for entry in art.custom_icons {
+        if entry.name == name { return entry.image }
+    }
+    ui.ImageId.none()
+}
+
+// The extension palette is independent of themes. It survives switching
+// between the three built-in atlases and only reloads with the extension set.
+fn Artwork.apply_icons(mut art: Artwork, mut window: ui.Window, icons: Vec<IconSpec>) needs { ui.WindowHost } {
+    for entry in art.custom_icons { window.release_image(entry.image) }
+    art.custom_icons.clear()
+    for spec in icons {
+        if art.custom_icons.len() >= MAX_PACK_ICONS { break }
+        let .Some(pixels) = icon_pixels(spec) else { continue }
+        let name = std.text.ascii_lower_str(spec.name)
+        if !art.pack_item(name).is_none() { continue }
+        let image = window.upload_image(pixels.view_of(),16,16)
+        if !image.is_none() { art.custom_icons.push(PackIcon { name: move name, image }) }
+    }
+    art.index_icons()
+}
+
+// An explicit state variant overrides the ordinary icon. Absent variants
+// reuse the chosen design when the user hovers, activates or disables it.
+fn Artwork.custom_icon(art: Artwork, name: str) -> ui.ImageId {
+    if art.custom_icons.is_empty() { return ui.ImageId.none() }
+    let exact = art.pack_item(name)
+    if !exact.is_none() { return exact }
+    let base = match name {
+        "files-muted" | "files-muted-hot" => "files"
+        "close-active" | "close-gold" => "close"
+        "braces-active" => "braces"
+        "tab-package-active" | "tab-package" => "package"
+        "tab-book-active" | "tab-book" => "readme"
+        "panel-open" => "panel"
+        "folder-open" => "folder"
+        "tests-open" => "tests"
+        "back-off" => "back"
+        "forward-off" => "forward"
+        _ => ""
+    }
+    if !base.is_empty() { return art.pack_item(base) }
+    if name.ends_with("-hot") { return art.pack_item(name[..name.len()-4]) }
+    ui.ImageId.none()
+}
+
+// Check only the filename suffix, without allocating a lower-case copy of
+// each path per frame. Compound suffixes win over shorter matches.
+fn Artwork.file_icon(art: Artwork, file: str) -> ui.ImageId {
+    let best = ui.ImageId.none()
+    let longest = 0u64
+    for entry in art.custom_icons {
+        let name = entry.name
+        if !name.starts_with("ext:") || name.len() <= 4 { continue }
+        let n = name.len()-4
+        if n <= longest || n >= file.len() { continue }
+        let from = file.len()-n
+        if file.byte(from-1) != '.' { continue }
+        let matches = true
+        for i in 0..n {
+            let c = file.byte(from+i)
+            let lower = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+            if lower != name.byte(4+i) { matches = false; break }
+        }
+        if matches { longest = n; best = entry.image }
+    }
+    best
+}
+
+test "extension icons check every pixel and reject invalid or empty controls" {
+    let spec = IconSpec { name: "settings", rows: [], colours: [] }
+    for i in 0..16u64 { spec.rows.push("................") }
+    assert icon_pixels(spec) is .None
+    spec.rows[0] = "#0.............."
+    assert icon_pixels(spec) is .None
+    spec.colours.push("#4AD7fE")
+    let data = icon_pixels(spec) ?? Vec.new<u8>()
+    assert data.len() == 1024 && data[3] == 255 && data[0] == 255 && data[1] == 52 && data[2] == 82
+    assert data[4] == 74 && data[5] == 215 && data[6] == 254 && data[7] == 255 && data[11] == 0
+    spec.rows[15] = "...............!"
+    assert icon_pixels(spec) is .None
+    spec.rows[15] = "..."
+    assert icon_pixels(spec) is .None
+    spec.rows[15] = "................"
+    spec.colours[0] = "#00000g"
+    assert icon_pixels(spec) is .None
+    spec.colours[0] = "#abcdef"
+    spec.name = "ext:../md"
+    assert icon_pixels(spec) is .None
+    spec.name = "ext:md"
+    assert icon_pixels(spec) is .Some
+    spec.rows.push("................")
+    assert icon_pixels(spec) is .None
+}
+
+test "icon packs reuse base states and choose the longest matching case-insensitive extension" {
+    let art = Artwork {}
+    art.custom_icons.push(PackIcon { name: "settings", image: ui.ImageId { raw: 1 } })
+    art.custom_icons.push(PackIcon { name: "ext:md", image: ui.ImageId { raw: 2 } })
+    art.custom_icons.push(PackIcon { name: "ext:notes.md", image: ui.ImageId { raw: 3 } })
+    assert art.custom_icon("settings-hot").raw == 1
+    assert art.file_icon("README.MD").raw == 2
+    assert art.file_icon("dossier.NOTES.md").raw == 3
+    assert art.file_icon("readmemd").is_none() && art.file_icon("main.blood").is_none()
+    art.custom_icons.push(PackIcon { name: "settings-hot", image: ui.ImageId { raw: 4 } })
+    assert art.custom_icon("settings-hot").raw == 4
+}

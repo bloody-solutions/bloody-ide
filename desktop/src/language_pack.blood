@@ -1,0 +1,128 @@
+namespace studio
+
+// Language packs are data only. Reuse the built-in scanner and its line state,
+// then apply the pack's case-sensitive words to complete identifier spans.
+@derive(std.Json)
+struct LanguageSpec {
+    name: str
+    extensions: Vec<str>
+    base: str = "plain"
+    keywords: Vec<str> = []
+    types: Vec<str> = []
+    line_comment: str = ""
+}
+
+priv fn pack_word_byte(c: u8) -> bool {
+    c >= 128 || c == '_' || std.text.is_ascii_alnum(c)
+}
+
+priv fn pack_words_valid(words: [str]) -> bool {
+    if words.len() > 256 { return false }
+    for word in words {
+        if word.is_empty() || word.len() > 64 || (word.byte(0) >= '0' && word.byte(0) <= '9') { return false }
+        for ch in word.chars() {
+            if ch != '_' && !std.text.is_alphanumeric(std.text.Char(ch)) { return false }
+        }
+    }
+    true
+}
+
+fn LanguageSpec.valid(l: LanguageSpec) -> bool {
+    if l.name.is_empty() || l.name.len() > 80 || l.name.trim() != l.name { return false }
+    for ch in l.name.chars() { if ch < 32 || ch == 127 { return false } }
+    if l.extensions.is_empty() || l.extensions.len() > 32 { return false }
+    for ext in l.extensions {
+        if ext.is_empty() || ext.len() > 32 || !std.text.is_ascii_alnum(ext.byte(0)) { return false }
+        for i in 1..ext.len() {
+            let c = ext.byte(i)
+            if !std.text.is_ascii_alnum(c) && c != '_' && c != '-' && c != '+' { return false }
+        }
+    }
+    if l.base.len() > 32 || l.base.trim() != l.base ||
+        (l.base != "plain" && syntax.lang_from_name(l.base) is .Plain) { return false }
+    if l.line_comment.len() > 8 { return false }
+    for i in 0..l.line_comment.len() {
+        let c = l.line_comment.byte(i)
+        if c < 33 || c > 126 || c == '_' || std.text.is_ascii_alnum(c) { return false }
+    }
+    pack_words_valid(l.keywords.view_of()) && pack_words_valid(l.types.view_of())
+}
+
+priv fn LanguageSpec.classify(l: LanguageSpec, word: str, original: syntax.Tone) -> syntax.Tone {
+    if word.len() > 64 { return original }
+    if l.keywords.contains(word) { return .Keyword }
+    if l.types.contains(word) { return .Type }
+    original
+}
+
+// The built-in plain scanner treats all non-space runs as one token. Split
+// names at punctuation here without inheriting generic keywords or comments.
+priv fn LanguageSpec.plain_line(l: LanguageSpec, text: str, mut spans: Vec<syntax.Span>) {
+    spans.clear()
+    let i = 0u64
+    while i < text.len() {
+        let start = i
+        let c = text.byte(i)
+        i += 1
+        let tone: syntax.Tone = .Plain
+        if !l.line_comment.is_empty() && c == l.line_comment.byte(0) && text[start..].starts_with(l.line_comment) {
+            tone = .Comment
+            i = text.len()
+        } else if c == 34 || c == 39 {
+            while i < text.len() {
+                let b = text.byte(i)
+                i += 1
+                if b == c { break }
+                if b == 92 && i < text.len() { i += 1 }
+            }
+        } else if pack_word_byte(c) {
+            while i < text.len() && pack_word_byte(text.byte(i)) { i += 1 }
+            tone = l.classify(text[start..i], .Plain)
+        } else if c <= 32 {
+            while i < text.len() && text.byte(i) <= 32 { i += 1 }
+            tone = .Space
+        }
+        spans.push(syntax.Span { start, end: i, tone })
+    }
+}
+
+priv fn pack_comment_start(text: str, spans: [syntax.Span], marker: str) -> u64 {
+    let pos = text.find(marker) ?? return text.len()
+    for span in spans {
+        if pos >= span.end { continue }
+        // JSON keys are quoted property spans. A marker inside a string,
+        // regex or base comment is part of that token, even across lines.
+        if !(span.tone is .Comment || span.tone is .StringLit ||
+            (span.tone is .Property && text.byte(span.start) == 34)) { return pos }
+        let next = text[span.end..].find(marker) ?? return text.len()
+        pos = span.end + next
+    }
+    text.len()
+}
+
+fn LanguageSpec.lex(l: LanguageSpec, mut lexer: syntax.Lexer, text: str, mut spans: Vec<syntax.Span>) {
+    let words = !l.keywords.is_empty() || !l.types.is_empty()
+    if lexer.language is .Plain && (words || !l.line_comment.is_empty()) {
+        l.plain_line(text, mut spans)
+        return
+    }
+    let before = lexer
+    syntax.lex_line(mut lexer, text, mut spans)
+    if !l.line_comment.is_empty() {
+        let stop = pack_comment_start(text, spans.view_of(), l.line_comment)
+        if stop < text.len() {
+            // Nothing in a line comment may open a block or string on the next
+            // line. Recompute the base state on the prefix only in this case.
+            lexer = before
+            syntax.lex_line(mut lexer, text[..stop], mut spans)
+            spans.push(syntax.Span { start: stop, end: text.len(), tone: .Comment })
+        }
+    }
+    if !words { return }
+    for i in 0..spans.len() {
+        let span = spans[i]
+        if span.tone is .StringLit || span.tone is .Comment || span.tone is .Number ||
+            !pack_word_byte(text.byte(span.start)) { continue }
+        spans[i].tone = l.classify(text[span.start..span.end], span.tone)
+    }
+}

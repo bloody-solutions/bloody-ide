@@ -1,0 +1,144 @@
+namespace studio
+
+// Keep the editor backdrop independent of the larger welcome-screen scene.
+// The APNG is unpacked once at packaging time. Hidden views have no timers.
+struct Sky {
+    wings: Vec<ui.ImageId> = []
+    loaded: bool = false
+    started: u64 = 0
+    due: u64 = 0
+    frame: u64 = 0
+    preview: bool = false
+    pointer_x: f32 = -1.0
+    pointer_y: f32 = -1.0
+    cell: f32 = 10.0
+}
+
+fn Sky.update(mut sky: Sky, mut window: ui.Window, dir: str, now: u64, active: bool) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    if !active {
+        let changed = sky.due != 0
+        sky.started = 0
+        sky.due = 0
+        return changed
+    }
+    if !sky.loaded {
+        sky.loaded = true
+        let buf = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir,"flight.rgba"),204800) ?? return false
+        if buf.len() != 204800 { return false }
+        for i in 0..16u64 {
+            let at = 12800*i
+            sky.wings.push(window.upload_image(buf.view_of()[at..at+12800],80,40))
+        }
+    }
+    if sky.wings.len() != 16 || now < sky.due { return false }
+    if sky.started == 0 { sky.started = now }
+    sky.frame = (now-sky.started)*14/1_000_000_000
+    sky.due = sky.started+((sky.frame+1)*1_000_000_000+13)/14
+    true
+}
+
+fn State.sky_visible(s: State) -> bool {
+    s.scenery && s.dracula() && !s.focus_mode && !s.tabs.is_empty() && !s.sky.preview &&
+        s.reader.line == 0 && !s.art.castle.is_none()
+}
+
+fn sky_size(viewport: f32, w: f32, h: f32) -> f32 {
+    if viewport <= 740.0 { return std.num.min(w,std.num.min(h*0.48,viewport*0.54)) }
+    std.num.min(std.num.min(w,540.0f32),std.num.min(h*0.64,viewport*0.31))
+}
+
+// Equivalent to the alternating swoop paths in keep.css. Return a rectangle
+// in normalised coordinates, shared by drawing and pointer dispatch.
+fn flight(frame: u64, group: u64) -> (f32,f32,f32,f32) {
+    let length = if group == 0 { 154u64 } else { 112u64 }
+    let at = frame+(if group == 0 { 0u64 } else { 42u64 })
+    let t = (at%length).to_f32()/length.to_f32()
+    if (at/length+group)%2 != 0 { t = 1.0-t }
+    let times = [0.0f32,0.35,0.75,1.0]
+    let x = [-0.87f32,-0.48,0.06,0.37]
+    let y = [0.05f32,-0.25,0.16,-0.08]
+    let r = [9.0f32,-7.0,5.0,-3.0]
+    let i = if t < 0.35 { 0u64 } else if t < 0.75 { 1u64 } else { 2u64 }
+    let u = (t-times[i])/(times[i+1]-times[i])
+    let b = u*u*(3.0-2.0*u)
+    let a = 1.0-b
+    let size = if group == 0 { 0.3125f32 } else { 0.23 }
+    let left = if group == 0 { 0.52f32 } else { 0.68 }
+    let top = if group == 0 { 0.28f32 } else { 0.36 }
+    (left+size*(a*x[i]+b*x[i+1]),top+size*0.5*(a*y[i]+b*y[i+1]),size,a*r[i]+b*r[i+1])
+}
+
+fn sky_view(s: State, mut v: ui.View<Msg>, width: f32, height: f32) {
+    let size = sky_size(v.width(),width,height)
+    let opacity = if v.width() <= 740.0 { 0.24f32 } else if v.width() <= 1180.0 { 0.55 } else { 1.0 }
+    let tint = v.style(ui.Style { opacity })
+    v.col("sky", ui.Box { h: .Fill, align: .End, justify: .End }) { mut v =>
+        v.stack("fortress",ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.image_styled("castle",ui.Size { w: size,h: size },s.art.castle,tint)
+            if s.sky.due != 0 && s.prefs.motion {
+                for i in 0..2u64 {
+                    let p = flight(s.sky.frame,i)
+                    let id = s.sky.wings[(s.sky.frame%8)*2+i]
+                    if !id.is_none() {
+                        v.col_ix(i,ui.Box { h: .Fill,pad: ui.Insets { left: p.0*size,top: p.1*size } }) { mut v =>
+                            let style = v.style(ui.Style { rotation: p.3, opacity: 0.72 })
+                            v.image_styled("flock",ui.Size { w: size*p.2,h: size*p.2*0.5 },id,style)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 0 is ordinary editor space, 1 the castle, 2 and 3 the two flocks.
+// Never intercept a glyph, selection drag, scrollbar or minimap interaction.
+fn State.sky_target(s: State, x: f32, y: f32, cell: f32, area: ui.Rect, viewport: f32) -> u64 {
+    if !s.sky_visible() || s.dragging || s.input_state.thumb || s.map.drag || s.hover.end != 0 ||
+        !s.menu.is_empty() || s.picker.open || s.settings.open || cell <= 0.0 || x < s.input_state.gutter ||
+        x >= area.w-std.num.max(8.0f32,map_width(s,area.w)) || y < 8.0 { return 0 }
+    let size = sky_size(viewport,area.w,area.h)
+    if size < 1.0 { return 0 }
+    let u = (x-area.w+size)/size
+    let v = (y-area.h+size)/size
+    if u < 0.0 || v < 0.0 || u >= 1.0 || v >= 1.0 { return 0 }
+    let hit = 0u64
+    if s.sky.due != 0 && s.prefs.motion {
+        for i in 0..2u64 {
+            let p = flight(s.sky.frame,i)
+            if u >= p.0 && u < p.0+p.2 && v >= p.1 && v < p.1+p.2*0.5 { hit = 2+i }
+        }
+    }
+    if hit == 0 && u > 0.37 && v < 0.83 &&
+        ((v > 0.52 && u > 0.45) || (v > 0.40 && u > 0.57) || (v > 0.27 && u > 0.69 && u < 0.81)) { hit = 1 }
+    if hit == 0 { return 0 }
+    let b = s.files[s.active]
+    let point = s.hit_row(((y-8.0)/s.row_height).to_u32(),((x-s.input_state.gutter)/cell).to_u32(),true)
+    let line = b.top+point.0
+    if line < b.meta[1] {
+        let bounds = b.line(line,true)
+        if b.left+point.1 <= bounds[2]-bounds[1] { return 0 }
+    }
+    hit
+}
+
+fn State.pointer_cursor(s: State, scene: ui.Scene<Msg>) -> ui.PointerCursor {
+    let id = scene.hovered()
+    if id.is_none() || s.tale.film() { return .Default }
+    if id == ui.key("window").child("root").child("body").child("main").child("tabs") { return .Default }
+    if id == code_id() {
+        if s.empty_desktop() || s.sky.preview { return .Default }
+        if scene.rect_of(id) is .Some(rect) {
+            let x = s.sky.pointer_x-rect.x
+            let y = s.sky.pointer_y-rect.y
+            if s.sky_target(x,y,s.sky.cell,rect,scene.vp().w) != 0 { return .Pointer }
+            if x < s.input_state.gutter || x >= rect.w-map_width(s,rect.w) { return .Default }
+        }
+        return .Text
+    }
+    if scene.control(id) is .Some(pick) {
+        if pick.target.action == ui.engine.Action.Press.to_u32() { return .Pointer }
+        if pick.target.action == ui.engine.Action.Field.to_u32() { return .Text }
+    }
+    .Default
+}

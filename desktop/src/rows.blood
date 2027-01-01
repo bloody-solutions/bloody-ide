@@ -15,6 +15,8 @@ struct RowMarks {
     paused: bool = false
     size: f32 = CODE_SIZE
     palette: u32 = 0
+    theme_slot: u32 = 0
+    language: u64 = 0
     lines: bool = true
     continuation: bool = false
     folded: bool = false
@@ -44,6 +46,7 @@ struct RowCache {
     // The line map, visible text and lexer state survive pointer events,
     // menu replays and selection changes. The handle includes its generation.
     document: u64 = 0
+    language: u64 = 0
     generation: u64 = 0
     meta: [u32; 6] = [0u32; 6]
     first: u32 = 0
@@ -64,13 +67,15 @@ fn drop_row_cache(handle: u64) {
     let _ = std.hot.try_box_drop<RowCache>(handle)
 }
 
-fn CodeRow.sync(mut row: CodeRow, marks: RowMarks, units: [u16], mut lexer: syntax.Lexer, mut revision: u64) {
-    if row.revision == 0 || row.before != lexer || row.units.view_of() != units {
+fn CodeRow.sync(mut row: CodeRow, marks: RowMarks, units: [u16], mut lexer: syntax.Lexer, mut revision: u64, languages: [LanguageSpec] = []) {
+    if row.revision == 0 || marks.language != row.marks.language || row.before != lexer || row.units.view_of() != units {
         row.units = units.to_vec()
         row.text = std.utf16.utf16_to_utf8_lossy(units)
         row.before = lexer
         row.spans.clear()
-        syntax.lex_line(mut lexer, row.text, mut row.spans)
+        if marks.language > 0 && marks.language <= languages.len() {
+            languages[marks.language-1].lex(mut lexer,row.text,mut row.spans)
+        } else { syntax.lex_line(mut lexer, row.text, mut row.spans) }
         row.after = lexer
     } else {
         lexer = row.after
@@ -82,6 +87,11 @@ fn CodeRow.sync(mut row: CodeRow, marks: RowMarks, units: [u16], mut lexer: synt
     row.revision = revision
 }
 
+priv fn CodeRow.token_colour(row: CodeRow, art: Artwork, t: syntax.Tone, variant: str) -> u32 {
+    let standard = tone(t,variant)
+    if row.marks.theme_slot >= 3 { art.pack_palette.ink(t,standard) } else { standard }
+}
+
 // As in browser/engine/scan.blood, separate escapes and interpolation
 // from string literals without changing the lexer's byte offsets.
 priv fn CodeRow.string_runs(row: CodeRow, mut v: ui.View<Msg>, art: Artwork, span: syntax.Span) {
@@ -89,7 +99,7 @@ priv fn CodeRow.string_runs(row: CodeRow, mut v: ui.View<Msg>, art: Artwork, spa
     let at = span.start + 1
     let start = span.start
     let pal = row.marks.palette
-    let plain = label(mut v, tone(.StringLit, theme_name(pal)), row.marks.size, art.mono)
+    let plain = label(mut v, row.token_colour(art,.StringLit,theme_name(pal)), row.marks.size, art.mono)
     while at + 1 < span.end {
         let c = source.byte(at)
         if c != 36 && c != 92 { at += std.text.scalar_len(c); continue }
@@ -122,16 +132,16 @@ priv fn annotation_ink(pal: u32) -> u32 {
 // need no extra text nodes. The full row height gives descenders room.
 fn CodeRow.tokens(row: CodeRow, mut v: ui.View<Msg>, art: Artwork) {
     let variant = theme_name(row.marks.palette)
-    let comment = tone(.Comment, variant)
+    let comment = row.token_colour(art,.Comment,variant)
     let from = 0u64
     let colour = 0u32
     let namespace_name = false
     for span in row.spans {
         if span.tone is .Space { continue }
-        let next = tone(span.tone, variant)
+        let next = row.token_colour(art,span.tone,variant)
         let special = false
         if row.marks.blood {
-            if namespace_name { next = tone(.Type, variant) }
+            if namespace_name { next = row.token_colour(art,.Type,variant) }
             namespace_name = span.tone is .Keyword && row.text[span.start..span.end] == "namespace"
             if row.text.byte(span.start) == 64 { next = annotation_ink(row.marks.palette) }
             if span.tone is .StringLit && row.text.byte(span.start) == 34 {
@@ -177,7 +187,7 @@ priv fn CodeRow.disclosure(row: CodeRow) -> bool {
 
 fn CodeRow.paint(row: CodeRow, mut v: ui.View<Msg>, art: Artwork) {
     let m = row.marks
-    let c = theme(theme_name(m.palette))
+    let c = if m.theme_slot >= 3 { art.pack_palette } else { theme(theme_name(m.palette)) }
     let accent = c.accent
     let num_size = m.size - 2.8
     let number = label(mut v, if m.active || m.point { accent } else { c.muted }, num_size, art.mono)
@@ -227,7 +237,8 @@ fn RowCache.draw(mut cache: RowCache, b: Buffer, mut v: ui.View<Msg>, height: u3
     let wrap = s.prefs.wrap || b.folded()
     let indexed = b.has_index()
     let cols = if s.prefs.wrap { columns - 1 } else { b.meta[0] + 1 }
-    let same_file = cache.document == b.handle && cache.generation == s.change_rev &&
+    let language = s.packs.language(b.path)
+    let same_file = cache.language == language && cache.document == b.handle && cache.generation == s.change_rev &&
         cache.meta[0] == b.meta[0] && cache.meta[1] == b.meta[1] &&
         cache.meta[4] == b.meta[4] && cache.meta[5] == b.meta[5]
     let reuse = same_file && cache.fold_revision == b.folds.revision && cache.wrapped == s.prefs.wrap && first == cache.first && (if wrap { height } else { last }) == cache.last &&
@@ -258,6 +269,7 @@ fn RowCache.draw(mut cache: RowCache, b: Buffer, mut v: ui.View<Msg>, height: u3
     } else if !wrap && (!reuse || b.meta != cache.meta) {
         editor.frame(b.handle, first, last, [0u32; 7], [], [], [], mut cache.plan.view_of_mut())
     }
+    cache.language = language
     cache.document = b.handle
     cache.generation = s.change_rev
     cache.meta = b.meta
@@ -281,7 +293,7 @@ fn RowCache.draw(mut cache: RowCache, b: Buffer, mut v: ui.View<Msg>, height: u3
     let paused = fill(mut v, if s.palette().id == 2 { 0xffedb5 } else { 0x251b0c })
     let active = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(s.palette().active), to: ui.Color.from_rgb(s.palette().paper, 0.0) }) })
     let gutter_size = s.gutter_width(v.width())
-    let lexer = b.lexer()
+    let lexer = if language == 0 { b.lexer() } else { syntax.start(s.packs.languages[language-1].base) }
     if same_file && !wrap && first > 1 {
         let start = cache.rows[first.to_u64() % cache.rows.len()]
         let prev = cache.rows[(first.to_u64() - 1) % cache.rows.len()]
@@ -305,7 +317,7 @@ fn RowCache.draw(mut cache: RowCache, b: Buffer, mut v: ui.View<Msg>, height: u3
             continuation = piece.start > piece.origin
             final_piece = piece.end == piece.limit
         }
-        let marks = RowMarks { line: logical, continuation, blood: b.path.ends_with(".blood"), cell: cell, active: current, size: s.code_size, palette: s.palette().id, lines: s.prefs.lines,
+        let marks = RowMarks { language, theme_slot: s.theme_slot, line: logical, continuation, blood: b.path.ends_with(".blood"), cell: cell, active: current, size: s.code_size, palette: s.palette().id, lines: s.prefs.lines,
             gutter: gutter_size, point: !continuation && s.jobs.marked(path, logical.to_u64()), preview: s.input_state.gutter_line == n - b.top,
             paused: s.jobs.path == path && s.jobs.line == logical.to_u64() && s.job_rev == s.change_rev }
         marks.indexed = indexed
@@ -323,7 +335,7 @@ fn RowCache.draw(mut cache: RowCache, b: Buffer, mut v: ui.View<Msg>, height: u3
             if lo == z { marks.start = z - a; marks.end = z - a }
             marks.eol = true
         }
-        if current && b.meta[3] >= a && b.meta[3] <= z {
+        if current && !s.tree_cursor.focused && b.meta[3] >= a && b.meta[3] <= z {
             marks.caret = b.meta[3] - a + 1
             marks.dim = s.dim_caret
         }
@@ -339,7 +351,7 @@ fn RowCache.draw(mut cache: RowCache, b: Buffer, mut v: ui.View<Msg>, height: u3
             lexer = cache.rows[slot].after
         } else {
             if !batch { let _ = editor.read(b.handle, a, mut cache.data[..width]) }
-            cache.rows[slot].sync(marks, cache.data[offset..offset + width], mut lexer, mut cache.revision)
+            cache.rows[slot].sync(marks, cache.data[offset..offset + width], mut lexer, mut cache.revision,s.packs.languages.view_of())
         }
         let row = cache.rows[slot]
         let bg = if marks.paused { paused } else if current { active } else { ui.StyleId.none() }

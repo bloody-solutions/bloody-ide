@@ -42,12 +42,14 @@ priv fn card_kind(info: HoverInfo) -> str {
 }
 
 priv fn card_ink(s: State, kind: str) -> u32 {
-    match kind {
-        "function" | "method" | "fn" => tone(.Function, s.prefs.colour)
-        "struct" | "type" | "primitive type" => tone(.Type, s.prefs.colour)
-        "property" | "variable" | "parameter" => tone(.Parameter, s.prefs.colour)
-        _ => s.palette().accent
+    let pal = s.palette()
+    let mark: syntax.Tone = match kind {
+        "function" | "method" | "fn" => .Function
+        "struct" | "type" | "primitive type" => .Type
+        "property" | "variable" | "parameter" => .Parameter
+        _ => return pal.accent
     }
+    pal.ink(mark,tone(mark,theme_name(pal.id)))
 }
 
 struct CardLayout {

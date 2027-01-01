@@ -6,7 +6,7 @@ namespace studio
 fn State.fast_event(mut s: State, e: ui.engine.HostEvent, mut scene: ui.Scene<Msg>) -> bool {
     if e.kind != ui.engine.EV_KEY && e.kind != ui.engine.EV_TEXT { return false }
     if s.reader.line != 0 || s.settings.open || s.picker.open || s.closing || s.resetting || !s.pending.is_empty() || !s.menu.is_empty() ||
-       s.input_state.thumb || s.dragging || s.drag_tab.active || s.tabs.is_empty() || scene.focused() != code_id() { return false }
+       s.sky.preview || s.input_state.thumb || s.dragging || s.drag_tab.active || s.tabs.is_empty() || scene.focused() != code_id() { return false }
     let mods = ui.engine.mac_mods(e.mods)
     if mods.ctrl || mods.cmd || mods.opt { return false }
     let .Some(area) = scene.rect_of(code_id()) else { return false }

@@ -3,6 +3,7 @@ namespace studio
 enum Msg {
     Setting(Setting)
     Secret(u64)
+    Visit(u64)
     Input(ui.InputEvent, f32)
     Pick(PickMsg)
     DragTab(u64, ui.DragEvent)
@@ -23,6 +24,7 @@ enum Msg {
     Prompt(str)
     Panel(str)
     ToggleSidebar
+    Explore(ExplorerEvent)
     ToggleFolder(str)
     CloseTab(u64)
     Submit
@@ -140,6 +142,11 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         return move cmds
     }
     if s.tale.film() && !(msg is .Close) { return move cmds }
+    if s.sky.preview && !(msg is .Secret || msg is .Visit || msg is .HoldHover) {
+        s.sky.preview = false
+        cmds.focus(code)
+        if msg is .Cancel || msg is .Input { return move cmds }
+    }
     if s.settings.open && !(msg is .Setting || msg is .Close) {
         if msg is .Cancel { s.configure(.Escape, mut cmds) }
         if msg is .Input(e, _) {
@@ -186,8 +193,13 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     }
     if !(msg is .Input || msg is .HoldHover) { s.hide_hover() }
     match move msg {
+        .Visit(id) => {
+            s.sky.preview = id > 0 && s.dracula()
+            if s.sky.preview { s.tale.hit(id-1,std.perf.now_ns(),s.prefs.motion) }
+            cmds.focus(code)
+        }
         .Secret(id) => {
-            if s.empty_desktop() && s.dracula() { s.tale.hit(id,std.perf.now_ns(),s.prefs.motion) }
+            if (s.empty_desktop() || s.sky.preview) && s.dracula() { s.tale.hit(id,std.perf.now_ns(),s.prefs.motion) }
         }
         .Setting(change) => {
             s.configure(change, mut cmds)
@@ -236,11 +248,14 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.tab_drag(i, ev)
             if ev.kind is .End { cmds.focus(code) }
         }
+        .Explore(event) => s.explore(move event,mut cmds)
         .ToggleSidebar => {
             s.sidebar_hidden = !s.sidebar_hidden && !s.snippets
             s.snippets = false
             s.explorer_rev += 1
             s.menu = ""
+            if s.sidebar_hidden { s.leave_explorer(); cmds.focus(code) }
+            else { s.explore(.Focus,mut cmds) }
         }
         .ToggleFolder(folder) => s.toggle_folder(folder)
         .CloseTab(i) => { s.close_tab(i); s.close_picker(); cmds.focus(code) }
@@ -359,7 +374,8 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
     s.renderer = renderer_name(s.host)
     std.sys.Stdio.eprintln("Bloide renderer: ${s.renderer}")
     s.art = artwork(mut window)
-    s.art.theme_id = s.palette().id
+    s.art.apply_icons(mut window,s.packs.icons)
+    s.select_theme(s.packs.theme_id(s.prefs.colour))
     defer s.release_minimap(mut window)
     defer s.tale.release(mut window)
     s.refresh_outline()
@@ -387,7 +403,9 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
         let now = std.perf.now_ns()
         if s.advance_tabs(now) { scene.invalidate() }
         if s.art.update_theme(mut window, dir) { scene.invalidate() }
-        if s.tale.update(mut window, dir, now, s.empty_desktop() && s.dracula(), s.prefs.motion, s.prefs.button_sounds) { scene.invalidate() }
+        let flying = s.sky_visible() && s.prefs.motion
+        if s.sky.update(mut window,dir,now,flying) { scene.invalidate() }
+        if s.tale.update(mut window, dir, now, (s.empty_desktop() || s.sky.preview) && s.dracula(), s.prefs.motion, s.prefs.button_sounds) { scene.invalidate() }
         if !s.drag_tab.active && s.prefs_due != 0 && now >= s.prefs_due { s.store_session() }
         if s.hover.due != 0 && now >= s.hover.due {
             s.resolve_hover()
@@ -434,6 +452,11 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
             first = false
             scene.input_with(mut s, .Focus { id: code_id() }, draw, on)
         }
+        if s.tree_cursor.reveal {
+            s.reveal_explorer(mut scene)
+            active = scene.wants_frame()
+        }
+        let _ = window.set_cursor(s.pointer_cursor(scene))
         // Keep polling responsive while a frame is waiting on the compositor.
         // Idle windows sleep until the next input or outline deadline.
         let delay = if window.has_pending_submit() { 4u64 }
@@ -444,6 +467,10 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
         if s.drag_tab.speed != 0.0 { delay = std.num.min(delay, 12u64) }
         if s.hover.due > now { delay = std.num.min(delay, 1 + (s.hover.due - now) / 1_000_000) }
         if s.blink_due > now { delay = std.num.min(delay, 1 + (s.blink_due - now) / 1_000_000) }
+        if s.sky.due != 0 {
+            let after = std.perf.now_ns()
+            delay = if s.sky.due <= after { 1u64 } else { std.num.min(delay,1+(s.sky.due-after)/1_000_000) }
+        }
         if s.tale.due != 0 && s.tale.paused == 0 {
             // Account for decoding and presentation time before scheduling
             // the next film frame, especially on software Vulkan.
@@ -454,6 +481,15 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
         if s.pulse_due > now { delay = std.num.min(delay, 1 + (s.pulse_due - now) / 1_000_000) }
         let n = window.poll_window(delay, mut events, mut scene, ui.OutlineText {})
         for j in 0..n {
+            if events[j].kind == ui.engine.EV_MOVE || events[j].kind == ui.engine.EV_DOWN || events[j].kind == ui.engine.EV_UP {
+                s.sky.pointer_x = events[j].a.to_f32()/16.0
+                s.sky.pointer_y = events[j].b.to_f32()/16.0
+                if s.row_cache != 0 {
+                    s.sky.cell = std.hot.with_box<RowCache,f32>(s.row_cache) { cache =>
+                        if cache.rows.is_empty() { s.code_size*0.6 } else { cache.rows[0].marks.cell }
+                    }
+                }
+            }
             if events[j].kind == ui.engine.EV_QUIT {
                 if s.ask_close() { return 0 }
                 scene.invalidate()
@@ -587,11 +623,21 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
         let args = std.os.args()
+        if args.len() > 0 && args[0] == "--install-extension" {
+            if args.len() != 2 { std.sys.Stdio.eprintln("Usage: bloide --install-extension pack.json"); return 1 }
+            return install_extension(args[1])
+        }
+        if args.len() > 0 && args[0] == "--list-extensions" {
+            let _ = read_extensions(true)
+            return 0
+        }
         let input = if args.len() > 0 && !args[0].starts_with("--") { args[0].clone() } else { "." }
-        let .Some(s) = project(input) else {
+        let packs = read_extensions()
+        let .Some(s) = project(input,packs.suffixes.view_of()) else {
             std.sys.Stdio.eprintln("Cannot open $input. Pass a Blood project directory or a UTF-8 source file.")
             return 1
         }
+        s.packs = move packs
         defer s.close()
         let bench = args.contains("--bench-editor")
         if !bench {

@@ -79,16 +79,18 @@ priv fn MapBitmap.mark(mut m: MapBitmap, a: u32, end: u32, colour: u32) {
     }
 }
 
-priv fn MapBitmap.line(mut m: MapBitmap, b: Buffer, colour: str) {
+priv fn MapBitmap.line(mut m: MapBitmap, b: Buffer, colour: str, language: u64, languages: [LanguageSpec], custom: Option<Palette>) {
     let bounds = b.line(m.cursor, true)
     let stop = std.num.min(bounds[2], bounds[1] + 80)
     let text = b.slice(bounds[1], stop)
-    syntax.lex_line(mut m.lexer, text, mut m.spans)
+    if language > 0 { languages[language-1].lex(mut m.lexer,text,mut m.spans) }
+    else { syntax.lex_line(mut m.lexer, text, mut m.spans) }
     let bytes: [u8] = text
     let col = 0u32
     for span in m.spans {
         if col >= 69 { break }
         let ink = tone(span.tone, colour)
+        if custom is .Some(pal) { ink = pal.ink(span.tone,ink) }
         let first = col
         for i in span.start..span.end {
             let code = bytes[i]
@@ -103,10 +105,11 @@ priv fn MapBitmap.line(mut m: MapBitmap, b: Buffer, colour: str) {
     }
 }
 
-fn MapBitmap.paint(mut m: MapBitmap, b: Buffer, colour: str, until: u64) -> bool {
+fn MapBitmap.paint(mut m: MapBitmap, b: Buffer, colour: str, until: u64, language: u64 = 0, languages: [LanguageSpec] = [], custom: Option<Palette> = .None) -> bool {
+    if m.cursor == 0 && language != 0 { m.lexer = syntax.start(languages[language-1].base) }
     m.light = colour == "light"
     while m.cursor < b.meta[1] {
-        m.line(b, colour)
+        m.line(b,colour,language,languages,custom)
         m.cursor += m.stride
         if m.cursor < b.meta[1] && std.perf.now_ns() >= until { return false }
     }
@@ -143,7 +146,8 @@ fn State.update_minimap(mut s: State, mut window: ui.Window, width: f32, height:
     }
     if s.map.due == 0 || s.map.due > now { return false }
     let bitmap = std.mem.replace(mut s.map.work, .None) ?? map_bitmap(b, h)
-    if !bitmap.paint(b, s.map.colour, std.perf.now_ns() + 3_000_000) {
+    let custom: Option<Palette> = if s.theme_slot >= 3 { .Some(s.art.pack_palette) } else { .None }
+    if !bitmap.paint(b,theme_name(s.palette().id),std.perf.now_ns()+3_000_000,s.packs.language(b.path),s.packs.languages.view_of(),custom) {
         s.map.work = .Some(move bitmap)
         s.map.due = std.perf.now_ns() + 1_000_000
         return layout
@@ -163,10 +167,11 @@ fn minimap(s: State, mut v: ui.View<Msg>, rows: u32, height: f32) {
     let visible = std.num.min(height - 8.0 - top, std.num.min(rows, lines).to_f32() * scale + 6.0)
     // Match the web overlay's 9%/19% sRGB mix on a linear-light surface.
     let hot = s.map.over || s.map.drag
-    let alpha = if s.prefs.colour == "light" { if hot { 0.27f32 } else { 0.13f32 } }
-        else if s.prefs.colour == "blood" { if hot { 0.045f32 } else { 0.016f32 } }
+    let pal = s.palette()
+    let alpha = if pal.id == 2 { if hot { 0.27f32 } else { 0.13f32 } }
+        else if pal.id == 1 { if hot { 0.045f32 } else { 0.016f32 } }
         else { if hot { 0.036f32 } else { 0.012f32 } }
-    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(theme(s.prefs.colour).dim, alpha)) })
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(pal.dim, alpha)) })
     v.row("map-area", ui.Box {
         h: .Fill, justify: .End, pad: ui.Insets { top: MAP_MARGIN, right: MAP_MARGIN }
     }) { mut v =>

@@ -52,7 +52,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let loc = b.line(b.meta[3], false)
     let prompt = s.closing || s.resetting || !s.pending.is_empty()
     let console = s.panel && !s.focus_mode
-    let empty = s.arranged && s.tabs.is_empty()
+    let empty = s.empty_desktop() || s.sky.preview
     let paper = canvas
     let extra = (if prompt { 48.0f32 } else { 0.0 })
     let console_height = std.num.min(380.0f32, std.num.max(115.0f32, height * 0.30))
@@ -89,14 +89,14 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                     v.stack("code", ui.Box { h: .Fill, style: paper }) { mut v =>
                         if s.reader.line != 0 { reference_view(s, mut v, rows) }
                         else if empty {
-                            welcome(s,mut v,editor_width,height - budget + (if s.focus_mode { 8.0f32 } else { 46.0 }))
-                        } else {
-                            if s.dracula() && s.scenery && !s.art.castle.is_none() {
-                                let size = std.num.min(520.0f32, editor_width * 0.43)
-                                v.col("sky", ui.Box { h: .Fill, align: .End, justify: .End }) { mut v =>
-                                    v.image("castle", ui.Size { w: size, h: size }, s.art.castle)
+                            welcome(s,mut v,editor_width,height - budget + (if s.focus_mode { 8.0f32 } else if s.sky.preview { 8.0 } else { 46.0 }))
+                            if s.sky.preview {
+                                v.col("leave-castle", ui.Box { h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
+                                    v.button_styled("back","Back to editor   Esc",button,.Visit(0))
                                 }
                             }
+                        } else {
+                            if s.sky_visible() { sky_view(s,mut v,editor_width,height-budget+8.0) }
                             v.col("rows", ui.Box { w: .Fixed(editor_width - map_width(s, editor_width)), h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                                 v.spacer("pad", .Hug, .Fixed(8.0))
                                 code_rows(b, mut v, rows + 1, cols + 1, cell, s.row_cache, s)
@@ -137,6 +137,10 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                                     if ref.1 != 0 { .Send(.Library(ref.0,ref.1)) } else { .Take }
                                 }
                             } else { .Take }
+                        }
+                        else if ev.kind is .Down { button: .Left, .. } && !ev.mods.ctrl && !ev.mods.shift && !ev.mods.cmd && !ev.mods.opt {
+                            let target = s.sky_target(ev.x,ev.y,cell,ev.rect,width)
+                            if target != 0 { .Send(.Visit(target)) } else { .Send(.Input(move ev, cell)) }
                         }
                         else if ev.kind is .Move && !s.needs_move(ev, cell) { .Take }
                         else { .Send(.Input(move ev, cell)) }
@@ -198,7 +202,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 if width >= 1000.0 { v.text("spaces", "Spaces ${s.prefs.indent}", info); v.on_click(.Setting(.Show)) }
                 if width > 860.0 { v.text("encoding", if b.crlf { "UTF-8   CRLF" } else { "UTF-8   LF" }, info) }
                 if !s.badge().is_none() { v.image("vial", ui.Size { w: 11.0, h: 15.0 }, s.badge()) }
-                v.text("language", if b.path.ends_with(".md") { "Markdown" } else { "Blood" }, gothic)
+                v.text("language", s.language_label(b.path), gothic)
                 v.on_click(.Panel("about")) }
             } }
         }
@@ -209,8 +213,9 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         night_view(s,mut v)
     }
     if s.settings.open || s.tale.film() { return }
-    if s.empty_desktop() && s.dracula() { v.key(.Enter, ui.Mods {}, .Secret(0)) }
+    if (s.empty_desktop() || s.sky.preview) && s.dracula() { v.key(.Enter, ui.Mods {}, .Secret(0)) }
     v.key(.Enter, ui.Mods { cmd: true, shift: true }, .Action("focus"))
+    v.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true }, .Explore(.Focus))
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true, opt: true }, .Prompt("new"))
     v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Setting(.Show))
     v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Save)

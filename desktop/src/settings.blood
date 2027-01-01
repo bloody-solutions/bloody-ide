@@ -54,10 +54,10 @@ priv fn settings_panel(s: State, mut v: ui.View<Msg>, h: f32, row: f32, select: 
                         bg: .Some(rgb(c.paper)), border: .Some(rgb(if chosen { c.accent } else { c.rule })),
                         border_w: 1.0, radius: 6.0
                     })
-                    v.row("select", ui.Box { w: .Fixed(if field == 0 { 127.0 } else { 85.0 }),
+                    v.row("select", ui.Box { w: .Fixed(if field == 0 { if s.packs.themes.is_empty() { 127.0 } else { 194.0 } } else { 85.0 }),
                         h: .Fixed(std.num.min(34.0f32, select - 4.0)), align: .Center, style: control,
                         pad: ui.Insets { left: 13.0, right: 6.0 } }) { mut v =>
-                        v.text("value", setting_text(field, s.setting_value(field)), normal)
+                        v.text("value", s.setting_label(field, s.setting_value(field)), normal)
                         v.space()
                         v.text("arrow", "⌄", label(mut v, c.text, 16.0, ui.FACE_SEMIBOLD))
                     }
@@ -105,11 +105,11 @@ fn settings_view(s: State, mut v: ui.View<Msg>) {
         }
         if s.settings.expanded {
             let field = s.settings.field
-            let count = if field == 1 { 27u32 } else { 3u32 }
+            let count = if field == 1 { 27u32 } else if field == 0 { 3+s.packs.themes.len().to_u32() } else { 3u32 }
             let visible = std.num.min(count, if compact { 7u32 } else { 10u32 })
             let selected = s.settings.choice
             let first = std.num.min(count - visible, selected - std.num.min(selected, visible / 2))
-            let width = if field == 0 { 127.0f32 } else { 85.0 }
+            let width = if field == 0 { if s.packs.themes.is_empty() { 127.0f32 } else { 194.0 } } else { 85.0 }
             let left = v.width() / 2.0 + 197.0 - width
             let y = top + head + select * (field + 1).to_f32() - 3.0
             let panel = v.style(ui.Style { bg: .Some(rgb(c.panel)), border: .Some(rgb(c.rule)),
@@ -122,7 +122,7 @@ fn settings_view(s: State, mut v: ui.View<Msg>) {
                     for n in first..first + visible {
                         v.row_ix(n.to_u64(), ui.Box { h: .Fixed(26.0), align: .Center,
                             pad: ui.Insets { left: 9.0 }, style: if selected == n { chosen } else { hover } }) { mut v =>
-                            v.text("name", setting_text(field, n), normal)
+                            v.text("name", s.setting_label(field, n), normal)
                         }
                         v.on_click(.Setting(.Apply(n)))
                     }

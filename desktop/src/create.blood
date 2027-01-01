@@ -1,6 +1,6 @@
 namespace studio
 
-priv fn plain_entry(name: str) -> bool {
+fn plain_entry(name: str) -> bool {
     if name.is_empty() || name.len() > 255 || name.starts_with(".") ||
         name.ends_with(".") || name.contains("..") || name.trim() != name { return false }
     for ch in name.chars() {
@@ -11,9 +11,13 @@ priv fn plain_entry(name: str) -> bool {
 }
 
 // Only text formats supported by the editor enter bulk project operations.
-fn workspace_source(name: str) -> bool {
+fn workspace_source(name: str, suffixes: [str] = []) -> bool {
     if name == "README" || name == "LICENSE" { return true }
     let dot = name.rfind(".") ?? return false
+    if !suffixes.is_empty() {
+        let ext = std.text.ascii_lower_str(name[dot+1..].clone())
+        for suffix in suffixes { if ext == suffix { return true } }
+    }
     match std.text.ascii_lower_str(name[dot..].clone()) {
         ".blood" | ".md" | ".txt" | ".json" | ".toml" | ".yaml" | ".yml" |
         ".html" | ".htm" | ".css" | ".js" | ".mjs" | ".ts" | ".tsx" | ".jsx" |
@@ -23,7 +27,7 @@ fn workspace_source(name: str) -> bool {
     }
 }
 
-fn valid_project_name(path: str, folder: bool) -> bool {
+fn valid_project_name(path: str, folder: bool, suffixes: [str] = []) -> bool {
     if path.is_empty() || path.len() > 512 { return false }
     let parts = path.split("/")
     if parts.len() > (if folder { 12u64 } else { 13u64 }) { return false }
@@ -32,7 +36,7 @@ fn valid_project_name(path: str, folder: bool) -> bool {
         if !plain_entry(part) { return false }
         if (folder || i + 1 != parts.len()) && (part == "target" || part == "node_modules") { return false }
     }
-    folder || workspace_source(parts[parts.len() - 1])
+    folder || workspace_source(parts[parts.len() - 1],suffixes)
 }
 
 fn State.expand_to(mut s: State, path: str) {
@@ -51,7 +55,7 @@ fn State.create_entry(mut s: State, folder: bool) needs { std.sys.Fs } {
     let leaf = std.path.file_name(name) ?? return
     let relative = name.clone()
     if !folder && !leaf.contains(".") && !workspace_source(leaf) { relative.push(".blood") }
-    if !valid_project_name(relative, folder) {
+    if !valid_project_name(relative, folder,s.packs.suffixes.view_of()) {
         s.status = "Choose a relative project path without hidden folders or .."
         return
     }

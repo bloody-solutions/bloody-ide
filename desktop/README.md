@@ -1,6 +1,6 @@
 # Bloide desktop
 
-On Linux x86-64, extract the complete archive. Open a terminal in the extracted `Bloide-v9` directory and run the launcher.
+On Linux x86-64, extract the complete archive. Open a terminal in the extracted `Bloide-v10` directory and run the launcher.
 
 ```sh
 ./bloide
@@ -22,15 +22,42 @@ The Linux archive includes the Blood compiler. Run, Check, Test and Debug work o
 
 Press `Ctrl+,` or select the settings icon in the sidebar. You can also choose **View > Settings**. Changes apply immediately and are saved per project. Use Tab or Shift+Tab to move between controls, Enter to open a list, the arrow keys to select a value and Enter to apply it. Space toggles a checkbox. Escape closes the list or panel.
 
-- **Theme** offers Blood Dracula, Blood and Light. The Linux package shares the web editor's OpenMono typefaces, blackletter headings, pixel art and icons.
+- **Theme** offers Blood Dracula, Blood, Light and your installed themes. The Linux package shares the web editor's OpenMono typefaces, blackletter headings, pixel art and icons.
 - **Font size** ranges from 10 to 36. **Indent size** accepts 2, 4 or 8 spaces.
 - **Format on save** is on by default for edited `.blood` files. Turn it off to preserve your exact spacing. If the formatter cannot process a file, Bloide saves the edit and reports `Saved without formatting`.
 - **Line numbers**, **Word wrap** and **Minimap** control the code view. Wrapping leaves the file's line breaks intact. The minimap hides when lines wrap, the window is too narrow or a file exceeds 1.5 million UTF-16 units.
 - **Dracula animations** and **Dracula button sounds** apply to Blood Dracula. Click the heart beside Bloide to toggle the heartbeat separately. Linux audio uses the bundled PulseAudio client with your session's PulseAudio or PipeWire Pulse server. If no server is available, editing continues silently.
 
+## Desktop extensions
+
+Try the included packs from the extracted directory.
+
+```sh
+./bloide --install-extension extensions/moonlit-ink.json
+./bloide --install-extension extensions/indigo-icons.json
+./bloide --list-extensions
+./bloide extensions/example.ink
+```
+
+Open **Settings** with `Ctrl+,` and select **Moonlit Ink**. File icons and language highlighting apply automatically. These are Bloide JSON files. Bloide reads them once at startup and never runs code from a pack. Language packs supply syntax highlighting only.
+
+The installer copies the file to `$XDG_CONFIG_HOME/bloide/extensions` or `~/.config/bloide/extensions` and refuses to overwrite an existing file. You can also put your own JSON files there. Set `"enabled": false` at the top level to disable a pack, edit the installed copy to update it, or remove it to uninstall. Restart Bloide after changes. Projects fall back to Blood Dracula if their selected theme is missing.
+
+### Writing a pack
+
+Copy one of the samples. Give it a `name`, use `"version": 1` and include any combination of the following arrays.
+
+- `themes` items have a unique `name` and a `base` of `blood`, `light` or `blood dracula`. Override any of the `#RRGGBB` fields in `moonlit-ink.json`. Omitted colours inherit from the base. The Dracula base keeps the castle and Countess.
+- `languages` items have a `name` and an `extensions` array of suffixes without dots. The optional `base` defaults to `plain`. Use `generic` or a built-in scanner such as `python` to inherit its syntax. Supply case-sensitive `keywords` and `types` lists and a punctuation string for `line_comment`. Blood's own scanner is reserved.
+- `icons` items use a built-in key such as `settings`, `folder` or `close`, or a file suffix like `ext:ink`. The longest matching suffix wins. Provide 16 `rows` of 16 characters, with `.` for transparency, `#` for Bloide red and digits 0 to 9 for entries in the `colours` array of `#RRGGBB` strings. See `indigo-icons.json`.
+
+Bloide reads the first 32 visible regular `.json` files in filename order, up to 256 KiB each. The first valid definition wins. The combined limits are 32 themes, 32 languages, 128 language suffixes and 12 icons. Run `./bloide --list-extensions` to see the directory, recognised files and warnings.
+
 ## Editing
 
 Use **View** to toggle the sidebar, focus mode, wrapping, minimap, terminal or problems. Click the fold marks beside line numbers to collapse nested blocks. View also has Fold all and Unfold all. Editing the text clears its folds. Click the renderer in the bottom bar to see the full device details.
+
+Press `Ctrl+Shift+E` or click the Explorer heading to focus the file tree. Up and Down move through visible entries. Right expands a folder or enters its first child. Left collapses a folder or moves to its parent. Home and End jump to the first and last entries. Enter opens the selected file. Escape or Tab returns to the editor.
 
 Right-click a tab, file, folder, outline item or symbol for its commands. Shift+F10 opens the menu at the caret. In Explorer, **Rename** on a folder changes the directory on disk and refuses an occupied destination, symlinks or untracked contents. **Remove from workspace** hides a folder for the current session and leaves its files on disk. **Download folder as ZIP** writes a new archive containing the selected folder.
 
@@ -77,7 +104,9 @@ Save checks the previous contents before replacing a file. If another program ch
 
 ## Dracula surprises
 
-Close the last tab in Blood Dracula. Click a bat, then the castle. Let the Countess finish or interrupt her. The twentieth interruption triggers a 36-second horror sequence with sudden cuts and flashing imagery. Turn off Dracula animations for a short still instead. The button sounds setting also mutes dialogue. Linux includes all 64 filmed performances and their dialogue. Blood runs the same encounter script as the web app, composites the frames, tracks facial effects and handles playback. A bundled OpenH264 decoder loads on demand. Reduced motion or an unavailable decoder selects the illustrated version. The ending uses the original scene timings and artwork with native camera movement and no soundtrack.
+In Blood Dracula, point at the castle or a flock of bats behind the code. A hand marks a clickable spot. Click to visit and use Escape or **Back to editor** to return with your tabs intact. Text and the minimap take priority over the artwork.
+
+For the welcome scene, close the last tab in Blood Dracula. Click a bat, then the castle. Let the Countess finish or interrupt her. The twentieth interruption triggers a 36-second horror sequence with sudden cuts and flashing imagery. Turn off Dracula animations for a short still instead. The button sounds setting also mutes dialogue. Linux includes all 64 filmed performances and their dialogue. Blood runs the same encounter script as the web app, composites the frames, tracks facial effects and handles playback. A bundled OpenH264 decoder loads on demand. Reduced motion or an unavailable decoder selects the illustrated version. The ending uses the original scene timings and artwork with native camera movement and no soundtrack.
 
 ## Sessions and recovery
 
@@ -118,6 +147,6 @@ For a reproducible editing benchmark, run `./bloide example --bench-editor` in t
 
 ### Package Linux x86-64
 
-After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-x86_64-v9.tar.gz`. Packaging requires a C11 compiler, xz, GNU tar, gzip, sha256sum, readelf, dpkg-deb, FFmpeg including ffprobe, Node.js 24 and Python 3 with fontTools, Brotli and Playwright. Install Playwright's Chromium or set `BLOIDE_CHROMIUM` to an existing Chromium executable for offline rendering of the web artwork. Build from a full checkout with `browser/host/countess` or set `BLOIDE_FILM_CACHE` to a directory of the original MP4 files. The packager verifies these against `films.lock`, copies the H.264 frames without re-encoding and extracts dialogue as PCM. Set `BLOIDE_PYTHON` to select the interpreter. Run `npm install --prefix browser/host --no-save --no-package-lock sharp@0.35.6` before packaging. This installs the browser project's dependencies and the SVG rasteriser for the packaging step. The native app uses the generated pixel art and fonts without JavaScript, Python or a browser. The packager generates `runtime/hover.idx` from `browser/catalogue/std.json`, `browser/host/reference.js` and `browser/host/web-catalogue.mjs`. It includes offline sources from `browser/catalogue/sources.json` and `browser/host/blood-web/workspace.zip`. It verifies Debian packages against `linux-runtime.lock` and `linux-audio.lock` and checks library resolution with the system loader cache disabled. Each lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
+After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-x86_64-v10.tar.gz`. Packaging requires a C11 compiler, xz, GNU tar, gzip, sha256sum, readelf, dpkg-deb, FFmpeg including ffprobe, Node.js 24 and Python 3 with fontTools, Brotli and Playwright. Install Playwright's Chromium or set `BLOIDE_CHROMIUM` to an existing Chromium executable for offline rendering of the web artwork. Build from a full checkout with `browser/host/countess` or set `BLOIDE_FILM_CACHE` to a directory of the original MP4 files. The packager verifies these against `films.lock`, copies the H.264 frames without re-encoding and extracts dialogue as PCM. Set `BLOIDE_PYTHON` to select the interpreter. Run `npm install --prefix browser/host --no-save --no-package-lock sharp@0.35.6` before packaging. This installs the browser project's dependencies and the SVG rasteriser for the packaging step. The native app uses the generated pixel art and fonts without JavaScript, Python or a browser. The packager generates `runtime/hover.idx` from `browser/catalogue/std.json`, `browser/host/reference.js` and `browser/host/web-catalogue.mjs`. It includes offline sources from `browser/catalogue/sources.json` and `browser/host/blood-web/workspace.zip`. It verifies Debian packages against `linux-runtime.lock` and `linux-audio.lock` and checks library resolution with the system loader cache disabled. Each lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
 
 The packager verifies the Wasmtime 36.0.2 C API archive, compiles the sealed Pages module for baseline x86-64 and checks the resulting code digest. Set `BLOIDE_COMPILER_WASM` and `BLOIDE_WASMTIME_ARCHIVE` to reuse verified local inputs. Run `bash desktop/test-linux.sh` with Xvfb, xauth and xdotool installed to test the packaged loader, worker, software fallback, hover catalogue, settings persistence and editing across restarts.

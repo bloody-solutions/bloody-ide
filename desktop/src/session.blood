@@ -70,7 +70,7 @@ fn State.restore_session(mut s: State, dir: str) needs { std.sys.Fs } {
     s.session_seen = .Some(st)
     s.font_size(p.size)
     s.prefs = p.prefs.snapshot()
-    s.prefs.colour = theme_name(s.palette().id)
+    s.select_theme(s.packs.theme_id(s.prefs.colour))
     if s.prefs.indent != 2 && s.prefs.indent != 8 { s.prefs.indent = 4 }
     s.art.theme_id = s.palette().id
     s.sidebar_hidden = p.sidebar_hidden
@@ -80,7 +80,7 @@ fn State.restore_session(mut s: State, dir: str) needs { std.sys.Fs } {
     for f in p.files {
         let found = s.session_index(f.name)
         if found is .None && f.draft && f.fresh && !s.single_file &&
-            s.files.len() < 2048 && valid_project_name(f.name, false) {
+            s.files.len() < 2048 && valid_project_name(f.name, false,s.packs.suffixes.view_of()) {
             let path = std.path.join(s.root, f.name)
             if safe_creation_parent(path) && !(std.sys.Fs.exists(path) ?? true) {
                 let b = Buffer { path: move path, fresh: true }

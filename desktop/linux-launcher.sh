@@ -37,6 +37,9 @@ graphics() {
 if [ "$#" -eq 0 ] && [ "$(pwd -P)" = "${here%/*}" ] && [ -f example/package.blood ]; then
     set -- example
 fi
+case ${1:-} in
+    --install-extension|--list-extensions) exec "$loader" --library-path "$dir" "$program" "$@" ;;
+esac
 headless=false
 for arg do
     case $arg in --headless-render|--headless-daemon) headless=true ;; esac

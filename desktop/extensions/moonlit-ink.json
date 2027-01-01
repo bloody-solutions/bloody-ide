@@ -1,0 +1,66 @@
+{
+  "name": "Moonlit Ink",
+  "version": 1,
+  "themes": [
+    {
+      "name": "Moonlit Ink",
+      "base": "blood",
+      "paper": "#100F1C",
+      "head": "#1D192F",
+      "rail": "#161425",
+      "side": "#171526",
+      "panel": "#211D35",
+      "line": "#2D2842",
+      "rule": "#494064",
+      "hover": "#30294A",
+      "text": "#ECE9FF",
+      "sub": "#CEC8EA",
+      "dim": "#B2ABCE",
+      "muted": "#807799",
+      "accent": "#BDA0FF",
+      "primary": "#7649CC",
+      "tint": "#332254",
+      "active": "#2B2044",
+      "selected": "#4D377F",
+      "heading": "#F2EDFF",
+      "brass": "#AECDFF",
+      "keyword": "#D6A0FF",
+      "string": "#BEEDB3",
+      "comment": "#988CB7",
+      "number": "#FFB496",
+      "type_name": "#79DBEE",
+      "function_name": "#8EB7FF",
+      "operator": "#FFC1E0",
+      "constant": "#FFBA9A",
+      "property": "#82DDE0",
+      "variable": "#C4C9FF",
+      "parameter": "#FEB4CF",
+      "punctuation": "#CEC5F1"
+    }
+  ],
+  "languages": [
+    {
+      "name": "Ink",
+      "extensions": [
+        "ink"
+      ],
+      "base": "plain",
+      "keywords": [
+        "chapter",
+        "let",
+        "say",
+        "scene",
+        "end",
+        "if",
+        "else",
+        "return"
+      ],
+      "types": [
+        "Scene",
+        "Character",
+        "Colour"
+      ],
+      "line_comment": ";;"
+    }
+  ]
+}

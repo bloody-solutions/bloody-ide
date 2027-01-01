@@ -23,7 +23,16 @@ priv const MENU_NAMES: [str; 53] = [
     "folder-open", "files", "down", "right",
 ]
 
+fn standard_icon(name: str) -> bool {
+    for key in ICON_NAMES { if key == name { return true } }
+    for key in MENU_NAMES { if key == name { return true } }
+    false
+}
+
 struct Artwork {
+    pack_palette: Palette = Palette {}
+    custom_icons: Vec<PackIcon> = []
+    overrides: Vec<ui.ImageId> = []
     theme_id: u32 = 0
     loaded_theme: u32 = 3
     pool: ui.ImageId = ui.ImageId.none()
@@ -70,7 +79,7 @@ fn artwork(mut window: ui.Window) -> Artwork needs { ui.WindowHost, std.sys.Env,
         art.heart = sprite(mut window, dir, "heart.rgba", 74, 74)
         art.crest = sprite(mut window, dir, "crest.rgba", 64, 68)
         art.vial = sprite(mut window, dir, "vial.rgba", 13, 16)
-        art.castle = sprite(mut window, dir, "castle.rgba", 452, 452)
+        art.castle = sprite(mut window, dir, "castle.rgba", 768, 768)
         art.blade = sprite(mut window, dir, "blade.rgba", 80, 392)
         art.divider = sprite(mut window, dir, "divider.rgba", 352, 28)
         art.pool = sprite(mut window, dir, "pool.rgba", 344, 18)
@@ -103,11 +112,54 @@ fn Artwork.update_theme(mut art: Artwork, mut window: ui.Window, dir: str) -> bo
     let data = std.sys.Fs.read_regular_bounded_nofollow(path, count * stride) ?? return false
     if data.len() != count * stride { return false }
     for i in 0..count {
+        // Several menu commands use exactly the same Lucide mark in every
+        // theme. Share their image IDs, leaving room for extensions and film.
+        if i >= ICON_NAMES.len() {
+            let j = (i - ICON_NAMES.len()) % MENU_NAMES.len()
+            let alias = match MENU_NAMES[j] {
+                "folder-open" => "open", "go-symbol" => "symbols",
+                "files" => "duplicate", "collapse" => "fold", "check" => "shield",
+                _ => ""
+            }
+            if !alias.is_empty() {
+                let k = 0u64
+                while k < j && MENU_NAMES[k] != alias { k += 1 }
+                if k < j {
+                    let image = art.icons[i-j+k]
+                    if i >= art.icons.len() { art.icons.push(image) }
+                    else { art.icons[i] = image }
+                    continue
+                }
+            }
+        }
         let bytes = data.view_of()[i*stride..(i+1)*stride]
         if i >= art.icons.len() { art.icons.push(window.upload_image(bytes, 48, 48)) }
         else { art.icons[i] = window.replace_image(art.icons[i], bytes, 48, 48) }
     }
     true
+}
+
+// Resolve the extension names once per pack load. The draw path uses the
+// same slot numbers as the packaged atlas, including both menu palettes.
+fn Artwork.index_icons(mut art: Artwork) {
+    art.overrides.clear()
+    if art.custom_icons.is_empty() { return }
+    for key in ICON_NAMES {
+        let id = art.custom_icon(key)
+        art.overrides.push(id)
+    }
+    for i in 0..2u64 {
+        for key in MENU_NAMES {
+            let id = art.custom_icon(key)
+            art.overrides.push(id)
+        }
+    }
+}
+
+priv fn Artwork.icon_at(art: Artwork, at: u64) -> ui.ImageId {
+    if at < art.overrides.len() && !art.overrides[at].is_none() { return art.overrides[at] }
+    if at < art.icons.len() { return art.icons[at] }
+    ui.ImageId.none()
 }
 
 fn State.wordmark(s: State) -> ui.ImageId {
@@ -130,20 +182,22 @@ fn icon(mut v: ui.View<Msg>, art: Artwork, key: str, name: str, size: f32, menu:
         let offset = ICON_NAMES.len() + (if hot { MENU_NAMES.len() } else { 0u64 })
         for i in 0..MENU_NAMES.len() {
             if MENU_NAMES[i] != name { continue }
-            let at = offset + i
-            if at < art.icons.len() && !art.icons[at].is_none() {
-                v.image(key, ui.Size { w: size, h: size }, art.icons[at])
+            let image = art.icon_at(offset + i)
+            if !image.is_none() {
+                v.image(key, ui.Size { w: size, h: size }, image)
                 return
             }
             break
         }
     }
     for i in 0..ICON_NAMES.len() {
-        let index = i
-        if ICON_NAMES[i] == name && index < art.icons.len() && !art.icons[index].is_none() {
-            v.image(key, ui.Size { w: size, h: size }, art.icons[index])
+        if ICON_NAMES[i] != name { continue }
+        let image = art.icon_at(i)
+        if !image.is_none() {
+            v.image(key, ui.Size { w: size, h: size }, image)
             return
         }
+        break
     }
     // Keep controls usable in an unpackaged development build.
     let glyph = match name {

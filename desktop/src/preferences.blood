@@ -43,7 +43,7 @@ fn State.font_size(mut s: State, size: u32) {
 }
 
 fn State.setting_value(s: State, field: u32) -> u32 {
-    if field == 0 { return s.palette().id }
+    if field == 0 { return if s.theme_slot >= 3 { s.theme_slot } else { s.palette().id } }
     if field == 1 { return s.code_size.to_u32() - 10 }
     if s.prefs.indent == 2 { 0 } else if s.prefs.indent == 8 { 2 } else { 1 }
 }
@@ -56,7 +56,7 @@ fn setting_text(field: u32, value: u32) -> str {
 
 fn State.set_preference(mut s: State, field: u32, value: u32) {
     match field {
-        0 => s.prefs.colour = theme_name(value)
+        0 => s.select_theme(value)
         1 => s.font_size(10 + std.num.min(26u32, value))
         2 => s.prefs.indent = if value == 0 { 2 } else if value == 2 { 8 } else { 4 }
         3 => s.prefs.format_on_save = !s.prefs.format_on_save
@@ -121,7 +121,7 @@ fn State.configure(mut s: State, action: Setting, mut cmds: ui.Cmds<Msg>) {
             if !s.settings.expanded {
                 s.settings.field = (s.settings.field + (if next { 1u32 } else { 8u32 })) % 9
             } else {
-                let max = if s.settings.field == 1 { 26u32 } else { 2u32 }
+                let max = if s.settings.field == 1 { 26u32 } else if s.settings.field == 0 { 2+s.packs.themes.len().to_u32() } else { 2u32 }
                 if next && s.settings.choice < max { s.settings.choice += 1 }
                 else if !next && s.settings.choice > 0 { s.settings.choice -= 1 }
             }

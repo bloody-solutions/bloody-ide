@@ -314,30 +314,43 @@ priv fn tab_pointer(mut v: ui.View<Msg>, i: u64) {
     }
 }
 
-priv fn tab_face(s: State, mut v: ui.View<Msg>, i: u64, floating: bool, hover: ui.StyleId, visible: f32 = 260.0) {
+priv fn tab_face(s: State, mut v: ui.View<Msg>, i: u64, floating: bool, close_hover: ui.StyleId, visible: f32 = 260.0) {
     let f = s.files[i]
     let name = std.path.file_name(f.path) ?? "main.blood"
     let empty = !floating && s.drag_tab.moved && s.drag_tab.file == i
     let selected = !empty && (floating || s.active == i)
-    let ink = label(mut v, if selected { s.palette().text } else { s.palette().dim }, 13.0, s.art.mono)
-    let active = s.palette().paper
-    let normal = s.palette().rail
-    let fill_colour = if empty { s.tint() } else if selected { active } else { normal }
+    let over = !s.drag_tab.moved && v.hover_within(v.scope_id().index(i))
+    let target = s.menu == "context" && s.context.kind == "tab" && s.context.file == i
+    let c = s.palette()
+    let ink = label(mut v, if selected || target { c.text } else { c.dim }, 13.0, s.art.mono)
+    // The entire inactive tab shares one hover surface, including its padding.
+    // The active tab keeps its accent and gradient while the pointer moves.
+    let fill_colour = if empty || target { c.tint } else if floating || (over && !selected) { c.panel }
+        else if selected { c.paper } else { c.rail }
     let face = v.style(ui.Style {
         bg: .Some(rgb(fill_colour)), clip_children: true, animate: !empty && !floating,
-        gradient: if selected && s.dracula() { .Some(ui.Gradient { from: rgb(0x14070d), to: rgb(0x040304) }) } else { .None },
+        gradient: if floating && i != s.active { .Some(ui.Gradient { from: rgb(c.tint), to: rgb(c.panel) }) }
+            else if selected && s.dracula() && !floating && !target { .Some(ui.Gradient { from: rgb(0x14070d), to: rgb(0x040304) }) }
+            else { .None },
         shadow_alpha: if floating { 0.7 } else { 0.0 }, shadow_blur: if floating { 12.0 } else { 0.0 }
     })
     let top = fill(mut v, if selected { s.palette().accent } else { fill_colour })
     let compact = v.width() <= 880.0
     let span = std.num.max(2.0f32, std.num.min(visible, tab_span(f, compact)))
-    let over = v.hover_within(v.scope_id().index(i))
     v.col_ix(i, ui.Box { w: .Fixed(span - 1.0), h: .Fill, style: face }) { mut v =>
-        v.rect("accent", ui.Box { h: .Fixed(2.0), style: top })
+        if !floating {
+            v.on_click(.Open(i))
+            v.describe_click_label(f.path)
+            tab_pointer(mut v,i)
+        }
+        v.rect("accent", ui.Box { h: .Fixed(if selected && c.id == 1 { 3.0 } else { 2.0 }), style: top })
         v.row("content", ui.Box { h: .Fill, align: .Center }) { mut v =>
-            v.row("switch", ui.Box { h: .Fill, pad: ui.Insets { left: if compact { 8.0 } else { 15.0 }, right: 1.0 }, gap: 9.0, align: .Center, style: hover }) { mut v =>
+            v.row("switch", ui.Box { h: .Fill, pad: ui.Insets { left: if compact { 8.0 } else { 15.0 }, right: 1.0 }, gap: 9.0, align: .Center }) { mut v =>
                 if !empty {
-                    if name == "package.blood" || name == "workspace.blood" {
+                    let custom = s.art.file_icon(name)
+                    if !custom.is_none() {
+                        v.image("custom", ui.Size { w: 16.0, h: 16.0 }, custom)
+                    } else if name == "package.blood" || name == "workspace.blood" {
                         icon(mut v, s.art, "package", if selected { "tab-package-active" } else { "tab-package" }, 16.0)
                     } else if name.ends_with(".blood") && !s.badge().is_none() {
                         v.row("badge", ui.Box { w: .Fixed(16.0), h: .Fill, justify: .Center, align: .Center }) { mut v =>
@@ -355,7 +368,7 @@ priv fn tab_face(s: State, mut v: ui.View<Msg>, i: u64, floating: bool, hover: u
                 v.on_drag { ev => .Some(.DragTab(i, ev)) }
                 tab_pointer(mut v,i)
             }
-            v.row("close", ui.Box { w: .Fixed(24.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: hover }) { mut v =>
+            v.row("close", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: close_hover }) { mut v =>
                 if !empty && f.dirty && !over {
                     let dot = v.style(ui.Style { bg: .Some(rgb(s.palette().accent)), radius: 3.5 })
                     v.rect("dirty", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: dot })
@@ -368,7 +381,7 @@ priv fn tab_face(s: State, mut v: ui.View<Msg>, i: u64, floating: bool, hover: u
                 v.describe_click_label("Close $name")
                 tab_pointer(mut v,i)
             }
-            v.spacer("end", .Fixed(9.0), .Hug)
+            v.spacer("end", .Fixed(11.0), .Hug)
         }
     }
 }
@@ -377,6 +390,7 @@ fn file_strip(s: State, mut v: ui.View<Msg>, width: f32) {
     let side = fill(mut v, s.palette().rail)
     let edge = fill(mut v, s.palette().line)
     let hover = v.style(ui.Style { hover_bg: .Some(rgb(s.palette().hover)), clip_children: true })
+    let close_hover = v.style(ui.Style { hover_bg: .Some(rgb(s.palette().hover)), radius: 5.0 })
     let small = label(mut v, s.palette().dim, 12.0, s.art.regular)
     let viewport = v.width()
     let compact = viewport <= 880.0
@@ -413,7 +427,7 @@ fn file_strip(s: State, mut v: ui.View<Msg>, width: f32) {
                 let i = s.tabs[j]
                 let span = tab_span(s.files[i], compact) - (if j == first { trim } else { 0.0f32 })
                 let visible = if scrolling { std.num.min(remaining,span) } else { span }
-                tab_face(s, mut v, i, false, hover, visible)
+                tab_face(s, mut v, i, false, close_hover, visible)
                 remaining -= visible
                 v.rect("edge$i", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge })
             }
@@ -442,7 +456,7 @@ fn file_strip(s: State, mut v: ui.View<Msg>, width: f32) {
         if drag.active && drag.moved && drag.file < s.files.len() {
             let left = std.num.max(0.0f32, std.num.min(drag.x - (viewport - width), width - tab_span(s.files[drag.file], compact)))
             v.row("dragged", ui.Box { h: .Fill, pad: ui.Insets { left } }) { mut v =>
-                tab_face(s, mut v, drag.file, true, hover)
+                tab_face(s, mut v, drag.file, true, close_hover)
             }
         }
     }
@@ -471,7 +485,10 @@ fn file_strip(s: State, mut v: ui.View<Msg>, width: f32) {
             }
         }
         icon(mut v, s.art, "last", "crumb", 13.0)
-        if name.ends_with(".blood") && !s.badge().is_none() {
+        let custom = s.art.file_icon(name)
+        if !custom.is_none() {
+            v.image("custom", ui.Size { w: 16.0, h: 16.0 }, custom)
+        } else if name.ends_with(".blood") && !s.badge().is_none() {
             v.image("badge", ui.Size { w: 10.0, h: 16.0 }, s.badge())
         }
         v.text("name", name, small)

@@ -33,6 +33,7 @@ priv struct ExplorerGroup {
 }
 
 priv struct ExplorerTree {
+    visible: Vec<ExplorerRow> = []
     rows: u64 = 1
     groups: Vec<ExplorerGroup> = []
 }
@@ -51,17 +52,158 @@ priv fn add_group(mut tree: ExplorerTree, mut ids: std.Map<str, u64>, s: State, 
     i
 }
 
-priv fn count_visible(groups: [ExplorerGroup], i: u64) -> u64 {
-    if groups[i].closed { return 1 }
-    let rows = groups[i].members.len() + 1
-    for child in groups[i].children { rows += count_visible(groups, child) }
-    rows
+// The root, folders and files form one focusable tree. Keep its keyboard
+// cursor separate from the open buffer until a file is activated.
+struct ExplorerCursor {
+    focused: bool = false
+    row: u64 = 0
+    reveal: bool = false
+}
+
+enum ExplorerEvent {
+    Focus
+    Blur
+    Click(u64)
+    Key(ui.KeyIn)
+}
+
+priv struct ExplorerRow {
+    parent: u64 = 0
+    depth: u64 = 0
+    group: u64 = 0
+    file: Option<u64> = .None
+}
+
+priv fn visible_rows(mut tree: ExplorerTree, group: u64, parent: u64, depth: u64) {
+    let own = tree.visible.len()
+    tree.visible.push(ExplorerRow { group, parent, depth })
+    if tree.groups[group].closed { return }
+    for i in 0..tree.groups[group].children.len() {
+        let next = tree.groups[group].children[i]
+        visible_rows(mut tree,next,own,depth+1)
+    }
+    for i in tree.groups[group].members {
+        tree.visible.push(ExplorerRow { group, parent: own, depth, file: .Some(i) })
+    }
+}
+
+fn explorer_id() -> ui.Id {
+    ui.key("window").child("root").child("body").child("explorer").child("tree")
+}
+
+priv fn ExplorerTree.initial(t: ExplorerTree, s: State) -> u64 {
+    if s.tabs.is_empty() || s.active >= s.files.len() { return 0 }
+    let path = source_path(s.root,s.files[s.active].path)
+    let ancestor = 0u64
+    for i in 0..t.visible.len() {
+        let row = t.visible[i]
+        if row.file == .Some(s.active) { return i }
+        if row.file is .None && path.starts_with("${t.groups[row.group].path}/") { ancestor = i }
+    }
+    ancestor
+}
+
+fn State.leave_explorer(mut s: State) {
+    if !s.tree_cursor.focused { return }
+    s.tree_cursor = ExplorerCursor {}
+    s.explorer_rev += 1
+}
+
+fn State.explore(mut s: State, move event: ExplorerEvent, mut cmds: ui.Cmds<Msg>) {
+    if event is .Blur { s.leave_explorer(); return }
+    if event is .Key(key) && (key is .Escape || key is .Tab) {
+        s.leave_explorer()
+        cmds.focus(code_id())
+        return
+    }
+    if event is .Focus {
+        s.close_picker()
+        s.snippets = false
+        s.menu = ""
+        s.focus_mode = false
+        s.sidebar_hidden = false
+    }
+    if s.sidebar_hidden || s.focus_mode || s.snippets { return }
+    let tree = explorer_tree(s)
+    let at = if s.tree_cursor.focused { std.num.min(s.tree_cursor.row,tree.rows-1) } else { tree.initial(s) }
+    if event is .Click(index) {
+        if index >= tree.rows { return }
+        at = index
+    }
+    let row = tree.visible[at]
+    let folder = tree.groups[row.group]
+    let activate = event is .Click
+    if event is .Key(key) {
+        match key {
+            .Up => { if at > 0 { at -= 1 } }
+            .Down => { if at + 1 < tree.rows { at += 1 } }
+            .Home => at = 0
+            .End => at = tree.rows-1
+            .Left => {
+                if row.file is .None && !folder.closed { s.toggle_folder(folder.path) }
+                else { at = row.parent }
+            }
+            .Right => {
+                if row.file is .None {
+                    if folder.closed { s.toggle_folder(folder.path) }
+                    else if at+1 < tree.rows && tree.visible[at+1].parent == at { at += 1 }
+                }
+            }
+            .Space | .Enter => activate = true
+            _ => return
+        }
+    }
+    if activate {
+        if row.file is .Some(i) {
+            if !(event is .Click) {
+                s.leave_explorer()
+                cmds.send(.Open(i))
+                return
+            }
+            s.open_index = .Some(i)
+        } else { s.toggle_folder(folder.path) }
+    }
+    s.tree_cursor = ExplorerCursor { focused: true, row: at, reveal: true }
+    s.explorer_rev += 1
+    cmds.focus(explorer_id())
+}
+
+// Scroll once per keyboard move, leaving subsequent manual scrolling alone.
+// Root is 34 points high and all other rows are 31 points high.
+fn explorer_scroll(row: u64, offset: f32, height: f32) -> f32 {
+    let top = if row == 0 { 0.0f32 } else { row.to_f32()*31.0 + 3.0 }
+    let bottom = row.to_f32()*31.0 + 34.0
+    if top < offset { top - offset } else { std.num.max(0.0f32,bottom - height - offset) }
+}
+
+fn State.reveal_explorer(mut s: State, mut scene: ui.Scene<Msg>) {
+    if !s.tree_cursor.reveal { return }
+    s.tree_cursor.reveal = false
+    let tree = explorer_id()
+    let scroll = tree.child("files")
+    let .Some(r) = scene.rect_of(scroll) else { s.leave_explorer(); return }
+    if scene.focused() != tree { scene.input_with(mut s,.Focus { id: tree },draw,on) }
+    let dy = explorer_scroll(s.tree_cursor.row,scene.scroll_of(scroll),r.h)
+    if dy != 0.0 {
+        scene.input_with(mut s,.Wheel { x: r.x + 8.0, y: r.y + 8.0, dy, precise: true },draw,on)
+    }
+}
+
+priv fn explorer_key(ev: ui.InputEvent) -> ui.Reply<Msg> {
+    if ev.kind is .Blur { return .Send(.Explore(.Blur)) }
+    if ev.kind is .Key { key, .. } && !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.opt {
+        match key {
+            .Up | .Down | .Left | .Right | .Home | .End | .Space | .Enter | .Escape | .Tab => return .Send(.Explore(.Key(key)))
+            _ => {}
+        }
+    }
+    .Pass
 }
 
 priv fn explorer_tree(s: State) -> ExplorerTree {
     let tree = ExplorerTree {}
     tree.groups.push(ExplorerGroup { path: "", closed: s.collapsed.contains("") })
-    if tree.groups[0].closed { return tree }
+    if tree.groups[0].closed { tree.visible.push(ExplorerRow {}); return tree }
     let prefix = if s.root.ends_with("/") { s.root.clone() } else { "${s.root}/" }
     let ids = std.Map.new<str, u64>()
     let names = std.Map.new<str, u64>()
@@ -90,7 +232,8 @@ priv fn explorer_tree(s: State) -> ExplorerTree {
         let group = if end > prefix.len() && path.starts_with(prefix) { ids.get_str(path[prefix.len()..end]) ?? 0u64 } else { 0u64 }
         tree.groups[group].members.push(i)
     }
-    tree.rows = count_visible(tree.groups, 0)
+    visible_rows(mut tree,0,0,0)
+    tree.rows = tree.visible.len()
     move tree
 }
 
@@ -176,7 +319,7 @@ fn tree_name(name: str, n: u64) -> str {
     "…${name[pos..]}"
 }
 
-priv fn tree_file(s: State, mut v: ui.View<Msg>, i: u64, depth: u64, hover: ui.StyleId, selected: ui.StyleId) {
+priv fn tree_file(s: State, mut v: ui.View<Msg>, i: u64, depth: u64, at: u64, hover: ui.StyleId, selected: ui.StyleId) {
     let file = s.files[i]
     let name = std.path.file_name(file.path) ?? file.path.clone()
     let current = i == s.active && !s.tabs.is_empty()
@@ -184,8 +327,8 @@ priv fn tree_file(s: State, mut v: ui.View<Msg>, i: u64, depth: u64, hover: ui.S
     let style = label(mut v, colour, 13.0, s.art.mono)
     let inset = std.num.min(depth, 7u64)
     let short = tree_name(name, 20u64 - 2u64 * inset)
-    v.row_ix(i, ui.Box { h: .Fixed(31.0), align: .Center, style: if current { selected } else { hover } }) { mut v =>
-        v.on_click(.Open(i))
+    v.row_ix(i, ui.Box { h: .Fixed(31.0), align: .Center, style: if current && !s.tree_cursor.focused { selected } else { hover } }) { mut v =>
+        v.on_click(.Explore(.Click(at)))
         if current {
             let accent = fill(mut v, sidebar_accent(s))
             v.rect("highlight", ui.Box { w: .Fixed(2.0), h: .Fill, style: accent })
@@ -195,7 +338,10 @@ priv fn tree_file(s: State, mut v: ui.View<Msg>, i: u64, depth: u64, hover: ui.S
             v.rect("guide", ui.Box { w: .Fixed(1.0), h: .Fill, style: fill(mut v, s.palette().rule) })
             v.spacer("after-guide", .Fixed(24.0), .Hug)
         } else { v.spacer("indent", .Fixed(43.0), .Hug) }
-        if name == "package.blood" || name == "workspace.blood" {
+        let custom = s.art.file_icon(name)
+        if !custom.is_none() {
+            v.image("custom", ui.Size { w: 16.0, h: 16.0 }, custom)
+        } else if name == "package.blood" || name == "workspace.blood" {
             icon(mut v, s.art, "manifest", "package", 16.0)
         } else if name.ends_with(".blood") && !s.badge().is_none() {
             v.col("badge", ui.Box { w: .Fixed(16.0), align: .Center }) { mut v =>
@@ -215,14 +361,21 @@ priv fn tree_file(s: State, mut v: ui.View<Msg>, i: u64, depth: u64, hover: ui.S
     }
 }
 
-priv fn branch(s: State, mut v: ui.View<Msg>, groups: [ExplorerGroup], index: u64, depth: u64, name: ui.StyleId, hover: ui.StyleId, selected: ui.StyleId) {
-    if groups[index].closed { return }
-    for j in groups[index].children {
-        let group = groups[j]
+priv fn tree_rows(s: State, mut v: ui.View<Msg>, tree: ExplorerTree, name: ui.StyleId, normal: ui.StyleId, selected: ui.StyleId, cursor: ui.StyleId) {
+    for at in 1..tree.visible.len() {
+        let row = tree.visible[at]
+        let hover = if s.tree_cursor.focused && s.tree_cursor.row == at { cursor } else { normal }
+        if row.file is .Some(i) {
+            tree_file(s,mut v,i,row.depth,at,hover,selected)
+            continue
+        }
+        let j = row.group
+        let group = tree.groups[j]
+        let depth = row.depth-1
         let folder = std.path.file_name(group.path) ?? group.path.clone()
         let inset = std.num.min(depth, 7u64)
         v.row_at("folder", j, ui.Box { h: .Fixed(31.0), gap: 7.0, style: hover, align: .Center, pad: ui.Insets { left: 25.0 + 14.0 * inset.to_f32() } }) { mut v =>
-            v.on_click(.ToggleFolder(group.path.clone()))
+            v.on_click(.Explore(.Click(at)))
             icon(mut v, s.art, "arrow", if group.closed { "right" } else { "down" }, 15.0)
             let kind = if folder == "tests" { if group.closed { "tests" } else { "tests-open" } }
                 else if group.closed { "folder" } else { "folder-open" }
@@ -233,20 +386,20 @@ priv fn branch(s: State, mut v: ui.View<Msg>, groups: [ExplorerGroup], index: u6
             if ev.kind is .Down { button: .Right, .. } { .Send(.ContextAt(context_position("folder",s.active,ev,group.path))) }
             else { .Pass }
         }
-        branch(s, mut v, groups, j, depth + 1, name, hover, selected)
     }
-    for i in groups[index].members { tree_file(s, mut v, i, depth, hover, selected) }
 }
 
 priv fn explorer_files(s: State, mut v: ui.View<Msg>, tree: ExplorerTree, height: f32, hover: ui.StyleId) {
     let selected = v.style(ui.Style { bg: .Some(rgb(sidebar_tint(s))), hover_bg: .Some(rgb(s.palette().tint)), clip_children: true })
+    let cursor = v.style(ui.Style { bg: .Some(rgb(s.tint())), border: .Some(rgb(s.palette().accent)), border_w: 1.0, clip_children: true })
+    let project_style = if s.tree_cursor.focused && s.tree_cursor.row == 0 { cursor } else { hover }
     let project = std.path.file_name(s.root) ?? "Bloide"
     let title = if s.demo || project == "example" { "BLOIDE" } else { std.text.ascii_upper_str(project) }
     let name = label(mut v, s.palette().sub, 13.0, s.art.mono)
     let root = label(mut v, s.palette().text, 12.5, s.art.mono)
     v.scroll("files", ui.Box { h: .Fixed(height) }) { mut v =>
-        v.row("project", ui.Box { h: .Fixed(34.0), gap: 7.0, style: hover, align: .Center, pad: ui.Insets { left: 13.0 } }) { mut v =>
-            v.on_click(.ToggleFolder(""))
+        v.row("project", ui.Box { h: .Fixed(34.0), gap: 7.0, style: project_style, align: .Center, pad: ui.Insets { left: 13.0 } }) { mut v =>
+            v.on_click(.Explore(.Click(0)))
             icon(mut v, s.art, "arrow", if s.collapsed.contains("") { "right" } else { "down" }, 15.0)
             v.text_box("root", tree_name(title, 24), .Fill, .Fixed(18.0), root)
         }
@@ -254,7 +407,7 @@ priv fn explorer_files(s: State, mut v: ui.View<Msg>, tree: ExplorerTree, height
             if ev.kind is .Down { button: .Right, .. } { .Send(.ContextAt(context_position("project",s.active,ev))) }
             else { .Pass }
         }
-        branch(s, mut v, tree.groups, 0, 0, name, hover, selected)
+        tree_rows(s,mut v,tree,name,hover,selected,cursor)
     }
 }
 
@@ -316,6 +469,8 @@ fn sidebar(s: State, mut v: ui.View<Msg>, width: f32, height: f32) {
         let symbols = std.num.min(height * 0.30, items)
         v.row("heading", ui.Box { h: .Fixed(49.0), pad: ui.Insets { left: if s.dracula() { 14.0f32 } else { 18.0 }, right: if s.dracula() { 8.0f32 } else { 10.0 } }, gap: 0.0, align: .Center }) { mut v =>
             v.text("title", if s.dracula() { "Explorer" } else { "EXPLORER" }, heading)
+            v.on_click(.Explore(.Focus))
+            v.describe_click_label("Focus Explorer (Ctrl Shift E)")
             v.space()
             side_control(mut v, s.art, "new", "New file", .Prompt("new"), 26.0, hover)
             side_control(mut v, s.art, "newfolder", "Open folder", .Prompt("open"), 26.0, hover)
@@ -328,6 +483,9 @@ fn sidebar(s: State, mut v: ui.View<Msg>, width: f32, height: f32) {
             let list = std.num.min(tree.rows.to_f32() * 31.0 + 3.0, std.num.max(34.0f32, height - 118.0 - symbols))
             explorer_files(s, mut v, tree, list, hover)
         }
+        v.on_click(.Explore(.Focus))
+        v.describe_click_label("Explorer")
+        v.on_input_masked(ui.InputMask.of(.Key).with(.Blur)) { move ev => explorer_key(ev) }
         let clip = v.style(ui.Style { clip_children: true })
         v.col("pulse", ui.Box { h: .Fill, align: .Center, justify: .End, style: clip, pad: ui.Insets { bottom: 26.0 } }) { mut v =>
             if s.dracula() && !s.art.heart.is_none() {

@@ -4,12 +4,12 @@
 # All keyboard input goes to an isolated Xvfb server.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-archive=${1:-.build/Bloide-Linux-x86_64-v9.tar.gz}
+archive=${1:-.build/Bloide-Linux-x86_64-v10.tar.gz}
 mkdir -p .build
 work=$(mktemp -d "$PWD/.build/desktop test.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 tar -xzf "$archive" -C "$work"
-cd "$work/Bloide-v9"
+cd "$work/Bloide-v10"
 mkdir -m 700 "$work/home" "$work/run"
 # The packaged editor reads this catalogue directly, including receivers.
 grep -q $'^std[.]sys[.]Stdio[.]write_out\t' runtime/hover.idx
@@ -28,10 +28,31 @@ done < "$work/../.."/desktop/films.lock
 test -s runtime/films/laugh.avc
 test -s runtime/voices/film-visitor.pcm
 test -s runtime/films/blight-5.rgba
+test "$(stat -c %s runtime/flight.rgba)" = 204800
 test -s runtime/scene/castle.rgba
 test -s runtime/scene/night0.rgba
 test -s runtime/voices/wrath-manners.pcm
 test -s runtime/audio/libpulse-simple.so.0
+# Extension tools run without a display and never overwrite an installed pack.
+(
+    export HOME="$work/home" XDG_CONFIG_HOME="$work/pack config"
+    unset WAYLAND_DISPLAY DISPLAY
+    ./bloide --install-extension extensions/moonlit-ink.json
+    ./bloide --install-extension extensions/indigo-icons.json
+    dest="$XDG_CONFIG_HOME/bloide/extensions"
+    cmp extensions/moonlit-ink.json "$dest/moonlit-ink.json"
+    ./bloide --list-extensions 2>&1 | grep -Fx indigo-icons.json
+    cp extensions/indigo-icons.json "$work/moonlit-ink.json"
+    if ./bloide --install-extension "$work/moonlit-ink.json"; then exit 1; fi
+    cmp extensions/moonlit-ink.json "$dest/moonlit-ink.json"
+    echo '{"name":' > "$work/invalid.json"
+    if ./bloide --install-extension "$work/invalid.json"; then exit 1; fi
+    test ! -e "$dest/invalid.json"
+    ln -s "$PWD/extensions/moonlit-ink.json" "$work/symlink.json"
+    if ./bloide --install-extension "$work/symlink.json"; then exit 1; fi
+    test ! -e "$dest/symlink.json"
+    test -s extensions/example.ink
+)
 # Use the packaged loader and libraries only, from a path containing spaces.
 # No host Blood toolchain is installed or available on PATH.
 (

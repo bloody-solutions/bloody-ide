@@ -12,7 +12,7 @@ priv fn source_text(b: Buffer) -> str {
 
 // Link the complete sibling into place without replacing an existing path,
 // including a dangling symbolic link. Never truncate the requested target.
-priv fn publish_copy(path: str, data: [u8]) -> bool needs { std.sys.Fs } {
+fn publish_copy(path: str, data: [u8]) -> bool needs { std.sys.Fs } {
     if !safe_creation_parent(path) { return false }
     let tmp = std.sys.AtomicFile.create(path, 384) ?? return false
     defer tmp.abort()
@@ -43,7 +43,7 @@ priv fn export_zip(s: State, path: str, folder: str = "") -> str needs { std.sys
         count += 1
         if count > 256 { return "ZIP projects support up to 256 files" }
         let name = b.path[prefix.len()+offset..].clone()
-        if !valid_project_name(name, false) { return "Unsupported ZIP entry $name" }
+        if !valid_project_name(name, false,s.packs.suffixes.view_of()) { return "Unsupported ZIP entry $name" }
         let limit = std.num.min(ZIP_FILE, remaining)
         let text = ""
         if b.handle != 0 {
@@ -69,7 +69,7 @@ priv struct ImportedFile { name: str, text: str }
 // Validate every path, entry type, checksum and size before creating anything.
 // Directories are reconstructed from the file paths. No ZIP permissions,
 // symbolic links or executable bits are installed on the user's filesystem.
-priv fn read_zip(path: str) -> Option<Vec<ImportedFile>> needs { std.sys.Fs } {
+priv fn read_zip(path: str,suffixes: [str] = []) -> Option<Vec<ImportedFile>> needs { std.sys.Fs } {
     let data = std.sys.Fs.read_regular_bounded_nofollow(path, ZIP_LIMIT) ?? return .None
     let opts = zip.Options {
         max_entries: 512, max_archive_bytes: ZIP_LIMIT, max_entry_bytes: ZIP_FILE,
@@ -85,7 +85,7 @@ priv fn read_zip(path: str) -> Option<Vec<ImportedFile>> needs { std.sys.Fs } {
             continue
         }
         if kind != 0 && kind != 32768 { return .None }
-        if !valid_project_name(entry.path, false) || items.len() >= 256 { return .None }
+        if !valid_project_name(entry.path, false,suffixes) || items.len() >= 256 { return .None }
         let raw = archive.bytes(entry.path, opts) ?? return .None
         let text = std.text.from_utf8_slice(raw.view_of()) ?? return .None
         if text.contains("\0") { return .None }
@@ -139,7 +139,7 @@ priv fn State.open_path(mut s: State, path: str, imported: bool) needs { std.sys
     let zipped = target.ends_with(".zip") && info.kind is .File
     if imported && !zipped { s.status = "Choose a .zip project"; return }
     if zipped {
-        let .Some(items) = read_zip(target) else {
+        let .Some(items) = read_zip(target,s.packs.suffixes.view_of()) else {
             s.status = "Invalid ZIP. Use a UTF-8 source project within the web editor limits"
             return
         }
@@ -160,7 +160,7 @@ priv fn State.open_path(mut s: State, path: str, imported: bool) needs { std.sys
 }
 
 priv fn State.enter_project(mut s: State, target: str, show_path: bool) needs { std.sys.Fs } {
-    let .Some(next) = project(target) else {
+    let .Some(next) = project(target,s.packs.suffixes.view_of()) else {
         s.status = "Cannot read project $target"
         return
     }
@@ -175,6 +175,10 @@ priv fn State.enter_project(mut s: State, target: str, show_path: bool) needs { 
     next.code_size = s.code_size
     next.scenery = s.scenery
     next.prefs = s.prefs.snapshot()
+    next.packs = std.mem.replace(mut s.packs,Extensions {})
+    next.theme_slot = s.theme_slot
+    next.sky = std.mem.replace(mut s.sky, Sky {})
+    next.sky.preview = false
     next.tale = std.mem.replace(mut s.tale, Tale {})
     next.focus_mode = s.focus_mode
     next.map = std.mem.replace(mut s.map, MapState {})
@@ -296,7 +300,7 @@ priv fn relocate(b: Buffer, target: str) -> bool needs { std.sys.Fs } {
 }
 
 priv fn State.rename_file(mut s: State, relative: str) needs { std.sys.Fs } {
-    if !valid_project_name(relative, false) { s.status = "Choose a relative source file name"; return }
+    if !valid_project_name(relative, false,s.packs.suffixes.view_of()) { s.status = "Choose a relative source file name"; return }
     let target = std.path.join(s.root, relative)
     for file in s.files { if file.path == target { s.status = "Name already in use"; return } }
     if !relocate(s.files[s.active], target) {

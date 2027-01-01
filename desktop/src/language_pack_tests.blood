@@ -1,0 +1,127 @@
+namespace studio
+
+priv fn ink_language() -> LanguageSpec {
+    let l = LanguageSpec { name: "Ink", extensions: [], base: "generic", line_comment: ";;" }
+    l.extensions.push("ink")
+    l.keywords.push("weave")
+    l.types.push("pigment")
+    move l
+}
+
+priv fn pack_has(spans: [syntax.Span], line: str, word: str, tone: syntax.Tone) -> bool {
+    for span in spans {
+        if span.tone == tone && line[span.start..span.end] == word { return true }
+    }
+    false
+}
+
+test "language pack manifests have safe suffixes, bounded vocabularies and supported bases" {
+    let l = ink_language()
+    assert l.valid()
+    let copy = std.json.decode<LanguageSpec>(std.json.encode(l))?
+    assert copy.valid() && copy.keywords.contains("weave") && copy.line_comment == ";;"
+    for suffix in ["", ".ink", "i/nk", "../ink", "x.blood", "a\\b", "*", "x\0", "not a suffix"] {
+        l.extensions[0] = suffix.clone()
+        assert !l.valid()
+    }
+    l.extensions[0] = "ink"
+    for marker in ["comment", "# ", "\t", ";;\n", "%%%%%%%%%"] {
+        l.line_comment = marker.clone()
+        assert !l.valid()
+    }
+    l.line_comment = ""
+    l.base = "unknown"
+    assert !l.valid()
+    l.base = "python"
+    l.name = "Ink\nScript"
+    assert !l.valid()
+    l.name = "Ink Script"
+    assert l.valid()
+    l.types.push("two words")
+    assert !l.valid()
+    l.types.clear()
+    for _ in 0..256 { l.keywords.push("limit") }
+    assert !l.valid()
+}
+
+test "plain packs split punctuation and preserve byte offsets, quotes and Unicode word boundaries" {
+    let l = std.json.decode<LanguageSpec>("{\"name\":\"Ink\",\"extensions\":[\"ink\"]}")?
+    assert l.valid() && l.base == "plain" && l.keywords.is_empty() && l.line_comment.is_empty()
+    l.keywords.push("weave")
+    l.types.push("café")
+    l.line_comment = "--"
+    assert l.valid()
+    let lexer = syntax.start(l.base)
+    let spans: Vec<syntax.Span> = []
+    let line = "weave(café) weave2 weave_more preweave 'weave --' \"\\\"--\" -- café"
+    l.lex(mut lexer, line, mut spans)
+    let pos = 0u64
+    for span in spans {
+        assert span.start == pos && span.end > span.start
+        if span.tone is .Keyword { assert span.start == 0 }
+        if span.tone is .Type { assert span.start == 6 }
+        pos = span.end
+    }
+    assert pos == line.len()
+    assert pack_has(spans.view_of(), line, "weave", .Keyword)
+    assert pack_has(spans.view_of(), line, "café", .Type)
+    assert pack_has(spans.view_of(), line, "-- café", .Comment)
+    l.lex(mut lexer, "", mut spans)
+    assert spans.is_empty()
+}
+
+test "custom comments ignore literals and cannot leak a multiline state into the next row" {
+    let l = ink_language()
+    let lexer = syntax.start(l.base)
+    let spans: Vec<syntax.Span> = []
+    let line = "weave(\";;\");; /* pigment"
+    l.lex(mut lexer, line, mut spans)
+    assert pack_has(spans.view_of(), line, "weave", .Keyword)
+    assert pack_has(spans.view_of(), line, "\";;\"", .StringLit)
+    assert pack_has(spans.view_of(), line, ";; /* pigment", .Comment)
+    assert lexer == syntax.start("generic")
+    let next = "pigment /* weave ;;"
+    l.lex(mut lexer, next, mut spans)
+    assert pack_has(spans.view_of(), next, "pigment", .Type)
+    assert pack_has(spans.view_of(), next, "/* weave ;;", .Comment)
+    let last = ";; */ weave ;; end"
+    l.lex(mut lexer, last, mut spans)
+    assert pack_has(spans.view_of(), last, ";; */", .Comment)
+    assert pack_has(spans.view_of(), last, "weave", .Keyword)
+    assert pack_has(spans.view_of(), last, ";; end", .Comment)
+}
+
+test "a pack with no overrides keeps every built-in run and the base state" {
+    let l = LanguageSpec { name: "Web", extensions: [], base: "js" }
+    l.extensions.push("web")
+    assert l.valid()
+    let original = syntax.start(l.base)
+    let lexer = original
+    let spans: Vec<syntax.Span> = []
+    let expected: Vec<syntax.Span> = []
+    for line in ["const a = 1", "const b = 2 /* note", "*/ return /abc/g", ""] {
+        l.lex(mut lexer, line, mut spans)
+        syntax.lex_line(mut original, line, mut expected)
+        assert spans.view_of() == expected.view_of() && lexer == original
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn pack_line_budget(l: LanguageSpec, mut lexer: syntax.Lexer, line: str, mut spans: Vec<syntax.Span>) -> u64 {
+    l.lex(mut lexer, line, mut spans)
+    spans.len()
+}
+
+test "language overlays reuse the row buffer without per-token allocations" {
+    let l = ink_language()
+    let spans = Vec.with_capacity<syntax.Span>(128)
+    for base in ["generic", "plain", "js", "json"] {
+        l.base = base.clone()
+        let lexer = syntax.start(base)
+        let line = "{\";;\": weave(pigment)} ;; ignored"
+        assert pack_line_budget(l, mut lexer, line, mut spans) > 0
+        assert pack_has(spans.view_of(), line, "weave", .Keyword)
+        assert pack_has(spans.view_of(), line, "pigment", .Type)
+        assert pack_has(spans.view_of(), line, ";; ignored", .Comment)
+    }
+}

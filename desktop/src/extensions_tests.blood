@@ -1,0 +1,32 @@
+namespace studio
+
+test "extension themes inherit colours, reject invalid overrides and resolve by name" {
+    let p = Extensions {}
+    assert p.install("{\"name\":\"Sample\",\"themes\":[{\"name\":\"Star\",\"base\":\"light\",\"paper\":\"#0Ab123\",\"type_name\":\"#fffafA\"},{\"name\":\"Blood\"},{\"name\":\"Z\",\"sub\":\"#notRGB\"}]}")
+    assert p.themes.len() == 1 && p.theme_id("Star") == 3
+    assert p.themes[0].colours.paper == 0x0ab123 && p.themes[0].colours.type_name == 0xfffafa
+    assert p.themes[0].colours.line == theme("light").line
+    assert p.theme_id("light") == 2 && p.theme_id("Missing") == 0
+    assert !p.install("{\"name\":\"Duplicate\",\"themes\":[{\"name\":\"Star\",\"base\":\"blood\"}]}")
+    assert p.themes.len() == 1
+}
+
+test "extensions match file suffixes without replacing Blood or a previously loaded language" {
+    let p = Extensions {}
+    assert p.install("{\"name\":\"Test\",\"languages\":[{\"name\":\"Ink\",\"extensions\":[\"ink\",\"BLOOD\"]},{\"name\":\"Second\",\"extensions\":[\"INK\",\"pnt\"]}]}")
+    assert p.language("a.dir/file.InK") == 1 && p.language("b.pnt") == 2
+    assert p.language("a.blood") == 0 && p.language("a.BLOOD") == 0
+    assert p.language("z.ink~") == 0 && p.language("a.ink/file") == 0
+    assert workspace_source("art.INK",p.suffixes.view_of()) && !workspace_source("art.INK")
+    assert valid_project_name("story/scene.ink",false,p.suffixes.view_of())
+    assert !valid_project_name("../scene.ink",false,p.suffixes.view_of())
+}
+
+test "unsupported and disabled packs leave the registry unchanged" {
+    let p = Extensions {}
+    assert !p.install("{")
+    assert !p.install("{\"name\":\"Bad\",\"version\":2,\"themes\":[{\"name\":\"No\"}]}")
+    assert !p.install("{\"name\":\"Bad\",\"icons\":[{\"name\":\"ext:md\",\"rows\":[]}]}")
+    assert p.install("{\"name\":\"Off\",\"enabled\":false,\"themes\":[{\"name\":\"Off\"}],\"languages\":[{\"name\":\"X\",\"extensions\":[\"x\"]}]}")
+    assert p.themes.is_empty() && p.icons.is_empty() && p.suffixes.is_empty() && p.languages.is_empty()
+}

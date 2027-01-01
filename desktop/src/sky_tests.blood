@@ -1,0 +1,105 @@
+namespace studio
+
+priv fn sky_example(text: str) -> State {
+    let s = State { root: "/project" }
+    let b = Buffer { path: "/project/main.blood" }
+    b.open(text.clone())
+    s.files.push(move b)
+    s.tabs.push(0)
+    if ui.ExternalSlot.new(1) is .Some(slot) { s.art.castle = ui.ImageId.external(slot) }
+    move s
+}
+
+test "Sky scales to the available space and each flock reverses smoothly" {
+    assert std.f32.abs(sky_size(1280.0,1000.0,600.0)-384.0) < 0.01
+    assert std.f32.abs(sky_size(720.0,620.0,600.0)-288.0) < 0.01
+    assert sky_size(2200.0,1900.0,1100.0) == 540.0
+    assert sky_size(1280.0,180.0,600.0) == 180.0
+    for group in 0..2u64 {
+        let start = flight(0,group)
+        let turn = if group == 0 { 154u64 } else { 70u64 }
+        let before = flight(turn-1,group)
+        let after = flight(turn+1,group)
+        assert std.f32.abs(before.0-after.0) < 0.0001 && std.f32.abs(before.1-after.1) < 0.0001
+        let cycle = flight(if group == 0 { 308 } else { 224 },group)
+        assert start.0 == cycle.0 && start.1 == cycle.1 && start.3 == cycle.3
+    }
+}
+
+test "Sky schedules at 14 fps without drift, skips missed frames and stops when hidden" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let w = ui.Window.headless(.Dark)
+        let sky = Sky { loaded: true }
+        for i in 0..16u64 { sky.wings.push(ui.ImageId.none()) }
+        let start = 1_000_000_000u64
+        assert sky.update(mut w,"",start,true)
+        assert sky.frame == 0 && sky.due == start + 71_428_572
+        assert !sky.update(mut w,"",start+71_428_571,true)
+        assert sky.update(mut w,"",start+71_428_572,true) && sky.frame == 1
+        assert sky.update(mut w,"",start+5_000_000_000,true)
+        assert sky.frame == 70 && sky.due == start+5_071_428_572
+        assert sky.update(mut w,"",start+5_000_000_001,false)
+        assert sky.started == 0 && sky.due == 0
+        assert !sky.update(mut w,"",start+6_000_000_000,false)
+        assert sky.update(mut w,"",start+7_000_000_000,true) && sky.frame == 0
+    }
+}
+
+test "Sky targets use editor-local coordinates and the animated flock bounds" {
+    let s = sky_example("namespace demo")
+    defer s.close()
+    let area = ui.Rect { x: 280.0, y: 120.0, w: 1000.0, h: 600.0 }
+    assert s.sky_target(854.0,467.0,10.0,area,1280.0) == 1
+    assert s.sky_target(625.0,230.0,10.0,area,1280.0) == 0
+    assert s.sky_target(995.0,467.0,10.0,area,1280.0) == 0
+    s.sky.due = 1
+    for group in 0..2u64 {
+        let f = flight(0,group)
+        let x = 616.0 + 384.0*(f.0+f.2*0.5)
+        let y = 216.0 + 384.0*(f.1+f.2*0.25)
+        assert s.sky_target(x,y,10.0,area,1280.0) == 2+group
+    }
+    s.sky.frame = 154
+    assert s.sky_target(770.0,355.0,10.0,area,1280.0) == 0
+    s.sky.frame = 0
+    assert s.sky_target(770.0,355.0,10.0,area,1280.0) == 2
+    s.prefs.motion = false
+    assert s.sky_target(770.0,355.0,10.0,area,1280.0) == 0
+    assert s.sky_target(854.0,467.0,10.0,area,1280.0) == 1
+    s.map.viewport = 1280.0
+    assert s.sky_target(940.0,467.0,10.0,area,1280.0) == 0
+    s.map.viewport = 0.0
+    assert s.sky_target(940.0,467.0,10.0,area,1280.0) == 1
+    s.sky.preview = true
+    assert !s.sky_visible()
+    s.sky.preview = false
+    s.prefs.colour = "light"
+    assert !s.sky_visible()
+}
+
+test "Sky yields to glyphs, selection drags, hover cards and menus without changing the document" {
+    let line = "x".repeat(96)
+    line.push("\n")
+    let s = sky_example(line.repeat(25))
+    defer s.close()
+    let area = ui.Rect { x: 0.0, y: 0.0, w: 1000.0, h: 600.0 }
+    s.files[0].select(10,32)
+    let before = s.files[0].meta
+    s.sky.due = 1
+    assert s.sky_target(854.0,467.0,10.0,area,1280.0) == 0
+    assert s.sky_target(770.0,355.0,10.0,area,1280.0) == 0
+    s.files[0].left = 25
+    assert s.sky_target(854.0,467.0,10.0,area,1280.0) == 1
+    s.files[0].left = 0
+    s.files[0].top = 12
+    assert s.sky_target(854.0,467.0,10.0,area,1280.0) == 1
+    s.dragging = true
+    assert s.sky_target(854.0,467.0,10.0,area,1280.0) == 0
+    s.dragging = false
+    s.hover.end = 1
+    assert s.sky_target(854.0,467.0,10.0,area,1280.0) == 0
+    s.hover.end = 0
+    s.menu = "file-menu"
+    assert s.sky_target(854.0,467.0,10.0,area,1280.0) == 0
+    assert before == s.files[0].meta
+}

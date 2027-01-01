@@ -4,6 +4,18 @@ namespace studio
 @derive(Copy, Eq)
 struct Palette {
     id: u32 = 0
+    keyword: u32 = 0x1000000
+    comment: u32 = 0x1000000
+    string: u32 = 0x1000000
+    number: u32 = 0x1000000
+    type_name: u32 = 0x1000000
+    function_name: u32 = 0x1000000
+    variable: u32 = 0x1000000
+    operator: u32 = 0x1000000
+    property: u32 = 0x1000000
+    parameter: u32 = 0x1000000
+    constant: u32 = 0x1000000
+    punctuation: u32 = 0x1000000
     paper: u32 = 0x000000
     head: u32 = 0x09080b
     rail: u32 = 0x070609
@@ -44,9 +56,24 @@ fn theme(colour: str) -> Palette {
 }
 
 fn theme_name(id: u32) -> str { if id == 1 { "blood" } else if id == 2 { "light" } else { "blood dracula" } }
-fn State.palette(s: State) -> Palette { theme(s.prefs.colour) }
-fn State.dracula(s: State) -> bool { s.prefs.colour == "blood dracula" }
+fn State.palette(s: State) -> Palette {
+    if s.theme_slot >= 3 { s.art.pack_palette } else { theme(s.prefs.colour) }
+}
+fn State.dracula(s: State) -> bool {
+    if s.theme_slot >= 3 { s.art.pack_palette.id == 0 } else { s.prefs.colour == "blood dracula" }
+}
 fn State.heading_face(s: State) -> u8 { if s.dracula() { s.art.title } else { s.art.semibold } }
+
+fn Palette.ink(p: Palette, token: syntax.Tone, fallback: u32) -> u32 {
+    let custom = match token {
+        .Keyword => p.keyword, .Type => p.type_name, .Function => p.function_name,
+        .StringLit => p.string, .Number => p.number, .Comment => p.comment,
+        .Parameter => p.parameter, .Property => p.property, .Constant => p.constant,
+        .Variable => p.variable, .Punctuation => p.punctuation, .Operator => p.operator,
+        .Plain => p.text, _ => fallback
+    }
+    if custom > 0xffffff { fallback } else { custom }
+}
 
 fn tone(t: syntax.Tone, colour: str = "blood dracula") -> u32 {
     if colour == "light" {

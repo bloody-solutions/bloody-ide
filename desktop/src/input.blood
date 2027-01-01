@@ -107,6 +107,7 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
                 'n' => cmds.send(.Prompt("new"))
                 'g' => cmds.send(.Prompt("go-line"))
                 'w' => cmds.send(.CloseTab(i))
+                'e' => { if mods.shift { cmds.send(.Explore(.Focus)) } }
                 'b' => { if mods.shift { cmds.send(.Start("check")) } else { cmds.send(.ToggleSidebar) } }
                 'm' => { if mods.shift { cmds.send(.Action("problems")) } }
                 't' => { if mods.shift { cmds.send(.Start("test")) } }
