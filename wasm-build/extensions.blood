@@ -1,0 +1,71 @@
+namespace wasm_build
+
+priv fn literal(value: str) -> str {
+    std.json.encode(value).replace(r#"$"#, r#"\$"#)
+}
+
+// The icon catalogue is a flat mapping of identifiers to single-quoted glyphs.
+// Read it as data. Reject unsupported entries instead of executing JavaScript.
+priv fn icon_word(raw: str) -> str fails { Failed } {
+    let bad = Failed { message: "Invalid icon entry: $raw" }
+    let word = raw.trim()
+    if word.len() >= 2 && word.starts_with("'") && word.ends_with("'") {
+        word = word[1..word.len()-1].clone()
+    }
+    if word.is_empty() { fail bad }
+    for i in 0..word.len() {
+        let c = word.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' { fail bad }
+    }
+    move word
+}
+
+priv fn glyphs(source: str) -> str fails { Failed } {
+    let bad = Failed { message: "Expected the names mapping in extensions/glyphs.mjs" }
+    let start = source.split_once("export const names = {") ?? fail bad
+    let body = start.after.split_once("}") ?? fail bad
+    let out = "fn pack_glyph_key(name: str) -> str {\n    match name {\n"
+    let count = 0u64
+    for entry in body.before.split(",") {
+        if entry.trim().is_empty() { continue }
+        let pair = entry.split_once(":") ?? fail bad
+        let key = literal(icon_word(pair.before)?)
+        let value = literal(icon_word(pair.after)?)
+        out.push("        $key => $value\n")
+        count += 1
+    }
+    if count == 0 { fail bad }
+    out.push("        _ => name.clone()\n    }\n}\n")
+    move out
+}
+
+priv fn gallery(root: str) -> str needs { std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let out = "namespace studio\nfn bundled_packs() -> Vec<PackFile> {\n    let files: Vec<PackFile> = []\n"
+    for name in ["moonlit-ink.json", "indigo-icons.json"] {
+        let data = read_source("$root/desktop/extensions/$name")?
+        let _ = std.json.Value.parse(data) ?? fail Failed { message: "Invalid JSON in $name" }
+        out.push("    files.push(PackFile { file: ${literal(name)}, json: ${literal(data)} })\n")
+    }
+    out.push("    files\n}\n")
+    out.push(glyphs(read_source("$root/extensions/glyphs.mjs")?)?)
+    move out
+}
+
+priv fn stage_extensions(root: str, dest: str)
+    needs { std.sys.Fs } fails { Failed, std.sys.IoError } {
+    for name in ["extension_panel.blood", "extension_controller.blood", "extension_style.blood"] {
+        let src = read_source("$root/browser/host/blood-ui/$name")?
+        if !src.starts_with("namespace chrome\n") { fail Failed { message: "Wrong namespace in $name" } }
+        let code = src.replace("namespace chrome\n", "namespace studio\n")
+        std.sys.Fs.write_atomic("$dest/$name", code)?
+    }
+    let packs = gallery(root)?
+    std.sys.Fs.write_atomic("$dest/pack_samples.blood", packs)?
+}
+
+test "map bare and quoted icon names and reject code" {
+    let code = glyphs("export const names = { save: 'Save', 'folder-open': 'FolderOpen', };")?
+    assert code.contains("\"save\" => \"Save\"")
+    assert code.contains("\"folder-open\" => \"FolderOpen\"")
+    assert (try glyphs("export const names = { bad: run() };")).is_err()
+}

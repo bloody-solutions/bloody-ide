@@ -1,24 +1,9 @@
-- Before starting work, read and follow the [Bloody Solutions guidelines](https://github.com/bloody-solutions/.github/blob/main/AGENTS.md).
-- If offline, use `AGENTS.md` from a local clone of `bloody-solutions/.github`.
+# Bloide
 
-## Web
-
-- Use Node.js 24 and Python 3.12. Run the following in a fresh checkout.
-- Install Playwright in a virtual environment with `python3 -m pip install playwright==1.62.0`.
-- Install Chromium with `python3 -m playwright install --with-deps chromium`.
-- Run `make check-web` to install npm dependencies, build and test both editors.
-- To build only, run `npm ci --prefix browser/host --ignore-scripts` and `bash pages/build.sh`.
-- Move any existing `Bloide-Pages.zip` before rebuilding.
-
-## Desktop
-
-- Install the [native dependencies](desktop/README.md#build-from-the-repository).
-- Use the Blood version in `desktop/workspace.blood`.
-- On Linux, set `BLOOD_CC=/usr/bin/clang-19` if Clang is versioned.
-- Run `make check-desktop` to type-check and test the staged desktop app.
-- Build with `BLOIDE_FETCH_WGPU=1 bash desktop/build.sh release`.
-
-## Performance
-
-- Run `make benchmark` to compare the bundled Blood document engine with CodeMirror.
-- Rebuild changed Blood modules before comparing them. See the [editor guide](browser/host/blood-editor/README.md).
+- Follow the [shared guidelines](https://github.com/bloody-solutions/.github/blob/main/AGENTS.md). Use Blood for scripting.
+- Keep the sole [Bloody Editor](https://github.com/bloody-solutions/bloody-editor) commit in `editor/revision`. Test all three frontends when it changes.
+- Use Blood 0.0.26, Clang 19, wasm-ld 19, GNU Make 4.2+, Git and Node.js 24.
+- For web tests use the legacy Playwright 1.62.0 suite with Chromium. Move any existing Bloide-Pages.zip before running it.
+- Run `make check-web` to compile the WASM app from source and test both browser editors.
+- Run `make check-desktop` to check, test and build the native app with the [desktop dependencies](desktop/README.md#build-from-the-repository).
+- Run `make benchmark` to compare the pinned document module with CodeMirror.

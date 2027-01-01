@@ -13,6 +13,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  BLOOD_CC: /usr/bin/clang-19
+  BLOOD_WASM_LD: /usr/bin/wasm-ld-19
+
 jobs:
   web:
     runs-on: ubuntu-24.04
@@ -31,10 +35,18 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
+      - run: sudo apt-get update -qq
+      - run: sudo apt-get install -y --no-install-recommends clang-19 lld-19
+      - name: Read the Blood pin from the WASM workspace
+        uses: anomalyco/blood/.github/actions/setup-blood@c28f09053cb2fdabfd3bd6ee6aa8222ad3614309 # v0.0.30
+        with:
+          working-directory: wasm
       - name: Install Chromium and Playwright
         run: |
           python3 -m pip install playwright==1.62.0
           python3 -m playwright install --with-deps chromium
+      - run: blood test
+        working-directory: wasm-build
       - run: make check-web
 
   desktop:
@@ -54,6 +66,8 @@ jobs:
         uses: anomalyco/blood/.github/actions/setup-blood@c28f09053cb2fdabfd3bd6ee6aa8222ad3614309 # v0.0.30
         with:
           working-directory: desktop
+      - run: blood test
+        working-directory: desktop-build
       - run: make check-desktop
 
   benchmark:
@@ -62,10 +76,10 @@ jobs:
     steps:
       - *checkout
       - *node
-      - name: Compare Blood and CodeMirror on the same runner
-        shell: bash
-        run: |
-          lscpu | grep -E '^(Model name|CPU\(s\)):'
-          free -h
-          make benchmark | tee "$RUNNER_TEMP/benchmark.txt"
-          sed 's/^/    /' "$RUNNER_TEMP/benchmark.txt" >> "$GITHUB_STEP_SUMMARY"
+      - run: sudo apt-get update -qq
+      - run: sudo apt-get install -y --no-install-recommends clang-19
+      - name: Read the Blood pin from the desktop workspace
+        uses: anomalyco/blood/.github/actions/setup-blood@c28f09053cb2fdabfd3bd6ee6aa8222ad3614309 # v0.0.30
+        with:
+          working-directory: desktop
+      - run: make benchmark

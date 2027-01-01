@@ -1,0 +1,53 @@
+namespace desktop_build
+
+priv fn native_source(source: str) -> str {
+    let out = ""
+    for line in source.lines() {
+        if line.starts_with("@export(") { continue }
+        out.push(line)
+        out.push("\n")
+    }
+    move out
+}
+
+priv fn text_file(path: str) -> str needs { std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    std.text.from_utf8(bytes) ?? fail Failed { message: "Invalid UTF-8 in $path" }
+}
+
+priv fn copy_blood(dir: str, dest: str, strip_exports: bool)
+    needs { std.sys.Fs } fails { Failed, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dest)?
+    for file in std.sys.Fs.list(dir)? {
+        if !file.name.ends_with(".blood") { continue }
+        let path = std.path.join(dir, file.name)
+        let target = std.path.join(dest, file.name)
+        if strip_exports {
+            let source = native_source(text_file(path)?)
+            std.sys.Fs.write_atomic(target, source)?
+        } else { copy_file(path, target)? }
+    }
+}
+
+priv fn sources(root: str, stage: str)
+    needs { std.sys.Process, std.sys.Fs } fails { Failed, std.sys.IoError } {
+    // Keep the incremental compiler database and only refresh the generated sources.
+    for name in ["app", "editor", "syntax", "engine", "formatter"] {
+        remove_generated(std.path.join(stage, name))?
+    }
+    run(root, "make", ["-f", "editor/Makefile", "desktop"])?
+    let app = "$stage/app/src"
+    std.sys.Fs.make_dir_all(app)?
+    copy_file("$root/desktop/workspace.blood", "$stage/workspace.blood")?
+    copy_file("$root/desktop/package.blood", "$stage/app/package.blood")?
+    copy_blood("$root/extensions", app, false)?
+    copy_blood("$root/desktop/src", app, false)?
+    for part in ["menu", "format", "symbols", "format_tests", "symbols_tests", "jobs", "jobs_tests"] {
+        copy_file("$root/wasm/src/${part}.blood", "$app/${part}.blood")?
+    }
+    run(root, "cp", ["-R", "browser/syntax", "$stage/syntax"])?
+    let art = text_file("$root/browser/host/blood-ui/haunting.blood")?
+    std.sys.Fs.write_atomic("$app/haunting.blood", art.replace("namespace chrome", "namespace studio"))?
+    copy_blood("$root/browser/host/blood-format", "$stage/formatter", true)?
+    copy_blood("$root/browser/engine", "$stage/engine", true)?
+}

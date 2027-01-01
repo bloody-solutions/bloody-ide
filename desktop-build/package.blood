@@ -1,0 +1,7 @@
+Package {
+    name: "desktop_build"
+    entry: "desktop_build.main"
+    src: "."
+    toolchain: "0.0.26"
+    caps: [.Env, .Fs, .Process, .Stdio]
+}

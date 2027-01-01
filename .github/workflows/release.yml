@@ -14,6 +14,6 @@ jobs:
     if: github.event.deleted != true
     permissions:
       contents: write
-    uses: bloody-solutions/.github/.github/workflows/release.yml@96063b6a554ead413604462adc8f59f4b5489cd1
+    uses: bloody-solutions/.github/.github/workflows/release.yml@1dd177d7250b2c3c25497cc061d46ebd8d921437
     with:
       profile: ide

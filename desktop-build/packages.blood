@@ -1,0 +1,70 @@
+namespace desktop_build
+
+priv const REV: str = "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+priv const ARCHIVE_SHA: str = "36fb208d58bd6f8c749ca3d540fd16a3fa39a9d50f78456350c7fe72bf13f6ac"
+
+priv fn fetch(path: str, digest: str, url: str)
+    needs { std.sys.Process, std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let cached = std.sys.Fs.exists(path)?
+    let file = if cached { path.clone() } else { "${path}.part" }
+    if !cached { run(".", "curl", ["-fsSL", "--retry", "3", url.clone(), "-o", file.clone()])? }
+    let bytes = std.sys.Fs.read(file)?
+    if std.enc.hex_32(std.crypto.sha256(bytes.view_of())) != digest {
+        fail Failed { message: "Invalid SHA-256 for $file" }
+    }
+    if !cached { std.sys.Fs.rename(file, path)? }
+}
+
+priv fn same_file(source: str, dest: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(dest)? { return false }
+    std.sys.Fs.read(source)? == std.sys.Fs.read(dest)?
+}
+
+priv fn current(root: str, pkg: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists("$pkg/.$REV")? || !std.sys.Fs.exists("$pkg/zip")? { return false }
+    for name in ["renderer.patch", "input.patch", "audio.patch"] {
+        if !same_file("$root/desktop/$name", "$pkg/.$name")? { return false }
+    }
+    true
+}
+
+priv fn extract(out: str, stage: str, local: Option<str>)
+    needs { std.sys.Process, std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let pkg = "$stage/pkg"
+    remove_generated(pkg)?
+    let names = ["abi", "color", "gpu", "motion", "ui", "verify", "zip"]
+    if local is .Some(source) {
+        std.sys.Fs.create_dir(pkg)?
+        let args: Vec<str> = ["-R"]
+        for name in names { args.push("$source/pkg/$name") }
+        args.push(pkg.clone())
+        run(".", "cp", args)?
+    } else {
+        let archive = "$out/blood-${REV}.tar.gz"
+        fetch(archive, ARCHIVE_SHA, "https://codeload.github.com/anomalyco/blood/tar.gz/$REV")?
+        let args: Vec<str> = ["-xzf", archive.clone(), "--strip-components=1"]
+        for name in names { args.push("blood-$REV/pkg/$name") }
+        run(stage, "tar", args)?
+    }
+    for dir in ["abi/export_tests", "ui/android", "ui/app", "ui/desktop", "ui/examples", "ui/terminal", "ui/web"] {
+        remove_generated("$pkg/$dir")?
+    }
+}
+
+priv fn packages(root: str, out: str, stage: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let pkg = "$stage/pkg"
+    let local = std.sys.Env.var_non_empty("BLOOD_SOURCE")
+    if local.is_some() || !directory(pkg)? || !current(root, pkg)? {
+        extract(out, stage, local)?
+        for name in ["renderer.patch", "input.patch", "audio.patch"] {
+            let path = "$root/desktop/$name"
+            run("$pkg/ui", "patch", ["-sf", "-p1", "-i", path.clone()])?
+            copy_file(path, "$pkg/.$name")?
+        }
+        if local.is_none() { std.sys.Fs.write_atomic("$pkg/.$REV", "")? }
+    }
+    let header = "$root/desktop/audio.h"
+    let dest = "$pkg/ui/linux/bloide_audio.h"
+    if !same_file(header, dest)? { copy_file(header, dest)? }
+}

@@ -1,0 +1,59 @@
+namespace wasm_build
+
+priv struct Failed { priv message: str }
+
+priv fn execute(dir: str, program: str, args: Vec<str>, capture: bool) -> str
+    needs { std.sys.Process } fails { Failed, std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.cwd = dir.clone()
+    cmd.args = args.clone()
+    if !capture { cmd.stdout = .Inherit }
+    cmd.stderr = .Inherit
+    let result = std.sys.Process.run_status(cmd)?
+    if result.status != (std.sys.Exit.Code { code: 0 }) {
+        fail Failed { message: "$program failed in $dir" }
+    }
+    result.stdout.clone()
+}
+
+priv fn run(dir: str, program: str, args: Vec<str>)
+    needs { std.sys.Process } fails { Failed, std.sys.IoError } {
+    let _ = execute(dir, program, args, false)?
+}
+
+priv fn build(root: str, mode: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Failed, std.sys.IoError } {
+    let out = "$root/.build"
+    let stage = "$out/wasm"
+    if !std.sys.Fs.exists("$root/wasm/workspace.blood")? {
+        fail Failed { message: "Run make -C wasm-build from the IDE repository." }
+    }
+    prepare(root, stage)?
+    let db = "$out/wasm-db"
+    if mode == "check" || mode == "test" {
+        run(stage, "blood", ["--db", db.clone(), mode.clone(), "app/"])?
+        return
+    }
+    let level = if mode == "dev" { "1" } else { "3" }
+    run(stage, "blood", ["--db", db.clone(), "build", "studio.create",
+        "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "--opt", level.clone(),
+        "--lto", "full", "-o", "$out/studio.wasm"])?
+    run(root, "gzip", ["-9nkf", "$out/studio.wasm"])?
+    copy_file("$out/studio.wasm.gz", "$root/wasm/studio.wasm.gz")?
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 1 || (args[0] != "check" && args[0] != "test" && args[0] != "dev" && args[0] != "release") {
+        std.sys.Stdio.eprintln("Use make -C wasm-build check, test, dev or release.")
+        return 2
+    }
+    try {
+        let root = std.sys.Fs.resolve("..")?
+        build(root, args[0])?
+        0
+    } catch {
+        Failed { message } => { std.sys.Stdio.eprintln(message); 1 }
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("I/O error: $path ($kind)"); 1 }
+    }
+}

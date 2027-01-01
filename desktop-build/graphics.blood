@@ -1,0 +1,63 @@
+namespace desktop_build
+
+priv fn renderer_digest(arch: str) -> str fails { Failed } {
+    match arch {
+        "x86_64" => "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a"
+        "aarch64" => "015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a"
+        _ => fail Failed { message: "No pinned wgpu-native build for $arch" }
+    }
+}
+
+priv fn graphics(out: str, stage: str, mode: str, args: Vec<str>)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let uname = std.sys.command("uname")
+    uname.args = ["-m"]
+    let arch = std.sys.Process.run_status(uname)?.stdout.trim()
+    let digest = renderer_digest(arch)?
+    let zip = "$out/wgpu-$arch-29.0.1.1.zip"
+    let url = "https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1"
+    fetch(zip, digest, "$url/wgpu-linux-$arch-release.zip")?
+    run(out, "unzip", ["-qo", zip.clone(), "include/webgpu/*.h"])?
+    run(out, "unzip", ["-qjo", zip.clone(), "lib/libwgpu_native.so"])?
+
+    // Blood recognises the driver by its name. Reuse this binary for the compiler calls.
+    let driver = "$out/wgpu-clang"
+    copy_file(std.sys.Process.self_path()?, "$out/wgpu-clang.new")?
+    run(out, "chmod", ["+x", "wgpu-clang.new"])?
+    std.sys.Fs.rename("$out/wgpu-clang.new", driver)?
+    let cc = std.sys.Env.var_non_empty("BLOOD_CC") ?? "clang"
+    let command: Vec<str> = [
+        "BLOOD_CC=$driver", "BLOIDE_WGPU_DRIVER=$cc", "BLOIDE_WGPU_DIR=$out",
+        "BLOIDE_WGPU_MODE=$mode", "blood"
+    ]
+    for arg in args { command.push(arg.clone()) }
+    run(stage, "env", command)?
+}
+
+priv fn compiler_args(out: str, mode: str, args: Vec<str>) -> Vec<str> {
+    // Keep probes untouched. Test executables run outside the release directory.
+    if !args.is_empty() && args[0] == "-v" && args.len() <= 2 { return args.clone() }
+    let search = if mode == "test" { out.clone() } else { r#"$ORIGIN"# }
+    let flags: Vec<str> = [
+        "-Qunused-arguments", "-DUI_LINUX_HAS_SHELL=1", "-DUI_LINUX_HAS_TEXT=1",
+        "-DUI_LINUX_HAS_WGPU=1", "-I$out/include", "-L$out", "-Wl,-rpath,$search"
+    ]
+    for arg in args { flags.push(arg.clone()) }
+    move flags
+}
+
+priv fn clang(cc: str, args: Vec<str>) -> u8
+    needs { std.sys.Process, std.sys.Env } fails { Failed, std.sys.IoError } {
+    let out = std.sys.Env.var_non_empty("BLOIDE_WGPU_DIR") ?? fail Failed { message: "Missing wgpu directory" }
+    let mode = std.sys.Env.var_non_empty("BLOIDE_WGPU_MODE") ?? "release"
+    let cmd = std.sys.command(cc)
+    cmd.args = compiler_args(out, mode, args)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true
+    })?
+    let status = std.sys.IoChild.wait(move child)?
+    match status {
+        std.sys.Exit.Code { code } => code
+        _ => 1
+    }
+}
