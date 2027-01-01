@@ -1,7 +1,0 @@
-Package {
-   name: "editor"
-   src: "."
-   entry: "editor.create"
-   caps: []
-   ffi: Ffi { symbols: ["doc_*"] }
-}
