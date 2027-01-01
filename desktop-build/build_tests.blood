@@ -1,0 +1,24 @@
+namespace desktop_build
+
+test "desktop modes select the staged package or the native executable" {
+    assert std.text.join(options("check")?, " ") == "check app/"
+    assert std.text.join(options("test")?, " ") == "test app/"
+    assert std.text.join(options("dev")?, " ") == "build studio.main --dev -o ../bloide"
+    assert std.text.join(options("release")?, " ") == "build studio.main --opt 3 --lto full -o ../bloide"
+    assert (try options("other")).is_err()
+}
+
+test "wgpu probes pass through and release libraries resolve beside the executable" {
+    let probe = compiler_args("/tmp/build", "check", ["-v", "-E"])
+    assert probe.len() == 2 && probe[0] == "-v" && probe[1] == "-E"
+    let args = compiler_args("/tmp/a b", "release", ["source file.c"])
+    assert args[4] == "-I/tmp/a b/include" && args[5] == "-L/tmp/a b"
+    assert args[6] == r#"-Wl,-rpath,$ORIGIN"# && args[7] == "source file.c"
+    assert compiler_args("/tmp/a b", "test", ["-c"])[6] == "-Wl,-rpath,/tmp/a b"
+    assert (try renderer_digest("unknown")).is_err()
+}
+
+test "staged formatter and lexer keep the implementation without the WASM symbol" {
+    let text = "namespace sample\n@export(\"work\")\npub fn work() {}\n"
+    assert native_source(text) == "namespace sample\npub fn work() {}\n"
+}
