@@ -19,6 +19,10 @@ fn Preferences.snapshot(p: Preferences) -> Preferences {
 
 struct Settings {
     open: bool = false
+    extensions: bool = false
+    samples: Extensions = Extensions {}
+    selected: u64 = 0
+    notice: str = ""
     field: u32 = 0
     keyboard: bool = false
     expanded: bool = false
@@ -27,6 +31,11 @@ struct Settings {
 
 enum Setting {
     Show
+    Extensions
+    Pack(u64)
+    UseTheme(u32)
+    Reload
+    CopyFolder
     Dismiss
     Choose(u32)
     Apply(u32)
@@ -80,6 +89,10 @@ fn State.set_preference(mut s: State, field: u32, value: u32) {
 }
 
 fn State.configure(mut s: State, action: Setting, mut cmds: ui.Cmds<Msg>) {
+    if s.settings.extensions && !(action is .Show || action is .Escape || action is .Dismiss) {
+        s.pack_input(action)
+        return
+    }
     match action {
         .Heartbeat => {
             if s.dracula() {
@@ -88,11 +101,14 @@ fn State.configure(mut s: State, action: Setting, mut cmds: ui.Cmds<Msg>) {
                 s.status = if s.heartbeat { "Heartbeat on" } else { "Heartbeat off" }
             }
         }
-        .Show => {
+        .Pack(_) | .UseTheme(_) | .Reload | .CopyFolder => {}
+        .Show | .Extensions => {
+            s.leave_explorer()
             s.close_picker()
             s.menu = ""
             s.hide_hover()
-            s.settings = Settings { open: true }
+            s.settings = Settings { open: true, extensions: action is .Extensions }
+            if s.settings.extensions { s.request = "extensions-open" }
             cmds.focus(code_id())
         }
         .Dismiss | .Escape => {

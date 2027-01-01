@@ -164,7 +164,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     }
     if s.dracula() && s.prefs.button_sounds {
         match msg {
-            .Setting(.Show) => s.sound = "settings"
+            .Setting(.Show) | .Setting(.Extensions) => s.sound = "settings"
             .ToggleSidebar => s.sound = "files"
             .Panel(id) => {
                 if id == "output" { s.sound = "terminal" }
@@ -528,7 +528,8 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
             }
             if !s.request.is_empty() {
                 let action = std.mem.replace(mut s.request, "")
-                if action == "context-symbol" { s.context_symbol() }
+                if action.starts_with("extensions-") { s.pack_request(action,dir,mut window) }
+                else if action == "context-symbol" { s.context_symbol() }
                 else if action.starts_with("copy-") {
                     let text = if action == "copy-name" { s.context.name.clone() }
                         else if action == "copy-qualified" { s.context.qualified.clone() }

@@ -1,0 +1,306 @@
+namespace studio
+
+fn State.pack_count(s: State) -> u64 { s.packs.records.len()+s.settings.samples.records.len() }
+
+fn State.pack_input(mut s: State, action: Setting) {
+    let total = s.pack_count()
+    let selected = s.settings.selected
+    s.settings.notice = ""
+    match action {
+        .Step(next) | .Focus(next) => {
+            if next && selected+1 < total { s.settings.selected += 1 }
+            else if !next && selected > 0 { s.settings.selected -= 1 }
+        }
+        .Pack(index) => { if index < total { s.settings.selected = index } }
+        .Reload => s.request = "extensions-reload"
+        .CopyFolder => s.request = "extensions-copy"
+        .UseTheme(index) => {
+            if index >= 3 && index.to_u64()-3 < s.packs.themes.len() { s.set_preference(0,index) }
+        }
+        .Accept => {
+            if selected >= total { return }
+            if selected >= s.packs.records.len() {
+                if s.packs.records.len() >= 32 { s.settings.notice = "The 32 pack limit is reached."; return }
+                s.request = "extensions-install"
+            } else {
+                let item = s.packs.records[selected]
+                if !item.themes.is_empty() {
+                    let index = s.packs.theme_id(item.themes[0])
+                    if index >= 3 { s.set_preference(0,index) }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+// Reload validated data without reopening the workspace or touching its drafts.
+// Retained rows must get new revisions even when the theme index stays the same.
+fn State.reload_packs(mut s: State, mut win: ui.Window) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    s.packs = read_extensions()
+    s.art.apply_icons(mut win,s.packs.icons)
+    s.set_preference(0,s.packs.theme_id(s.prefs.colour))
+    s.release_minimap(mut win)
+    if s.row_cache != 0 {
+        let cache = std.hot.box_take<RowCache>(s.row_cache)
+        std.hot.box_put<RowCache>(s.row_cache,RowCache { revision: cache.revision })
+    }
+}
+
+fn State.pack_request(mut s: State, action: str, assets: str, mut win: ui.Window) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    if !s.settings.extensions { return }
+    if action == "extensions-copy" {
+        s.settings.notice = if !s.packs.directory.is_empty() && ui.engine.host_clipboard_write(s.host,s.packs.directory) {
+            "Folder path copied"
+        } else { "Clipboard unavailable" }
+        return
+    }
+    let index = s.settings.selected
+    let installed = s.packs.records.len()
+    let file = ""
+    if index < installed { file = s.packs.records[index].file.clone() }
+    else if index < s.pack_count() { file = s.settings.samples.records[index-installed].file.clone() }
+    if action == "extensions-install" {
+        if index < installed || file.is_empty() || installed >= 32 { return }
+        if install_extension(std.path.join(s.settings.samples.directory,file),true) != 0 {
+            s.settings.notice = "Install failed. Check the folder or reload."
+            return
+        }
+        s.settings.notice = "Pack installed"
+    }
+    if action != "extensions-open" {
+        s.reload_packs(mut win)
+        if action == "extensions-reload" { s.settings.notice = "Extensions reloaded" }
+    }
+    s.settings.samples = s.packs.samples(assets)
+    upload_icons(mut win,s.settings.samples.icons,mut s.art.sample_icons)
+    s.settings.selected = 0
+    for i in 0..s.packs.records.len() {
+        if s.packs.records[i].file == file { s.settings.selected = i; return }
+    }
+    for i in 0..s.settings.samples.records.len() {
+        if s.settings.samples.records[i].file == file { s.settings.selected = i+s.packs.records.len(); return }
+    }
+}
+
+priv fn pack_button(s: State, mut v: ui.View<Msg>, key: str, text: str, move action: Setting, primary: bool = false) {
+    let c = s.palette()
+    let button = v.style(ui.Style {
+        bg: if primary { .Some(rgb(c.primary)) } else { .None },
+        hover_bg: .Some(rgb(if primary { c.accent } else { c.hover })),
+        border: .Some(rgb(if primary { c.primary } else { c.rule })), border_w: 1.0, radius: 4.0,
+        color: .Some(rgb(if primary { 0xffffff } else { c.text })), font: ui.Font.sized(12.0,s.art.semibold),
+        pad: ui.Insets.xy(12.0,7.0)
+    })
+    v.button_styled(key,text,button,.Setting(move action))
+}
+
+priv fn pack_row(s: State, mut v: ui.View<Msg>, index: u64, item: PackRecord, available: bool) {
+    let c = s.palette()
+    let selected = s.settings.selected == index
+    let row = v.style(ui.Style { bg: if selected { .Some(rgb(c.tint)) } else { .None },
+        hover_bg: .Some(rgb(if selected { c.active } else { c.hover })), clip_children: true })
+    let ink = if available { c.brass } else if item.status == "Loaded" { c.dim }
+        else if item.status == "Disabled" { c.muted } else { c.accent }
+    let subtitle = if available { "Bundled" } else { item.status.clone() }
+    let mark = if !item.icons.is_empty() { "box" } else if !item.languages.is_empty() { "braces" } else { "file" }
+    v.row_ix(index,ui.Box { h: .Fixed(59.0), align: .Center, gap: 12.0, style: row }) { mut v =>
+        v.rect("bar",ui.Box { w: .Fixed(3.0), h: .Fill, style: if selected { fill(mut v,c.accent) } else { ui.StyleId.none() } })
+        if !item.themes.is_empty() {
+            let slot = if available { s.settings.samples.theme_id(item.themes[0]) } else { s.packs.theme_id(item.themes[0]) }
+            if slot >= 3 {
+                let j = slot.to_u64()-3
+                let colours = if available { s.settings.samples.themes[j].colours } else { s.packs.themes[j].colours }
+                let paint = v.style(ui.Style { gradient: .Some(ui.Gradient { from: rgb(colours.accent), to: rgb(colours.primary) }), radius: 5.0 })
+                v.rect("mark",ui.Box { w: .Fixed(18.0),h: .Fixed(18.0),style: paint })
+            }
+        } else { icon(mut v,s.art,"mark",mark,18.0) }
+        v.col("name",ui.Box { w: .Fill, h: .Fill, justify: .Center, gap: 4.0 }) { mut v =>
+            v.text_box("title",tree_name(item.name,23),.Fill,.Hug,label(mut v,c.text,13.2,s.art.semibold))
+            v.text("state",subtitle,label(mut v,ink,11.5,s.art.regular))
+        }
+    }
+    v.on_click(.Setting(.Pack(index)))
+    v.describe_click_label("${item.name}, $subtitle")
+}
+
+priv fn pack_list(s: State, mut v: ui.View<Msg>) {
+    let c = s.palette()
+    let count = s.pack_count()
+    let shown = std.num.min(count,4u64)
+    let selected = s.settings.selected
+    let first = std.num.min(count-shown,selected-std.num.min(selected,2u64))
+    let small = label(mut v,c.dim,11.5,s.art.semibold)
+    v.col("packs",ui.Box { w: .Fixed(242.0), h: .Fill, style: fill(mut v,c.side) }) { mut v =>
+        v.row("caption",ui.Box { h: .Fixed(41.0), align: .Center, pad: ui.Insets.xy(16.0,0.0) }) { mut v =>
+            v.text("head","PACKS",small)
+            v.space()
+            if count > 0 { v.text("position","${selected+1} / $count",small) }
+        }
+        for i in first..first+shown {
+            if i < s.packs.records.len() { pack_row(s,mut v,i,s.packs.records[i],false) }
+            else { pack_row(s,mut v,i,s.settings.samples.records[i-s.packs.records.len()],true) }
+        }
+        v.space()
+        if count > shown {
+            v.row("pages",ui.Box { h: .Fixed(39.0), gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+                pack_button(s,mut v,"prev","Previous",.Step(false))
+                pack_button(s,mut v,"next","Next",.Step(true))
+            }
+        }
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e =>
+        if e.kind is .Wheel { dy, .. } { .Send(.Setting(.Step(dy > 0.0))) } else { .Pass }
+    }
+}
+
+priv fn pack_theme(s: State, mut v: ui.View<Msg>, name: str, available: bool) {
+    let slot = if available { s.settings.samples.theme_id(name) } else { s.packs.theme_id(name) }
+    if slot < 3 { return }
+    let index = slot.to_u64()-3
+    let pal = if available { s.settings.samples.themes[index].colours } else { s.packs.themes[index].colours }
+    let c = s.palette()
+    v.row("theme-$slot",ui.Box { h: .Fixed(42.0), align: .Center, gap: 10.0 }) { mut v =>
+        v.row("colours",ui.Box { w: .Hug,h: .Fixed(22.0),gap: 2.0,align: .Center }) { mut v =>
+            let swatches = [pal.side,pal.primary,pal.accent,pal.ink(.Type,pal.brass),pal.ink(.StringLit,pal.text)]
+            for j in 0..swatches.len() {
+                let box = v.style(ui.Style { bg: .Some(rgb(swatches[j])), radius: 2.0 })
+                v.rect("tone$j",ui.Box { w: .Fixed(16.0),h: .Fixed(18.0),style: box })
+            }
+        }
+        v.text_box("name",name,.Fill,.Hug,label(mut v,c.text,13.0,s.art.regular))
+        if !available {
+            if s.theme_slot == slot { v.text("current","Active",label(mut v,c.brass,12.0,s.art.semibold)) }
+            else { pack_button(s,mut v,"use","Use theme",.UseTheme(slot)) }
+        }
+    }
+}
+
+priv fn pack_details(s: State, mut v: ui.View<Msg>, item: PackRecord, available: bool) {
+    let c = s.palette()
+    let normal = label(mut v,c.text,13.0,s.art.regular)
+    let dim = label(mut v,c.dim,12.0,s.art.regular)
+    let heading = label(mut v,c.brass,11.5,s.art.semibold)
+    let mono = label(mut v,c.sub,12.5,s.art.mono)
+    v.row("intro",ui.Box { h: .Fixed(59.0), align: .Center, gap: 12.0 }) { mut v =>
+        v.col("identity",ui.Box { h: .Fill, w: .Fill, gap: 5.0, justify: .Center }) { mut v =>
+            v.text_box("title",item.name,.Fill,.Hug,label(mut v,c.text,18.0,s.art.semibold))
+            v.text_box("file",tree_name(item.file,41),.Fill,.Hug,dim)
+        }
+        if available { pack_button(s,mut v,"install","Install",.Accept,true) }
+    }
+    v.rect("rule",ui.Box { h: .Fixed(1.0),style: fill(mut v,c.rule) })
+    v.scroll("content-${s.settings.selected}",ui.Box { h: .Fill }) { mut v =>
+        if !item.detail.is_empty() {
+            v.text_box("reason",item.detail,.Fill,.Fixed(34.0),normal)
+        }
+        if !item.themes.is_empty() {
+            v.text_box("themes","THEMES",.Fill,.Fixed(31.0),heading)
+            for name in item.themes { pack_theme(s,mut v,name,available) }
+        }
+        if !item.languages.is_empty() {
+            v.text_box("languages","LANGUAGE HIGHLIGHTING",.Fill,.Fixed(31.0),heading)
+            for i in 0..item.languages.len() {
+                v.text_box("lang$i",item.languages[i],.Fill,.Fixed(25.0),mono)
+            }
+        }
+        if !item.icons.is_empty() {
+            v.text_box("icons","ICONS",.Fill,.Fixed(31.0),heading)
+            for i in 0..item.icons.len() {
+                let name = item.icons[i]
+                let image = ui.ImageId.none()
+                if available {
+                    for sample in s.art.sample_icons { if sample.name == name { image = sample.image; break } }
+                } else { image = s.art.custom_icon(name) }
+                v.row_ix(i,ui.Box { h: .Fixed(34.0),gap: 12.0,align: .Center }) { mut v =>
+                    if !image.is_none() { v.image("icon",ui.Size { w: 20.0,h: 20.0 },image) }
+                    if name.starts_with("ext:") {
+                        v.text("key",".${name[4..]}",mono)
+                        v.text("label","File icon",dim)
+                    } else { v.text_box("control",name,.Fill,.Hug,mono) }
+                }
+            }
+        }
+        if available {
+            v.text_box("install-hint","Install this bundled pack for all your Bloide projects.",.Fill,.Fixed(40.0),dim)
+        } else if item.status == "Disabled" {
+            v.text_box("activate","Set enabled to true in the JSON file, then reload.",.Fill,.Fixed(30.0),dim)
+        }
+    }
+}
+
+fn extension_view(s: State, mut v: ui.View<Msg>) {
+    let c = s.palette()
+    let gothic = s.dracula()
+    let bg = v.style(ui.Style { overlay: true, blocks_input: true })
+    let dim = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x08080f,0.76)) })
+    let frame = v.style(ui.Style {
+        bg: .Some(rgb(c.panel)), border: .Some(rgb(if gothic { 0x73453b } else { c.rule })), border_w: 1.0,
+        gradient: if gothic { .Some(ui.Gradient { from: rgb(0x190e16), to: rgb(0x0d090e) }) } else { .None },
+        radius: if gothic { 2.0 } else { 5.0 }, shadow_alpha: 0.62, shadow_blur: 24.0, shadow_dy: 9.0
+    })
+    let rule = fill(mut v,c.rule)
+    let small = label(mut v,c.dim,12.0,s.art.regular)
+    let h = std.num.min(464.0f32,v.height()-20.0)
+    let top = std.num.max(0.0f32,(v.height()-h)/2.0)
+    let installed = s.packs.records.len()
+    let available = s.settings.samples.records.len()
+    let at = s.settings.selected
+    v.stack("extensions",ui.Box { h: .Fill,style: bg }) { mut v =>
+        v.rect("away",ui.Box { h: .Fill,style: dim })
+        v.on_click(.Setting(.Dismiss))
+        v.col("place",ui.Box { h: .Fill,align: .Center,pad: ui.Insets { top } }) { mut v =>
+            v.col("card",ui.Box { w: .Fixed(716.0),h: .Fixed(h),style: frame }) { mut v =>
+                v.row("head",ui.Box { h: .Fixed(63.0),pad: ui.Insets.xy(21.0,0.0),align: .Center,gap: 15.0 }) { mut v =>
+                    v.text("title","Extensions",label(mut v,c.heading,if gothic { 25.0 } else { 18.0 },s.heading_face()))
+                    v.text("total","$installed installed  ·  $available available",small)
+                    v.space()
+                    pack_button(s,mut v,"reload","Reload",.Reload)
+                    let hover = v.style(ui.Style { hover_bg: .Some(rgb(c.hover)),radius: 3.0 })
+                    v.row("close",ui.Box { h: .Fixed(29.0),w: .Fixed(29.0),style: hover,align: .Center,justify: .Center }) { mut v =>
+                        icon(mut v,s.art,"icon","close-active",17.0)
+                    }
+                    v.on_click(.Setting(.Dismiss))
+                    v.describe_click_label("Close extensions")
+                }
+                v.rect("top",ui.Box { h: .Fixed(1.0),style: rule })
+                v.row("body",ui.Box { h: .Fill }) { mut v =>
+                    pack_list(s,mut v)
+                    v.rect("split",ui.Box { w: .Fixed(1.0),h: .Fill,style: rule })
+                    v.col("details",ui.Box { w: .Fill,h: .Fill,pad: ui.Insets.xy(23.0,14.0),gap: 8.0 }) { mut v =>
+                        if at < installed { pack_details(s,mut v,s.packs.records[at],false) }
+                        else if at < installed+available { pack_details(s,mut v,s.settings.samples.records[at-installed],true) }
+                        else {
+                            v.text("empty","No extensions installed",label(mut v,c.heading,16.0,s.art.semibold))
+                            v.text("hint","Add a JSON pack to the extensions folder and click Reload.",small)
+                        }
+                        if !s.settings.notice.is_empty() {
+                            v.text("notice",s.settings.notice,label(mut v,c.brass,12.0,s.art.semibold))
+                        } else if s.packs.omitted > 0 {
+                            v.text("limit","32 pack limit reached. ${s.packs.omitted} files skipped.",small)
+                        }
+                    }
+                }
+                v.rect("bottom",ui.Box { h: .Fixed(1.0),style: rule })
+                v.row("folder",ui.Box { h: .Fixed(54.0),align: .Center,pad: ui.Insets.xy(20.0,0.0),gap: 12.0 }) { mut v =>
+                    icon(mut v,s.art,"folder","folder-open",17.0)
+                    if !s.packs.directory.is_empty() {
+                        v.text_box("path",tree_name(s.packs.display_path,70),.Fill,.Hug,label(mut v,c.sub,12.0,s.art.mono))
+                        pack_button(s,mut v,"copy","Copy path",.CopyFolder)
+                    } else { v.text("unavailable","Set HOME or XDG_CONFIG_HOME to install extensions.",small) }
+                }
+            }
+            v.on_input_masked(ui.InputMask.of(.Down)) { move ev => .Take }
+        }
+        v.key(.Escape,ui.Mods {},.Setting(.Dismiss))
+        v.key(.Char { ch: 'x' },ui.Mods { cmd: true,shift: true },.Setting(.Dismiss))
+        v.key(.Up,ui.Mods {},.Setting(.Step(false)))
+        v.key(.Down,ui.Mods {},.Setting(.Step(true)))
+        v.key(.Tab,ui.Mods {},.Setting(.Focus(true)))
+        v.key(.Tab,ui.Mods { shift: true },.Setting(.Focus(false)))
+        v.key(.Home,ui.Mods {},.Setting(.Pack(0)))
+        if s.pack_count() > 0 { v.key(.End,ui.Mods {},.Setting(.Pack(s.pack_count()-1))) }
+        v.key(.Enter,ui.Mods {},.Setting(.Accept))
+        v.key(.Space,ui.Mods {},.Setting(.Accept))
+    }
+}

@@ -216,6 +216,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     if (s.empty_desktop() || s.sky.preview) && s.dracula() { v.key(.Enter, ui.Mods {}, .Secret(0)) }
     v.key(.Enter, ui.Mods { cmd: true, shift: true }, .Action("focus"))
     v.key(.Char { ch: 'e' }, ui.Mods { cmd: true, shift: true }, .Explore(.Focus))
+    v.key(.Char { ch: 'x' }, ui.Mods { cmd: true, shift: true }, .Setting(.Extensions))
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true, opt: true }, .Prompt("new"))
     v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Setting(.Show))
     v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Save)

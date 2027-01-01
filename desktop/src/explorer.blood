@@ -237,10 +237,10 @@ priv fn explorer_tree(s: State) -> ExplorerTree {
     move tree
 }
 
-priv fn side_control(mut v: ui.View<Msg>, art: Artwork, name: str, hint: str, move msg: Msg, size: f32, style: ui.StyleId) {
+priv fn side_control(mut v: ui.View<Msg>, art: Artwork, name: str, hint: str, move msg: Msg, size: f32, style: ui.StyleId, rail_height: f32 = 0.0) {
     let gothic = art.theme_id == 0
-    let rail = size > 30.0
-    let height = if rail { if gothic { 45.0f32 } else { 40.0 } } else { size }
+    let rail = rail_height > 0.0
+    let height = if rail { rail_height } else { size }
     let glyph = if rail { if size < 38.0 { 20.0f32 } else if name == "book" && !gothic { 21.0 } else { 22.0 } }
         else if gothic { 17.0f32 } else { 16.0 }
     let hot = name != "files" && name != "braces-active" && !art.icons.is_empty() && v.hover_within(v.scope_id().child(name))
@@ -254,7 +254,7 @@ priv fn side_control(mut v: ui.View<Msg>, art: Artwork, name: str, hint: str, mo
         }
     } else {
         v.row(name, ui.Box { w: .Fixed(size), h: .Fixed(height), align: .Center, justify: .Center, style }) { mut v =>
-            if hot { icon(mut v, art, "icon", "$name-hot", glyph) }
+            if hot && name != "box" { icon(mut v, art, "icon", "$name-hot", glyph) }
             else { icon(mut v, art, "icon", name, glyph) }
         }
     }
@@ -281,34 +281,37 @@ priv fn activity_bar(s: State, mut v: ui.View<Msg>, width: f32, height: f32) {
     let plain = v.style(ui.Style { hover_bg: .Some(rgb(s.palette().hover)), radius: 4.0 })
     let chosen = v.style(ui.Style { bg: .Some(rgb(sidebar_tint(s))), hover_bg: .Some(rgb(s.palette().tint)),
         radius: 4.0, border: .Some(rgb(if s.dracula() { 0x91624a } else { s.palette().rule })), border_w: 1.0 })
-    let stack = if s.dracula() { 315.0f32 } else { 280.0 }
-    let gap = std.num.min(if s.dracula() { 6.0f32 } else { 5.0 }, std.num.max(0.0f32, (height - stack - 20.0) / 7.0))
-    let sword = std.num.min(137.2f32, std.num.max(0.0f32, height - stack - 40.0 - 7.0 * gap))
+    // Keep all eight controls reachable when the window is short.
+    let row = std.num.min(if s.dracula() { 45.0f32 } else { 40.0 }, std.num.max(1.0f32, (height - 20.0) / 8.0))
+    let stack = row * 8.0
+    let gap = std.num.min(if s.dracula() { 6.0f32 } else { 5.0 }, std.num.max(0.0f32, (height - stack - 20.0) / 8.0))
+    let sword = std.num.min(137.2f32, std.num.max(0.0f32, height - stack - 40.0 - 8.0 * gap))
     v.stack("rail", ui.Box { w: .Fixed(rail_width(width) - 1.0), h: .Fill }) { mut v =>
         v.row("enamel", ui.Box { h: .Fill }) { mut v =>
             v.rect("left", ui.Box { w: .Fill, h: .Fill, style: left })
             v.rect("right", ui.Box { w: .Fill, h: .Fill, style: right })
         }
         if !s.dracula() && !s.sidebar_hidden {
-            let top = if s.snippets { 13.0 + 2.0 * (40.0 + gap) } else { 13.0 }
+            let top = if s.snippets { 13.0 + 2.0 * (row + gap) } else { 13.0 }
             v.col("marker", ui.Box { h: .Fill, pad: ui.Insets { top } }) { mut v =>
                 let red = v.style(ui.Style { bg: .Some(rgb(s.palette().accent)), radius: 1.5 })
-                v.rect("active", ui.Box { w: .Fixed(3.0), h: .Fixed(34.0), style: red })
+                v.rect("active", ui.Box { w: .Fixed(3.0), h: .Fixed(std.num.max(1.0f32, row - 6.0)), style: red })
             }
         }
         v.col("actions", ui.Box { h: .Fill, pad: ui.Insets.xy(0.0, 10.0), gap, align: .Center }) { mut v =>
-            side_control(mut v, s.art, if s.sidebar_hidden || s.snippets { "files-muted" } else { "files" }, "Toggle explorer", .ToggleSidebar, size, if s.sidebar_hidden || s.snippets { plain } else { chosen })
-            side_control(mut v, s.art, "search", "Search files", .Prompt("search"), size, plain)
-            side_control(mut v, s.art, if s.snippets && !s.sidebar_hidden { "braces-active" } else { "braces" }, "Blood snippets", .Prompt("snippets"), size, if s.snippets && !s.sidebar_hidden { chosen } else { plain })
-            side_control(mut v, s.art, "shield", "Problems", .Action("problems"), size, plain)
-            side_control(mut v, s.art, "terminal", "Terminal", .Panel("output"), size, plain)
+            side_control(mut v, s.art, if s.sidebar_hidden || s.snippets { "files-muted" } else { "files" }, "Toggle explorer", .ToggleSidebar, size, if s.sidebar_hidden || s.snippets { plain } else { chosen }, row)
+            side_control(mut v, s.art, "search", "Search files", .Prompt("search"), size, plain, row)
+            side_control(mut v, s.art, if s.snippets && !s.sidebar_hidden { "braces-active" } else { "braces" }, "Blood snippets", .Prompt("snippets"), size, if s.snippets && !s.sidebar_hidden { chosen } else { plain }, row)
+            side_control(mut v, s.art, "shield", "Problems", .Action("problems"), size, plain, row)
+            side_control(mut v, s.art, "terminal", "Terminal", .Panel("output"), size, plain, row)
+            side_control(mut v, s.art, "box", "Extensions (Ctrl Shift X)", .Setting(.Extensions), size, plain, row)
             v.col("blade", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
                 if s.dracula() && sword > 1.0 && !s.art.blade.is_none() {
                     v.image("sword", ui.Size { w: sword / 4.9, h: sword }, s.art.blade)
                 }
             }
-            side_control(mut v, s.art, "book", "Keyboard shortcuts", .Panel("help"), size, plain)
-            side_control(mut v, s.art, "settings", "Editor settings", .Setting(.Show), size, plain)
+            side_control(mut v, s.art, "book", "Keyboard shortcuts", .Panel("help"), size, plain, row)
+            side_control(mut v, s.art, "settings", "Editor settings", .Setting(.Show), size, plain, row)
         }
     }
 }

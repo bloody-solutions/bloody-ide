@@ -30,3 +30,64 @@ test "unsupported and disabled packs leave the registry unchanged" {
     assert p.install("{\"name\":\"Off\",\"enabled\":false,\"themes\":[{\"name\":\"Off\"}],\"languages\":[{\"name\":\"X\",\"extensions\":[\"x\"]}]}")
     assert p.themes.is_empty() && p.icons.is_empty() && p.suffixes.is_empty() && p.languages.is_empty()
 }
+
+
+test "extension records show only accepted contributions and suffixes" {
+    let p = Extensions {}
+    assert p.install("{\"name\":\"Sky\",\"themes\":[{\"name\":\"Star\"}],\"languages\":[{\"name\":\"Ink\",\"extensions\":[\"INK\",\"story\"]}]}","a.json")
+    assert p.install("{\"name\":\"Moon\",\"themes\":[{\"name\":\"Star\"},{\"name\":\"Twilight\"}],\"languages\":[{\"name\":\"Book\",\"extensions\":[\"INK\",\"txt\",\"blood\"]}]}","b.json")
+    assert !p.install("{\"name\":\"Shadow\",\"themes\":[{\"name\":\"Star\"}]}","c.json")
+    assert p.records.len() == 3 && p.records[0].status == "Loaded"
+    assert p.records[0].file == "a.json" && p.records[0].name == "Sky"
+    assert p.records[0].languages[0] == "Ink (.ink, .story)" && p.records[0].detail.is_empty()
+    assert p.records[1].status == "Partial" && !p.records[1].detail.is_empty()
+    assert p.records[1].languages[0] == "Book (.txt)"
+    assert p.records[1].themes.len() == 1 && p.records[1].themes[0] == "Twilight"
+    assert p.records[2].status == "Skipped" && p.records[2].themes.is_empty()
+}
+
+test "extension records distinguish disabled and invalid files" {
+    let p = Extensions {}
+    assert p.install("{\"name\":\"Off\",\"enabled\":false,\"themes\":[{\"name\":\"Sleeping\"}]}","off.json")
+    assert !p.install("{","broken.json")
+    assert !p.install("{\"name\":\"Future\",\"version\":2}","future.json")
+    assert !p.install("{\"name\":\"Old\",\"themes\":[{\"name\":\"Dust\",\"base\":\"invalid\"}]}","old.json")
+    assert p.records.len() == 4 && p.records[0].status == "Disabled"
+    assert p.records[0].name == "Off" && p.records[0].themes.is_empty() && p.themes.is_empty()
+    assert p.records[1].name == "broken.json" && p.records[2].name == "Future"
+    for i in 1..4u64 {
+        assert p.records[i].status == "Invalid" && !p.records[i].detail.is_empty()
+    }
+}
+
+test "extension records match icon file keys case insensitively" {
+    let p = Extensions {}
+    let spec = ExtensionSpec { name: "Glyphs" }
+    for key in ["ext:INK","ext:ink","settings"] {
+        let icon = IconSpec { name: key.clone(), rows: [] }
+        for i in 0..16u64 { icon.rows.push("#...............") }
+        spec.icons.push(move icon)
+    }
+    assert p.install(std.json.encode(spec),"icons.json")
+    assert p.icons.len() == 2 && p.records.len() == 1 && p.records[0].status == "Partial"
+    assert p.records[0].icons.len() == 2 && p.records[0].icons[0] == "ext:ink" && p.records[0].icons[1] == "settings"
+}
+
+test "extension scan lists oversized files and counts omitted files in filename order" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-extensions") { dir =>
+            let data = "{\"name\":\"Sample\",\"themes\":[{\"name\":\"Moon\"}]}"
+            std.sys.Fs.write_atomic(std.path.join(dir,".hidden.json"),data)?
+            std.sys.Fs.write_atomic(std.path.join(dir,"a.json"),"x".repeat(262145))?
+            std.sys.Fs.write_atomic(std.path.join(dir,"no.txt"),data)?
+            for n in 0..33u64 {
+                std.sys.Fs.write_atomic(std.path.join(dir,"test$n.json"),data)?
+            }
+            let p = load_extension_directory(dir)
+            assert p.directory == dir && p.records.len() == 32 && p.omitted == 2
+            assert p.records[0].file == "a.json" && p.records[0].status == "Invalid"
+            assert p.records[1].file == "test0.json" && p.records[1].status == "Loaded"
+            assert p.records[2].status == "Skipped" && p.themes.len() == 1
+        }?
+    }
+}

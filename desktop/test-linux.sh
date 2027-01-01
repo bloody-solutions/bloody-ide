@@ -4,12 +4,12 @@
 # All keyboard input goes to an isolated Xvfb server.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-archive=${1:-.build/Bloide-Linux-x86_64-v10.tar.gz}
+archive=${1:-.build/Bloide-Linux-x86_64-v11.tar.gz}
 mkdir -p .build
 work=$(mktemp -d "$PWD/.build/desktop test.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 tar -xzf "$archive" -C "$work"
-cd "$work/Bloide-v10"
+cd "$work/Bloide-v11"
 mkdir -m 700 "$work/home" "$work/run"
 # The packaged editor reads this catalogue directly, including receivers.
 grep -q $'^std[.]sys[.]Stdio[.]write_out\t' runtime/hover.idx
@@ -158,6 +158,21 @@ for i in {1..100}; do
     if cmp -s ../resumed example/src/main.blood; then break; fi
     sleep .1
 done
+cmp ../resumed example/src/main.blood
+# Installing a preview from the panel must not apply its theme, consume
+# editor input, switch tabs or change the file on disk.
+xdotool key --clearmodifiers --delay 100 ctrl+shift+x Return
+for i in {1..50}; do
+    if test -f ../home/.config/bloide/extensions/moonlit-ink.json; then break; fi
+    sleep .1
+done
+cmp extensions/moonlit-ink.json ../home/.config/bloide/extensions/moonlit-ink.json
+xdotool key --clearmodifiers --delay 100 Down Return Escape
+for i in {1..50}; do
+    if test -f ../home/.config/bloide/extensions/indigo-icons.json; then break; fi
+    sleep .1
+done
+cmp extensions/indigo-icons.json ../home/.config/bloide/extensions/indigo-icons.json
 cmp ../resumed example/src/main.blood
 xdotool key ctrl+q
 for i in {1..50}; do

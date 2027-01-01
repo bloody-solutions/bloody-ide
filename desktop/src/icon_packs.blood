@@ -83,17 +83,23 @@ priv fn Artwork.pack_item(art: Artwork, name: str) -> ui.ImageId {
 
 // The extension palette is independent of themes. It survives switching
 // between the three built-in atlases and only reloads with the extension set.
-fn Artwork.apply_icons(mut art: Artwork, mut window: ui.Window, icons: Vec<IconSpec>) needs { ui.WindowHost } {
-    for entry in art.custom_icons { window.release_image(entry.image) }
-    art.custom_icons.clear()
+fn upload_icons(mut window: ui.Window, icons: Vec<IconSpec>, mut target: Vec<PackIcon>) needs { ui.WindowHost } {
+    for entry in target { window.release_image(entry.image) }
+    target.clear()
     for spec in icons {
-        if art.custom_icons.len() >= MAX_PACK_ICONS { break }
+        if target.len() >= MAX_PACK_ICONS { break }
         let .Some(pixels) = icon_pixels(spec) else { continue }
         let name = std.text.ascii_lower_str(spec.name)
-        if !art.pack_item(name).is_none() { continue }
+        let duplicate = false
+        for item in target { if item.name == name { duplicate = true; break } }
+        if duplicate { continue }
         let image = window.upload_image(pixels.view_of(),16,16)
-        if !image.is_none() { art.custom_icons.push(PackIcon { name: move name, image }) }
+        if !image.is_none() { target.push(PackIcon { name: move name, image }) }
     }
+}
+
+fn Artwork.apply_icons(mut art: Artwork, mut window: ui.Window, icons: Vec<IconSpec>) needs { ui.WindowHost } {
+    upload_icons(mut window,icons,mut art.custom_icons)
     art.index_icons()
 }
 

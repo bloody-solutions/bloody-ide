@@ -1,0 +1,77 @@
+namespace studio
+
+test "extensions keep editor input isolated, navigate installed packs and apply a theme from the keyboard" {
+    let b = Buffer { path: "main.blood" }
+    b.open("namespace demo")
+    b.select(0,9)
+    let s = State { root: "." }
+    s.files.push(move b)
+    s.tabs.push(0)
+    defer s.close()
+    assert s.packs.install("{\"name\":\"Off\",\"enabled\":false}","off.json")
+    assert s.packs.install("{\"name\":\"Sky\",\"themes\":[{\"name\":\"Azure\",\"paper\":\"#141929\"}]}","sky.json")
+    let w = ui.Scene.new<Msg>(760.0,460.0)
+    let shell = ui.FakeShell {}
+    let _ = w.step_with(s,mut shell,ui.OutlineText {},draw)
+    w.input_with(mut s,.Focus { id: code_id() },draw,on)
+    w.input_with(mut s,.Key { key: .Char { ch: 'x' },mods: ui.Mods { ctrl: true,shift: true } },draw,on)
+    let _ = w.step_with(s,mut shell,ui.OutlineText {},draw)
+    assert s.settings.open && s.settings.extensions && s.request == "extensions-open"
+    s.request = ""
+    w.input_with(mut s,.Commit { text: "ignored" },draw,on)
+    w.input_with(mut s,.Key { key: .Delete },draw,on)
+    w.input_with(mut s,.Key { key: .Enter },draw,on)
+    assert s.dracula() && s.request.is_empty()
+    w.input_with(mut s,.Key { key: .Down },draw,on)
+    assert s.settings.selected == 1
+    w.input_with(mut s,.Key { key: .Enter },draw,on)
+    assert s.theme_slot == 3 && s.prefs.colour == "Azure" && s.palette().paper == 0x141929
+    w.input_with(mut s,.Key { key: .Escape },draw,on)
+    assert !s.settings.open && s.clip == 0 && !s.changed()
+    assert s.files[0].slice(0,14) == "namespace demo"
+    assert s.files[0].meta[2] == 0 && s.files[0].meta[3] == 9
+}
+
+test "extensions distinguish preview, install, reload and copy without changing editor preferences" {
+    let s = State { root: "." }
+    let cmds = ui.Cmds.new<Msg>()
+    s.configure(.Show,mut cmds)
+    s.configure(.Extensions,mut cmds)
+    assert s.settings.open && s.settings.extensions
+    s.request = ""
+    s.configure(.Accept,mut cmds)
+    assert s.request.is_empty()
+    assert s.settings.samples.install("{\"name\":\"Sample\",\"themes\":[{\"name\":\"Stars\"}]}","sample.json")
+    assert s.pack_count() == 1 && s.packs.themes.is_empty() && s.dracula()
+    s.configure(.Step(true),mut cmds)
+    s.configure(.Pack(99),mut cmds)
+    assert s.settings.selected == 0
+    s.configure(.Accept,mut cmds)
+    assert s.request == "extensions-install" && s.dracula()
+    s.configure(.Reload,mut cmds)
+    assert s.request == "extensions-reload"
+    s.configure(.CopyFolder,mut cmds)
+    assert s.request == "extensions-copy"
+    s.configure(.Dismiss,mut cmds)
+    assert s.pack_count() == 0 && !s.settings.extensions
+}
+
+test "the gallery only previews the packaged JSON files and excludes installed filenames" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-gallery") { dir =>
+            let path = std.path.join(dir,"extensions")
+            std.sys.Fs.make_dir_all(path)?
+            let data = "{\"name\":\"Moonlit Ink\",\"themes\":[{\"name\":\"Moonlit Ink\"}]}"
+            std.sys.Fs.write_atomic(std.path.join(path,"moonlit-ink.json"),data)?
+            std.sys.Fs.write_atomic(std.path.join(path,"unrelated.json"),data)?
+            std.sys.Fs.write_atomic(std.path.join(path,"indigo-icons.json"),"{")?
+            let assets = std.path.join(dir,"runtime")
+            let p = Extensions {}
+            let bundled = p.samples(assets)
+            assert bundled.records.len() == 1 && bundled.records[0].file == "moonlit-ink.json"
+            assert p.themes.is_empty() && p.samples("").records.is_empty()
+            assert p.install(data,"moonlit-ink.json")
+            assert p.samples(assets).records.is_empty()
+        }?
+    }
+}

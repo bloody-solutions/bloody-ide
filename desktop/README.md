@@ -1,6 +1,6 @@
 # Bloide desktop
 
-On Linux x86-64, extract the complete archive. Open a terminal in the extracted `Bloide-v10` directory and run the launcher.
+On Linux x86-64, extract the complete archive. Open a terminal in the extracted `Bloide-v11` directory and run the launcher.
 
 ```sh
 ./bloide
@@ -30,7 +30,13 @@ Press `Ctrl+,` or select the settings icon in the sidebar. You can also choose *
 
 ## Desktop extensions
 
-Try the included packs from the extracted directory.
+Open **View > Extensions** or press `Ctrl+Shift+X`. You can also use the cube in the activity bar, the **Extensions** button in Settings or the command palette.
+
+- Select a pack to see its themes, file types and icons. Up and Down step through the list. Home and End jump to either end. Escape closes the panel.
+- Select **Moonlit Ink** and click **Install**, then **Use theme**. Select **Indigo Icons** and click **Install** to add its file and settings icons. You can preview both packs before installing them. Enter installs a bundled pack or applies the first theme in an installed pack.
+- **Copy path** copies the full extensions directory path. Choose **Reload** after adding or editing a JSON file there. You can see which packs loaded, which are disabled and which need attention. Reload leaves open tabs and editor text intact. Reopen the project to discover additional files with a newly supported suffix.
+
+You can also install packs from the extracted directory in a terminal.
 
 ```sh
 ./bloide --install-extension extensions/moonlit-ink.json
@@ -39,9 +45,9 @@ Try the included packs from the extracted directory.
 ./bloide extensions/example.ink
 ```
 
-Open **Settings** with `Ctrl+,` and select **Moonlit Ink**. File icons and language highlighting apply automatically. These are Bloide JSON files. Bloide reads them once at startup and never runs code from a pack. Language packs supply syntax highlighting only.
+Open **Settings** with `Ctrl+,` and select **Moonlit Ink**. File icons and language highlighting apply automatically. These are Bloide JSON files. Bloide reads installed files on startup and on reload. It never runs code from a pack. Language packs supply syntax highlighting only.
 
-The installer copies the file to `$XDG_CONFIG_HOME/bloide/extensions` or `~/.config/bloide/extensions` and refuses to overwrite an existing file. You can also put your own JSON files there. Set `"enabled": false` at the top level to disable a pack, edit the installed copy to update it, or remove it to uninstall. Restart Bloide after changes. Projects fall back to Blood Dracula if their selected theme is missing.
+The installer copies the file to `$XDG_CONFIG_HOME/bloide/extensions` or `~/.config/bloide/extensions` and refuses to overwrite an existing file. You can also put your own JSON files there. Set `"enabled": false` at the top level to disable a pack, edit the installed copy to update it, or remove it to uninstall. Click **Reload** in Extensions after changes. Projects fall back to Blood Dracula if their selected theme is missing.
 
 ### Writing a pack
 
@@ -147,6 +153,6 @@ For a reproducible editing benchmark, run `./bloide example --bench-editor` in t
 
 ### Package Linux x86-64
 
-After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-x86_64-v10.tar.gz`. Packaging requires a C11 compiler, xz, GNU tar, gzip, sha256sum, readelf, dpkg-deb, FFmpeg including ffprobe, Node.js 24 and Python 3 with fontTools, Brotli and Playwright. Install Playwright's Chromium or set `BLOIDE_CHROMIUM` to an existing Chromium executable for offline rendering of the web artwork. Build from a full checkout with `browser/host/countess` or set `BLOIDE_FILM_CACHE` to a directory of the original MP4 files. The packager verifies these against `films.lock`, copies the H.264 frames without re-encoding and extracts dialogue as PCM. Set `BLOIDE_PYTHON` to select the interpreter. Run `npm install --prefix browser/host --no-save --no-package-lock sharp@0.35.6` before packaging. This installs the browser project's dependencies and the SVG rasteriser for the packaging step. The native app uses the generated pixel art and fonts without JavaScript, Python or a browser. The packager generates `runtime/hover.idx` from `browser/catalogue/std.json`, `browser/host/reference.js` and `browser/host/web-catalogue.mjs`. It includes offline sources from `browser/catalogue/sources.json` and `browser/host/blood-web/workspace.zip`. It verifies Debian packages against `linux-runtime.lock` and `linux-audio.lock` and checks library resolution with the system loader cache disabled. Each lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
+After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-x86_64-v11.tar.gz`. Packaging requires a C11 compiler, xz, GNU tar, gzip, sha256sum, readelf, dpkg-deb, FFmpeg including ffprobe, Node.js 24 and Python 3 with fontTools, Brotli and Playwright. Install Playwright's Chromium or set `BLOIDE_CHROMIUM` to an existing Chromium executable for offline rendering of the web artwork. Build from a full checkout with `browser/host/countess` or set `BLOIDE_FILM_CACHE` to a directory of the original MP4 files. The packager verifies these against `films.lock`, copies the H.264 frames without re-encoding and extracts dialogue as PCM. Set `BLOIDE_PYTHON` to select the interpreter. Run `npm install --prefix browser/host --no-save --no-package-lock sharp@0.35.6` before packaging. This installs the browser project's dependencies and the SVG rasteriser for the packaging step. The native app uses the generated pixel art and fonts without JavaScript, Python or a browser. The packager generates `runtime/hover.idx` from `browser/catalogue/std.json`, `browser/host/reference.js` and `browser/host/web-catalogue.mjs`. It includes offline sources from `browser/catalogue/sources.json` and `browser/host/blood-web/workspace.zip`. It verifies Debian packages against `linux-runtime.lock` and `linux-audio.lock` and checks library resolution with the system loader cache disabled. Each lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
 
 The packager verifies the Wasmtime 36.0.2 C API archive, compiles the sealed Pages module for baseline x86-64 and checks the resulting code digest. Set `BLOIDE_COMPILER_WASM` and `BLOIDE_WASMTIME_ARCHIVE` to reuse verified local inputs. Run `bash desktop/test-linux.sh` with Xvfb, xauth and xdotool installed to test the packaged loader, worker, software fallback, hover catalogue, settings persistence and editing across restarts.

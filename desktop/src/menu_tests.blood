@@ -37,3 +37,32 @@ test "Save, Run and More split controls expose the same actions to clicks and ke
     assert cmds.pop() is .Some(.Send { msg: .MenuCommand("minimap") })
     assert s.request.is_empty() && !s.changed()
 }
+
+test "View and palette expose Extensions and Ctrl Shift X never cuts editor text" {
+    let count = 0u64
+    for item in menu_items("view-menu") {
+        if item.id == "extensions" {
+            assert item.name == "Extensions" && item.shortcut == "Ctrl Shift X"
+            assert standard_icon(item.icon)
+            count += 1
+        }
+    }
+    assert count == 1
+    assert command_for("extensions") is .Setting(.Extensions)
+    let s = State { root: "." }
+    let b = Buffer { path: "main.blood" }
+    b.open("namespace demo")
+    s.files.push(move b)
+    s.tabs.push(0)
+    defer s.close()
+    let cmds = ui.Cmds.new<Msg>()
+    s.files[0].select(0,9)
+    s.key(.Char { ch: 'X' }, ui.Mods { cmd: true, shift: true }, mut cmds)
+    assert cmds.pop() is .Some(.Send { msg: .Setting(.Extensions) })
+    assert s.clip == 0 && !s.changed()
+    s.key(.Char { ch: 'x' }, ui.Mods { cmd: true }, mut cmds)
+    assert s.clip == 'x' && cmds.is_empty()
+    s.pick(.Show("palette"), mut cmds)
+    s.pick(.Query("extensions"), mut cmds)
+    assert s.picker.rows.len() == 1 && s.picker.rows[0].command == "extensions"
+}

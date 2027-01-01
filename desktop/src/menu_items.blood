@@ -62,7 +62,10 @@ fn menu_items(menu: str) -> Vec<MenuItem> {
         menu_entry(mut list, menu, "wrap", "Toggle word wrap", "Alt Z", "wrap")
         menu_entry(mut list, menu, "minimap", "Toggle minimap", "", "map")
     }
-    if menu == "view-menu" { menu_entry(mut list, menu, "settings", "Settings", "Ctrl ,", "settings", true) }
+    if menu == "view-menu" {
+        menu_entry(mut list, menu, "extensions", "Extensions", "Ctrl Shift X", "box", true)
+        menu_entry(mut list, menu, "settings", "Settings", "Ctrl ,", "settings")
+    }
     if menu == "help-menu" {
         menu_entry(mut list, menu, "help", "Keyboard shortcuts", "", "keys")
         menu_entry(mut list, menu, "docs", "Web documentation", "", "book")

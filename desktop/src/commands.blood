@@ -7,13 +7,13 @@ struct PaletteItem {
     shortcut: str = ""
 }
 
-// Keep additional native commands in the palette only, so the order and
-// shortcuts in File, Edit, View and Help come directly from the web shell.
+// Keep native commands after the shared web shortcuts in the palette.
 fn palette_items() -> Vec<PaletteItem> {
     let source = shared_commands()
     source.push("\n")
     source.push("""
     native|settings|Editor settings|Ctrl ,
+    native|extensions|Extensions|Ctrl Shift X
     native|newfolder|New folder|
     native|save-all|Save all|Ctrl Shift S
     native|close-current|Close tab|Ctrl W
@@ -48,6 +48,7 @@ fn command_for(action: str) -> Msg {
         "project" | "new" | "newfolder" | "open" | "import" | "rename-file" | "delete" |
         "download" | "export" | "find" | "search" | "rename" | "palette" => .Prompt(action.clone())
         "settings" | "theme" => .Setting(.Show)
+        "extensions" => .Setting(.Extensions)
         "open-folder" => .Prompt("open")
         "symbols" => .Prompt("symbols")
         "files" => .Prompt("file")

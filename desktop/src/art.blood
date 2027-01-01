@@ -32,6 +32,7 @@ fn standard_icon(name: str) -> bool {
 struct Artwork {
     pack_palette: Palette = Palette {}
     custom_icons: Vec<PackIcon> = []
+    sample_icons: Vec<PackIcon> = []
     overrides: Vec<ui.ImageId> = []
     theme_id: u32 = 0
     loaded_theme: u32 = 3

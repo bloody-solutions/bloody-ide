@@ -93,7 +93,8 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
             if !ctrl || mods.opt { return }
             match c {
                 'a' => s.files[i].select(0, s.files[i].meta[0])
-                'c' | 'v' | 'x' => s.clip = c
+                'c' | 'v' => s.clip = c
+                'x' => { if mods.shift { cmds.send(.Setting(.Extensions)) } else { s.clip = c } }
                 'z' | 'y' => {
                     if editor.replay(h, c == 'y' || mods.shift, mut s.files[i].meta) {
                         s.files[i].dirty = true

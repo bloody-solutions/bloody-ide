@@ -1,6 +1,7 @@
 namespace studio
 
-// Extension manifests are read only from the user's configuration directory.
+// Load installed manifests from the user's config. Packaged examples are
+// read separately for preview and stay inactive until installed.
 // The schema contains no scripts, commands, URLs or indirect asset paths.
 @derive(std.Json)
 struct ThemeSpec {
@@ -54,7 +55,23 @@ struct PackTheme {
     colours: Palette
 }
 
+// Inventory items describe only contributions accepted by the registry.
+// The view uses this startup snapshot and never reads files while drawing.
+struct PackRecord {
+    name: str = ""
+    file: str = ""
+    status: str = ""
+    themes: Vec<str> = []
+    languages: Vec<str> = []
+    icons: Vec<str> = []
+    detail: str = ""
+}
+
 struct Extensions {
+    records: Vec<PackRecord> = []
+    directory: str = ""
+    display_path: str = ""
+    omitted: u64 = 0
     themes: Vec<PackTheme> = []
     languages: Vec<LanguageSpec> = []
     icons: Vec<IconSpec> = []
@@ -128,43 +145,82 @@ fn Extensions.language(p: Extensions, name: str) -> u64 {
     0
 }
 
-// Validate each contribution before installation. First valid definition
-// wins in sorted filename order. No pack can replace Blood's language.
-fn Extensions.install(mut p: Extensions, json: str) -> bool {
-    if json.len() > 262144 { return false }
-    let spec = std.json.decode<ExtensionSpec>(json) ?? return false
-    if !pack_label(spec.name) || spec.version != 1 { return false }
-    if !spec.enabled { return true }
-    let installed = false
+// First valid definition wins in sorted filename order.
+priv fn Extensions.register(mut p: Extensions, json: str, mut record: PackRecord) -> bool {
+    record.status = "Invalid"
+    if json.len() > 262144 { record.detail = "File exceeds 256 KiB."; return false }
+    let spec = std.json.decode<ExtensionSpec>(json) ?? {
+        record.detail = "Check the JSON and required fields."
+        return false
+    }
+    if !pack_label(spec.name) { record.detail = "Invalid pack name."; return false }
+    record.name = spec.name.clone()
+    if spec.version != 1 { record.detail = "Unsupported pack version."; return false }
+    if !spec.enabled {
+        record.status = "Disabled"
+        record.detail = "Disabled in the pack file."
+        return true
+    }
+    let invalid = false
+    let duplicate = false
+    let limited = false
     for item in spec.themes {
-        if p.themes.len() >= 32 { break }
+        if p.themes.len() >= 32 { limited = true; break }
         let name = std.text.ascii_lower_str(item.name.clone())
-        if name == "blood dracula" || name == "blood" || name == "light" || p.theme_id(item.name) >= 3 { continue }
-        if theme_from_spec(item) is .Some(colours) {
-            p.themes.push(PackTheme { name: item.name.clone(), colours })
-            installed = true
+        if name == "blood dracula" || name == "blood" || name == "light" || p.theme_id(item.name) >= 3 {
+            duplicate = true
+            continue
         }
+        let .Some(colours) = theme_from_spec(item) else { invalid = true; continue }
+        p.themes.push(PackTheme { name: item.name.clone(), colours })
+        record.themes.push(item.name.clone())
     }
     for item in move spec.languages {
-        if p.languages.len() >= 32 || p.suffixes.len() >= 128 { break }
-        if !item.valid() { continue }
+        if p.languages.len() >= 32 || p.suffixes.len() >= 128 { limited = true; break }
+        if !item.valid() { invalid = true; continue }
         let before = p.suffixes.len()
+        let label = item.name.clone()
         for ext in item.extensions {
-            if p.suffixes.len() >= 128 { break }
+            if p.suffixes.len() >= 128 { limited = true; break }
             let suffix = std.text.ascii_lower_str(ext.clone())
-            if suffix == "blood" || p.suffixes.contains(suffix) { continue }
+            if suffix == "blood" || p.suffixes.contains(suffix) { duplicate = true; continue }
+            if p.suffixes.len() == before { label.push(" (") } else { label.push(", ") }
+            label.push(".$suffix")
             p.suffixes.push(move suffix)
             p.owners.push(p.languages.len()+1)
         }
-        if p.suffixes.len() != before { p.languages.push(move item); installed = true }
+        if p.suffixes.len() != before {
+            label.push(")")
+            record.languages.push(move label)
+            p.languages.push(move item)
+        }
     }
     for icon in move spec.icons {
-        if p.icons.len() >= MAX_PACK_ICONS { break }
-        let duplicate = false
-        for old in p.icons { if old.name == icon.name { duplicate = true; break } }
-        if !duplicate && icon_pixels(icon) is .Some { p.icons.push(move icon); installed = true }
+        if p.icons.len() >= MAX_PACK_ICONS { limited = true; break }
+        if !(icon_pixels(icon) is .Some) { invalid = true; continue }
+        // Match the case-insensitive lookup used when uploading file icons.
+        icon.name = std.text.ascii_lower_str(icon.name.clone())
+        let taken = false
+        for old in p.icons { if old.name == icon.name { taken = true; break } }
+        if taken { duplicate = true; continue }
+        record.icons.push(icon.name.clone())
+        p.icons.push(move icon)
     }
-    installed
+    let loaded = !record.themes.is_empty() || !record.languages.is_empty() || !record.icons.is_empty()
+    if invalid { record.detail = "Invalid contributions ignored." }
+    else if limited { record.detail = "Extension limit reached." }
+    else if duplicate { record.detail = "Duplicate or reserved names ignored." }
+    else if !loaded { record.detail = "No themes, languages or icons declared." }
+    if loaded { record.status = if record.detail.is_empty() { "Loaded" } else { "Partial" } }
+    else if !invalid && (limited || duplicate) { record.status = "Skipped" }
+    loaded
+}
+
+fn Extensions.install(mut p: Extensions, json: str, file: str = "") -> bool {
+    let record = PackRecord { name: file.clone(), file: file.clone() }
+    let accepted = p.register(json,mut record)
+    if !file.is_empty() { p.records.push(move record) }
+    accepted
 }
 
 fn extension_directory() -> str needs { std.sys.Fs, std.sys.Env } {
@@ -177,7 +233,7 @@ fn extension_directory() -> str needs { std.sys.Fs, std.sys.Env } {
     std.path.join(root,"bloide/extensions")
 }
 
-fn install_extension(path: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+fn install_extension(path: str, interactive: bool = false) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
     let name = std.path.file_name(path) ?? ""
     if !plain_entry(name) || !name.ends_with(".json") {
         std.sys.Stdio.eprintln("Pass a .json file with a simple filename.")
@@ -208,15 +264,46 @@ fn install_extension(path: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.S
         std.sys.Stdio.eprintln("Cannot install $dest. Check permissions or an existing file with the same name.")
         return 1
     }
-    std.sys.Stdio.eprintln("Installed $dest. Restart Bloide to load changes.")
+    if !interactive { std.sys.Stdio.eprintln("Installed $dest. Restart Bloide to load changes.") }
     0
 }
 
-fn read_extensions(listing: bool = false) -> Extensions needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
-    let p = Extensions {}
-    let dir = extension_directory()
+priv fn Extensions.read_pack(mut p: Extensions, name: str) needs { std.sys.Fs } {
+    let path = std.path.join(p.directory,name)
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path,262144) ?? {
+        p.records.push(PackRecord { name: name.clone(), file: name.clone(), status: "Invalid",
+            detail: "Unreadable file or larger than 256 KiB." })
+        return
+    }
+    let data = std.text.from_utf8_slice(bytes.view_of()) ?? {
+        p.records.push(PackRecord { name: name.clone(), file: name.clone(), status: "Invalid",
+            detail: "Use UTF-8 for pack files." })
+        return
+    }
+    let _ = p.install(data,name)
+}
+
+// Only offer the two packaged examples, never a project folder.
+fn Extensions.samples(p: Extensions, assets: str) -> Extensions needs { std.sys.Fs } {
+    let extra = Extensions {}
+    if !assets.starts_with("/") { return move extra }
+    let base = std.path.parent(assets) ?? return move extra
+    extra.directory = std.path.join(base,"extensions")
+    for file in ["moonlit-ink.json","indigo-icons.json"] {
+        let installed = false
+        for item in p.records { if item.file == file { installed = true; break } }
+        if installed { continue }
+        extra.read_pack(file)
+        if extra.records[extra.records.len()-1].status != "Loaded" {
+            let _ = extra.records.try_remove(extra.records.len()-1)
+        }
+    }
+    move extra
+}
+
+fn load_extension_directory(dir: str) -> Extensions needs { std.sys.Fs } {
+    let p = Extensions { directory: dir.clone() }
     if dir.is_empty() { return move p }
-    if listing { std.sys.Stdio.eprintln("Bloide extensions in $dir") }
     let entries = std.sys.Fs.list(dir) ?? return move p
     let names: Vec<str> = []
     for entry in entries {
@@ -225,19 +312,29 @@ fn read_extensions(listing: bool = false) -> Extensions needs { std.sys.Fs, std.
         }
     }
     std.slice.sort(mut names.view_of_mut())
-    if names.len() > 32 { std.sys.Stdio.eprintln("Bloide reads the first 32 extension files in filename order.") }
-    for i in 0..std.num.min(32u64,names.len()) {
-        let path = std.path.join(dir,names[i])
-        if (try std.sys.Fs.read_regular_bounded_nofollow(path,262144)) is .Ok(bytes) {
-            if (try std.text.from_utf8_slice(bytes.view_of())) is .Ok(data) {
-                if p.install(data) {
-                    if listing { std.sys.Stdio.eprintln(names[i]) }
-                    continue
-                }
-            }
+    let count = std.num.min(32u64,names.len())
+    p.omitted = names.len() - count
+    for i in 0..count { p.read_pack(names[i]) }
+    move p
+}
+
+fn read_extensions(listing: bool = false) -> Extensions needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let p = load_extension_directory(extension_directory())
+    p.display_path = p.directory.clone()
+    if std.sys.home_dir() is .Some(home) {
+        if home.starts_with("/") && p.directory.starts_with("$home/") {
+            p.display_path = "~${p.directory[home.len()..]}"
         }
-        std.sys.Stdio.eprintln("Bloide skipped an invalid or unsupported extension: ${names[i]}")
     }
+    if listing { std.sys.Stdio.eprintln("Bloide extensions in ${p.directory}") }
+    for item in p.records {
+        if item.status == "Loaded" {
+            if listing { std.sys.Stdio.eprintln(item.file) }
+        } else if listing || item.status != "Disabled" {
+            std.sys.Stdio.eprintln("${item.file} (${item.status}) ${item.detail}")
+        }
+    }
+    if p.omitted > 0 { std.sys.Stdio.eprintln("Bloide reads the first 32 extension files in filename order.") }
     move p
 }
 
