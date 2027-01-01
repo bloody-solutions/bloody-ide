@@ -4,7 +4,7 @@ Extract the Linux x86-64 archive and keep `runtime/` beside the launcher. Run `.
 
 ## Which renderer is running?
 
-Click the GPU or CPU label in the bottom bar for device details. The [Linux guide](linux.md) covers Vulkan, software rendering and diagnostics.
+Click the GPU or CPU label in the bottom bar for device details. The [Linux guide](https://github.com/bloody-solutions/bloody-ide/blob/main/desktop/linux.md) covers Vulkan, software rendering and diagnostics.
 
 ## Editor settings
 
@@ -19,23 +19,23 @@ Press Ctrl+Shift+X to install **Moonlit Ink** for its theme and `.ink` highlight
 
 ### Writing a pack
 
-Start with the [JSON examples and format limits](extensions.md). Bloide reads pack data without executing code.
+Start with the [JSON examples and format limits](https://github.com/bloody-solutions/bloody-ide/blob/main/desktop/extensions.md). Bloide reads pack data without executing code.
 
 ## Editing
 
-Use the [shortcut reference](editing.md) for navigation, search, folding, renaming and debugging.
+Use the [shortcut reference](https://github.com/bloody-solutions/bloody-ide/blob/main/desktop/editing.md) for navigation, search, folding, renaming and debugging.
 
 ## Dracula surprises
 
-In Blood Dracula, close the last tab and click a bat, then the castle. The twentieth interruption triggers 36 seconds of flashing imagery. Disable **Dracula animations** for a still. See [playback and sound](linux.md#playback-and-sound).
+In Blood Dracula, close the last tab and click a bat, then the castle. The twentieth interruption triggers 36 seconds of flashing imagery. Disable **Dracula animations** for a still. See [playback and sound](https://github.com/bloody-solutions/bloody-ide/blob/main/desktop/linux.md#playback-and-sound).
 
 ## Sessions and recovery
 
-Reopen the same directory or file to restore tabs and drafts. [Recovery files](projects.md#sessions-and-recovery) contain plaintext copies of unsaved drafts.
+Reopen the same directory or file to restore tabs and drafts. [Recovery files](https://github.com/bloody-solutions/bloody-ide/blob/main/desktop/projects.md#sessions-and-recovery) contain plaintext copies of unsaved drafts.
 
 ## Projects and commands
 
-The Linux package can run, check, test and debug unsaved files offline. [Project commands](projects.md) explain the bundled worker and the development CLI fallback.
+The Linux package can run, check, test and debug unsaved files offline. [Project commands](https://github.com/bloody-solutions/bloody-ide/blob/main/desktop/projects.md) explain the bundled worker and the development CLI fallback.
 
 ## Build from the repository
 
@@ -43,8 +43,8 @@ The Linux package can run, check, test and debug unsaved files offline. [Project
 - On Linux install Clang 19, LLD and development headers for Wayland, XCB, XCB RandR, xkbcommon, FreeType, HarfBuzz and Fontconfig. Set `BLOOD_CC` to the Clang path if versioned.
 - From the repository root, `make check-desktop` checks, tests and builds the app. Launch it with `.build/bloide example`.
 - For just the Linux release, run `BLOIDE_FETCH_WGPU=1 make -C desktop-build release`. On macOS use Xcode Command Line Tools 16.3+ and omit the Linux variable.
-- The [Blood build](../desktop-build/main.blood) also accepts `check`, `test` and `dev`. Desktop and [WASM](../wasm/README.md) compile the same [Bloody Editor revision](../editor/revision).
+- The [Blood build](https://github.com/bloody-solutions/bloody-ide/blob/main/desktop-build/main.blood) also accepts `check`, `test` and `dev`. Desktop and [WASM](https://github.com/bloody-solutions/bloody-ide/blob/main/wasm/README.md) compile the same [Bloody Editor revision](https://github.com/bloody-solutions/bloody-ide/blob/main/editor/revision).
 
 ### Package Linux x86-64
 
-See [archive requirements and checks](linux.md#package-linux-x86-64).
+See [archive requirements and checks](https://github.com/bloody-solutions/bloody-ide/blob/main/desktop/linux.md#package-linux-x86-64).
