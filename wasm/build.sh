@@ -21,11 +21,15 @@ if [[ ! -d "$stage/zip" ]]; then
         tar -xzf "$archive" -C "$stage" --strip-components=2 "blood-$rev/pkg/zip"
     fi
 fi
-rm -rf "$stage"/{app,editor,formatter,engine,syntax}
+rm -rf "$stage"/{app,editor,formatter,engine,syntax,pkg}
 mkdir -p "$stage"/{app/src,editor,formatter,engine}
+web=browser/host/blood-web/workspace.zip
+printf '%s  %s\n' 024eb61a8b911d560a6085c679893fa4424a59e69c721aa74f4e01720de5b498 "$web" | shasum -a 256 -c -
+unzip -q "$web" 'pkg/web/*' 'pkg/motion/*' 'pkg/verify/*' -d "$stage"
 cp wasm/workspace.blood "$stage/"
 cp wasm/package.blood "$stage/app/"
-cp desktop/src/buffer.blood wasm/src/*.blood "$stage/app/src/"
+cp desktop/src/buffer.blood extensions/*.blood wasm/src/*.blood "$stage/app/src/"
+bash extensions/stage-web.sh "$stage/app/src" studio
 cp -R browser/syntax "$stage/"
 for pair in browser/host/blood-editor:editor browser/host/blood-format:formatter browser/engine:engine; do
     for f in "${pair%:*}"/*.blood; do

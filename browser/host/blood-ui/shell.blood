@@ -2,8 +2,10 @@ namespace chrome
 
 /// SVG paths are compile-time assets. The key selects a constant, never raw
 /// project data. Use typed view attributes for all user-controlled values.
-priv fn icon(mut v: web.View<()>, key: str, size: u32 = 16u32, style: str = "") {
+priv fn icon(mut v: web.View<()>, key: str, size: u32 = 16u32, style: str = "", file: str = "") {
     v.el("svg", class: style, decorative: true) { v =>
+        v.attr("data-glyph", key)
+        if !file.is_empty() { v.attr("data-pack-file", file) }
         v.attr("xmlns", "http://www.w3.org/2000/svg")
         v.attr("viewBox", "0 0 24 24")
         v.attr("width", "${size}")
@@ -17,8 +19,9 @@ priv fn icon(mut v: web.View<()>, key: str, size: u32 = 16u32, style: str = "") 
     }
 }
 
-priv fn emblem(mut v: web.View<()>, action: str) {
+priv fn emblem(mut v: web.View<()>, action: str, key: str) {
     v.el("svg", class: "sigil", decorative: true) { v =>
+        v.attr("data-glyph", key)
         v.attr("viewBox", "0 0 24 24")
         v.attr("fill", "none")
         v.attr("stroke", "currentColor")
@@ -34,14 +37,15 @@ priv fn activity(mut v: web.View<()>, action: str, key: str, label: str, size: u
         v.attr("data-act", action)
         v.attr("data-hint", label)
         icon(mut v, key, size)
-        emblem(mut v, action)
+        if action != "extensions" { emblem(mut v, action, key) }
     }
 }
 
 priv fn welcome_action(mut v: web.View<()>, action: str, label: str, keys: str) {
     v.el("button") { v =>
         v.attr("data-act", action)
-        emblem(mut v, if action == "quick" { "search" } else { action })
+        let key = if action == "quick" { "Search" } else if action == "new" { "FilePlus" } else { "FolderOpen" }
+        emblem(mut v, if action == "quick" { "search" } else { action }, key)
         v.text(label)
         v.el("kbd", decorative: true) { v => v.text(keys) }
     }
@@ -152,6 +156,7 @@ priv fn rail(mut v: web.View<()>) {
         activity(mut v, "snips", "Braces", "Blood snippets", 22u32)
         activity(mut v, "issues", "CircleAlert", "Problems (Ctrl+Shift+M)", 22u32)
         activity(mut v, "terminal", "SquareTerminal", "Terminal (Ctrl+`)", 22u32)
+        activity(mut v, "extensions", "Box", "Extensions (Ctrl+Shift+X)", 22u32)
         grow(mut v)
         activity(mut v, "help", "BookOpen", "Shortcuts and help", 21u32)
         activity(mut v, "settings", "Settings", "Editor settings", 22u32)

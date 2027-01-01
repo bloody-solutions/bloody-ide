@@ -17,7 +17,7 @@ export function renderer(bytes) {
   }
   reserve(output, 16384);
   // web.WireIn strings, with no reinterpretation of file names or user text.
-  return (name, ...args) => {
+  const invoke = (name, ...args) => {
     const fields = [name, ...args].flat();
     let capacity = 4 * fields.length;
     for (let i = 0; i < fields.length; i++) {
@@ -41,6 +41,17 @@ export function renderer(bytes) {
       size = draw();
     }
     return decoder.decode(new Uint8Array(wasm.memory.buffer, output.ptr, size));
+  };
+  const registry = invoke('packCreate');
+  return (name, ...args) => {
+    // Mutations are applied once, even if a large panel needs a larger buffer.
+    if (name === 'packEvent') {
+      invoke(name, registry, ...args);
+      return invoke('packResult', registry);
+    }
+    if (name === 'settings' || name === 'packLanguage' || name === 'packHighlight')
+      return invoke(name, registry, ...args);
+    return invoke(name, ...args);
   };
 }
 

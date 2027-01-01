@@ -1,0 +1,30 @@
+namespace studio
+
+priv const ICON_NAMES: [str; 68] = [
+    "files", "files-muted", "search", "braces", "shield", "terminal", "book",
+    "settings", "open", "save", "play", "debug", "new", "newfolder",
+    "collapse", "folder", "folder-open", "tests", "tests-open", "package", "text",
+    "down", "right", "panel", "panel-open", "back", "forward", "more",
+    "plus", "close", "file", "drive", "readme", "outline", "outline-closed",
+    "box", "quick", "find", "stop", "shield-ok", "shield-no", "tab-package",
+    "tab-package-active", "tab-book", "tab-book-active", "close-active", "close-gold", "chevron", "run-chevron",
+    "focus-tab", "back-off", "forward-off", "crumb", "shell", "new-welcome", "open-welcome",
+    "search-welcome", "files-muted-hot", "search-hot", "braces-hot", "shield-hot", "terminal-hot", "book-hot",
+    "settings-hot", "new-hot", "newfolder-hot", "collapse-hot", "braces-active",
+]
+priv const MENU_NAMES: [str; 53] = [
+    "package", "new", "folder-add", "open", "save", "download", "archive",
+    "pencil", "close-gold", "undo", "redo", "quick", "search-file", "code",
+    "select-code", "folder", "panel", "focus", "problems", "terminal", "goto",
+    "symbols", "fold", "wrap", "map", "settings", "keys", "book",
+    "debug", "info", "play", "point", "stop", "test", "shield",
+    "check", "copy", "cut", "paste", "trash", "duplicate", "go-symbol",
+    "qualified", "collapse", "preview", "text", "file", "back", "forward",
+    "folder-open", "files", "down", "right",
+]
+
+fn standard_icon(name: str) -> bool {
+    for key in ICON_NAMES { if key == name { return true } }
+    for key in MENU_NAMES { if key == name { return true } }
+    false
+}

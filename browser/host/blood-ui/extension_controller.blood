@@ -1,0 +1,217 @@
+namespace chrome
+
+// The browser stores opaque data and moves files. Both WASM editors use this
+// controller, including for changes to a pack's browser-local enabled state.
+@derive(std.Json)
+struct PackFile {
+    file: str
+    json: str
+    mode: str = ""
+}
+
+@derive(std.Json)
+struct PackStore {
+    files: Vec<PackFile> = []
+}
+
+@derive(std.Json)
+struct PackMessage {
+    action: str
+    value: str = ""
+    data: str = ""
+    persistent: bool = true
+}
+
+@derive(std.Json)
+struct PackReply {
+    html: str = ""
+    close: bool = false
+    save: str = ""
+    colour: str = ""
+    base: str = ""
+    css: str = ""
+    refreshed: bool = false
+    download: str = ""
+    data: str = ""
+    confirm: str = ""
+    pick: bool = false
+}
+
+struct PackState {
+    packs: Extensions = Extensions {}
+    samples: Extensions = Extensions {}
+    selected: u64 = 0
+    colour: str = "blood dracula"
+    midnight: bool = false
+    notice: str = ""
+    persistent: bool = true
+    unsaved: bool = false
+    store: PackStore = PackStore {}
+    bundled: Vec<PackFile> = []
+    last: str = ""
+}
+
+priv fn pack_filename(file: str) -> bool {
+    if file.len() > 255 || file.starts_with(".") || !file.ends_with(".json") { return false }
+    for ch in file.chars() {
+        if ch < 32 || ch == 127 || ch == '/' || ch == 92 { return false }
+    }
+    true
+}
+
+priv fn PackState.lookup(p: PackState, file: str) -> u64 {
+    for i in 0..p.store.files.len() {
+        if p.store.files[i].file == file { return i }
+    }
+    p.store.files.len()
+}
+
+priv fn PackState.rebuild(mut p: PackState, selected: str) {
+    p.packs = Extensions {}
+    p.samples = Extensions {}
+    let names: Vec<str> = []
+    for item in p.store.files { names.push(item.file.clone()) }
+    std.slice.sort(mut names.view_of_mut())
+    for name in names {
+        let item = p.store.files[p.lookup(name)]
+        let _ = p.packs.install(item.json,name,item.mode)
+    }
+    for item in p.bundled {
+        if p.lookup(item.file) == names.len() { let _ = p.samples.install(item.json,item.file) }
+    }
+    let count = names.len() + p.samples.records.len()
+    if p.selected >= count { p.selected = if count > 0 { count-1 } else { 0 } }
+    for i in 0..names.len() { if names[i] == selected { p.selected = i } }
+}
+
+priv fn PackState.load_store(mut p: PackState, data: str) {
+    let store = PackStore {}
+    if !data.is_empty() {
+        store = std.json.decode<PackStore>(data) ?? {
+            p.notice = "Cannot read browser storage. Kept the current packs."
+            return
+        }
+    }
+    if store.files.len() > 32 { p.notice = "Too many saved packs."; return }
+    for i in 0..store.files.len() {
+        let f = store.files[i]
+        if !pack_filename(f.file) || f.json.len() > 262144 {
+            p.notice = "Invalid saved pack. Kept the current packs."
+            return
+        }
+        for j in 0..i {
+            if f.file == store.files[j].file { p.notice = "Repeated filename in storage."; return }
+        }
+    }
+    p.store = move store
+}
+
+priv fn PackState.add_file(mut p: PackState, name: str, json: str) -> bool {
+    if !pack_filename(name) { p.notice = "Choose a .json file."; return false }
+    if p.store.files.len() >= 32 { p.notice = "Remove a pack first. The limit is 32."; return false }
+    if p.lookup(name) < p.store.files.len() {
+        p.notice = "This filename is installed. Remove it before importing again."
+        return false
+    }
+    let check = Extensions {}
+    if !check.install(json,name) {
+        p.notice = "Invalid extension. ${check.records[0].detail}"
+        return false
+    }
+    p.store.files.push(PackFile { file: name.clone(), json: json.clone() })
+    p.notice = "Installed $name"
+    true
+}
+
+priv fn PackState.colours(mut p: PackState, mut reply: PackReply) {
+    let id = p.packs.theme_id(p.colour)
+    if id >= 3 { reply.base = theme_name(p.packs.themes[id.to_u64()-3].colours.id) }
+    else {
+        if !p.midnight || p.colour != "midnight" { p.colour = theme_name(id) }
+        reply.base = p.colour.clone()
+    }
+    reply.colour = p.colour.clone()
+    reply.css = pack_styles(p.packs,id)
+}
+
+fn PackState.handle_pack(mut p: PackState, raw: str) -> PackReply {
+    let r = PackReply {}
+    let msg = std.json.decode<PackMessage>(raw) ?? return r
+    let action = msg.action.clone()
+    let installed = p.packs.records.len()
+    let count = installed + p.samples.records.len()
+    let selected = ""
+    if p.selected < installed { selected = p.packs.records[p.selected].file.clone() }
+    else if p.selected < count { selected = p.samples.records[p.selected-installed].file.clone() }
+    let dirty = false
+    if action != "open" { p.notice = "" }
+    if action == "reload" && p.unsaved {
+        p.notice = "Unsaved packs are in this tab. Export them before reloading the page."
+    } else if action == "boot" || action == "reload" {
+        if action == "boot" {
+            p.colour = msg.value.clone()
+            p.bundled = bundled_packs()
+            p.selected = 0
+        }
+        p.persistent = msg.persistent
+        if p.persistent { p.load_store(msg.data) }
+        else { p.notice = "Browser storage is unavailable. Changes last for this session." }
+        r.refreshed = true
+    } else if action == "choose" || action == "theme" { p.colour = msg.value.clone() }
+    else if action == "storageError" {
+        p.unsaved = true
+        p.persistent = false
+        p.notice = "Could not save. Export your packs before closing this tab."
+    } else if action == "error" { p.notice = msg.value.clone() }
+    else if action == "close" { r.close = true; return r }
+    else if action == "import" { r.pick = true; return r }
+    else if action == "select" {
+        let at = std.num.parse_u64(msg.value) ?? return r
+        if at < count { p.selected = at }
+    } else if action == "key" && count > 0 {
+        if (msg.value == "ArrowDown" || msg.value == "ArrowRight") && p.selected+1 < count { p.selected += 1 }
+        else if (msg.value == "ArrowUp" || msg.value == "ArrowLeft") && p.selected > 0 { p.selected -= 1 }
+        else if msg.value == "Home" { p.selected = 0 }
+        else if msg.value == "End" { p.selected = count-1 }
+        else if msg.value == "Enter" {
+            if p.selected >= installed { action = "install" }
+            else if !p.packs.records[p.selected].themes.is_empty() {
+                p.colour = p.packs.records[p.selected].themes[0].clone()
+                action = "theme"
+            }
+        }
+    }
+    if action == "install" && p.selected >= installed {
+        for f in p.bundled { if f.file == selected { dirty = p.add_file(f.file,f.json); break } }
+    } else if action == "importFile" {
+        selected = msg.value.clone()
+        dirty = p.add_file(selected,msg.data)
+    } else if p.selected < installed {
+        let at = p.lookup(selected)
+        if action == "toggle" {
+            p.store.files[at].mode = if p.packs.records[p.selected].status == "Disabled" { "on" } else { "off" }
+            dirty = true
+        } else if action == "remove" {
+            r.confirm = selected
+            return r
+        } else if action == "confirmed" && msg.value == selected {
+            let _ = p.store.files.try_remove(at)
+            dirty = true
+        } else if action == "export" {
+            r.download = selected
+            r.data = p.store.files[at].json.clone()
+            return r
+        }
+    }
+    if dirty {
+        // The host immediately reports storageError if this write fails.
+        p.persistent = true
+        p.unsaved = false
+        r.save = std.json.encode(p.store)
+        r.refreshed = true
+    }
+    if r.refreshed { p.rebuild(selected) }
+    if r.refreshed || action == "theme" || action == "choose" { p.colours(mut r) }
+    if action != "boot" && action != "choose" { r.html = extension_panel(p) }
+    r
+}

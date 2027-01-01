@@ -155,7 +155,7 @@ css +=
       /%(POOL|RIBBON|DIVIDER|WING|BLADE|SHRINE|FORTRESS|VIAL|REST|BEAT|CREST|FLOCK|BAT)%/g,
       (_, name) => art[name.toLowerCase()],
     );
-css += '\n' + read('blood-editor/view.css');
+css += '\n' + read('blood-editor/view.css') + '\n' + read('extensions.css');
 const licences = [
   'WEB-HELP-NOTICES.txt',
   'blood-web/LICENSE',

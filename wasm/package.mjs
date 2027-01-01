@@ -54,7 +54,7 @@ const files = readdirSync(example, { recursive: true })
   .sort().map(path => ({ path, text: readFileSync(join(example, path), 'utf8'), caret: 0 }));
 const tabs = ['src/main.blood', 'src/catalog.blood', 'src/math.blood'];
 for (const tab of tabs) if (!files.some(f => f.path === tab)) throw Error('Missing example ' + tab);
-const sample = JSON.stringify({ active: tabs[0], files, size: 16, theme: 'dracula', tabs })
+const sample = JSON.stringify({ active: tabs[0], files, size: 16, theme: 'blood dracula', tabs })
   .replaceAll('<', '\\u003c');
 
 function font(family, path, weight, style = 'normal') {
@@ -63,7 +63,7 @@ function font(family, path, weight, style = 'normal') {
 const fonts = [
   font('OpenMono', 'fonts/openmono-kinky-400.woff2', 400),
   font('OpenMono', 'fonts/openmono-kinky-400i.woff2', 400, 'italic'),
-  font('UnifrakturCook', gothicFont + 'files/unifrakturcook-latin-700-normal.woff2', 700),
+  font('Unifraktur', gothicFont + 'files/unifrakturcook-latin-700-normal.woff2', 700),
   font('Inter', inter + 'files/inter-latin-wght-normal.woff2', '100 900'),
 ].join('\n');
 const art = { ...keep, heart: heart.rest, beat: heart.beat, crest: heart.crest, ...gothic };
@@ -90,8 +90,9 @@ const notices = [
     .map(path => '../browser/host/' + path),
 ].map(path => path + '\n' + source(path)).join('\n\n');
 const worker = source('worker.js');
-const script = source('host.js');
-const style = source('style.css');
+const extensions = source('../browser/host/extension-host.js').replace(/^export function extensionHost/m, 'function extensionHost');
+const script = extensions + '\n' + source('host.js');
+const style = source('style.css') + '\n' + source('../browser/host/extensions.css');
 if ([worker, script, notices].some(value => /<\/script/i.test(value)) || /<\/style/i.test(style))
   throw Error('Unexpected raw closing tag in embedded source');
 const hash = createHash('sha256').update(script).digest('base64');

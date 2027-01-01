@@ -97,6 +97,58 @@ def exercise(page):
                         .files.find(f=>f.path==='src/main.blood').text.split('\\n').length""") == 5002
 
 
+def extensions(page):
+    key = page.keyboard.press
+    modal = page.locator("#modal")
+    language = page.locator("#language")
+    mark = page.locator('#tabs [data-pack-file="src/story.ink"]')
+
+    def choose_theme(name):
+        page.locator('nav [data-act="view-menu"]').click()
+        page.locator('#menu [data-act="theme"]').click()
+        page.locator("#response").fill(name)
+        key("Enter")
+
+    page.locator('#side [data-act="new"]').click()
+    page.locator("#response").fill("src/story.ink")
+    key("Enter")
+    page.keyboard.insert_text("chapter Scene ;; hello")
+    expect(language).to_have_text("Plain text")
+    key("Control+Shift+x")
+    expect(modal).to_be_visible()
+    expect(modal.locator('.pack-row[aria-pressed=true]')).to_contain_text("Moonlit Ink")
+    key("Enter")
+    modal.locator('[data-pack="theme"]').click()
+    key("ArrowDown")
+    expect(modal.locator("#pack-details")).to_contain_text("Indigo Icons")
+    modal.locator('[data-pack="install"]').click()
+    expect(mark).to_have_css("mask-image", "none")
+    expect(language).to_have_text("Ink")
+    expect(page.locator("#paper .k")).to_have_css("color", "rgb(214, 160, 255)")
+    expect(page.locator("#paper .t")).to_have_text("Scene")
+    expect(page.locator("#paper .c")).to_have_text(";; hello")
+    key("Escape")
+    expect(page.locator("#entry")).to_be_focused()
+    page.reload()
+    expect(language).to_have_text("Ink")
+    expect(page.locator("#workspace")).to_have_css("background-color", "rgb(16, 15, 28)")
+    choose_theme("light")
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    choose_theme("moonlit")
+    expect(page.locator("#workspace")).to_have_css("background-color", "rgb(16, 15, 28)")
+    page.locator('nav [data-act="view-menu"]').click()
+    page.locator('#menu [data-act="extensions"]').click()
+    modal.locator(".pack-row", has_text="Moonlit Ink").click()
+    modal.locator('[data-pack="toggle"]').click()
+    expect(language).to_have_text("Plain text")
+    expect(page.locator("#paper .k")).to_have_count(0)
+    expect(page.locator("html")).to_have_attribute("data-theme", "dracula")
+    modal.locator('[data-pack="close"]').click()
+    page.locator('#rail [data-act="extensions"]').click()
+    expect(modal.locator("#pack-details")).to_contain_text("Enable")
+    key("Escape")
+
+
 def benchmark(page):
     # Time a synchronous input event, Blood edit, DOM patch and forced layout.
     # Excludes compiler, autosave, compositor, keyboard and automation latency.
@@ -149,12 +201,13 @@ def main():
         try:
             page.goto(args.html.resolve().as_uri())
             exercise(page)
+            extensions(page)
             if args.bench:
                 benchmark(page)
             assert not errors, errors
         finally:
             browser.close()
-    print("Offline editing, navigation, rename, completion, formatting and project round trip passed.")
+    print("Offline editing, navigation, rename, completion, formatting, extensions and project round trip passed.")
 
 
 if __name__ == "__main__":

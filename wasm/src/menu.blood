@@ -29,6 +29,7 @@ fn shared_commands() -> str {
     edit-menu|format-selection|Format selection|
     view-menu|toggle-side|Toggle sidebar|
     view-menu|toggle-panel|Toggle output|
+    view-menu|extensions|Extensions|Ctrl Shift X
     view-menu|theme|Switch colour theme|
     view-menu|zoom-in|Increase font|Ctrl +
     view-menu|zoom-out|Decrease font|Ctrl -

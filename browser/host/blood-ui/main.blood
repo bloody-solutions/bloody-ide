@@ -40,7 +40,22 @@ priv fn draw_region(mut wire: web.WireIn) -> str {
         let full = flag(mut wire)
         return web.render_html { v => icon(mut v, if full { "Minimize" } else { "Maximize" }) }
     }
-    if name == "settings" { return settings(mut wire) }
+    if name == "packCreate" { return "${std.hot.box_new(PackState {})}" }
+    if name == "settings" || name == "packEvent" || name == "packResult" ||
+        name == "packLanguage" || name == "packHighlight" {
+        let handle = std.num.parse_u64(read(mut wire)) ?? return ""
+        let p = std.hot.box_take<PackState>(handle)
+        let result = ""
+        if name == "packEvent" {
+            let reply = p.handle_pack(read(mut wire))
+            p.last = std.json.encode(reply)
+        } else if name == "packResult" { result = p.last.clone() }
+        else if name == "packLanguage" { result = pack_language(p.packs,mut wire) }
+        else if name == "packHighlight" { result = pack_highlight(p.packs,mut wire) }
+        else { result = settings(mut wire,p.packs) }
+        std.hot.box_put<PackState>(handle,move p)
+        return result
+    }
     if name == "help" { return web.render_html(help) }
     if name == "storage" { return storage(mut wire) }
     if name == "renameList" { return rename_list(mut wire) }

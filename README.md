@@ -19,6 +19,14 @@ The [Blood WebAssembly build](wasm/README.md) is the default Pages entry point o
 
 Choose **Classic** on Pages to open the earlier editor and its saved workspace. Export a ZIP from Classic and open it in the Blood editor to bring your files across. Classic keeps its web previews, multiple carets, subset exporter and Countess media. The editing and media notes below describe Classic.
 
+## Extensions
+
+Open **View > Extensions**, press **Ctrl+Shift+X** or click the cube in the activity bar. Desktop, WASM and Classic accept the [same JSON packs](desktop/README.md#desktop-extensions). Try **Moonlit Ink** for its theme and `.ink` highlighting, or **Indigo Icons** for file and settings icons. Select a bundled pack and press Enter to install it. Choose **Use theme** to apply a palette.
+
+Both browser editors share installed packs on the same origin. Use **Reload** to pick up changes from another tab. **Import JSON** adds a desktop pack and **Export JSON** saves its original file. Disable and enable are browser preferences. They leave the source JSON intact. Browser data is separate from project ZIPs and the Linux config directory. If storage is blocked or full, export any new packs before closing the tab.
+
+The shared [Blood code](extensions/) validates manifests, resolves contributions and runs the language scanner. Both browser builds compile the same Blood panel and controller. Rebuild both WASM modules after changing shared code or either bundled JSON file.
+
 ## How Classic runs in the browser
 
 The browser loads the [blood-web interface](browser/host/blood-ui), [Blood editor](browser/host/blood-editor) and [formatter](browser/host/blood-format) as WebAssembly. The interface renders navigation, menus, editor tools, settings, diagnostics and the debugger with blood-web. Each tab has its own indexed text buffer and undo history. Use Ctrl+D to select the next occurrence, Alt+click for another caret, and Ctrl+F for search and replace. CodeMirror is no longer a dependency.

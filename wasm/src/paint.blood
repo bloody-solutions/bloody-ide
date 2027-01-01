@@ -10,9 +10,13 @@ priv fn colour(t: syntax.Tone) -> str {
         .Type => "t"
         .Function => "f"
         .StringLit => "s"
-        .Number | .Constant => "n"
+        .Number => "n"
+        .Constant => "constant"
         .Comment => "c"
-        .Property | .Parameter => "p"
+        .Property => "p"
+        .Parameter => "parameter"
+        .Variable => "variable"
+        .Punctuation => "punctuation"
         .Operator => "o"
         _ => ""
     }
@@ -91,6 +95,24 @@ fn Studio.row_height(s: Studio) -> u32 { s.size + 10 }
 
 // Row cache keys are relative to the line. An insertion before an unchanged
 // line shifts its absolute offsets without changing its layout or tokens.
+// Preserve block comments and strings when a jump lands beyond the viewport.
+// Keep one state per 128 lines and discard only states following an edit.
+priv fn pack_resume(mut starts: Vec<syntax.Lexer>, b: Buffer, lang: LanguageSpec, lines: u32) -> syntax.Lexer {
+    let lexer = syntax.start(lang.base)
+    let block = std.num.min(lines / 128, starts.len().to_u32())
+    if block > 0 { lexer = starts[(block-1).to_u64()] }
+    let at = block*128
+    let spans: Vec<syntax.Span> = []
+    while at < lines {
+        let next = std.num.min(lines, at+128)
+        let text = b.slice(b.line(at,true)[1], b.line(next,true)[1])
+        lang.advance(mut lexer,text,mut spans)
+        if next-at == 128 { starts.push(lexer) }
+        at = next
+    }
+    lexer
+}
+
 fn Studio.paint(mut s: Studio) {
     let b = s.files[s.active]
     let h = s.row_height()
@@ -118,12 +140,23 @@ fn Studio.paint(mut s: Studio) {
         }
         s.fx.html("paper", slots)
     }
-    let lexer = b.lexer()
-    if first > 1 && !s.recheck {
-        for old in s.cache {
-            if old.index == first { lexer = old.before; break }
-            if old.index + 1 == first { lexer = old.after; break }
+    let language = s.gallery.packs.language(b.path)
+    let lexer = if language == 0 { b.lexer() } else { syntax.start(s.gallery.packs.languages[language-1].base) }
+    if s.recheck { s.pack_starts.clear() }
+    else if s.edited > 0 {
+        while s.pack_starts.len()*128 >= s.edited.to_u64() {
+            let _ = s.pack_starts.try_remove(s.pack_starts.len()-1)
         }
+    }
+    let resumed = false
+    if first > 1 && !s.recheck && (s.edited == 0 || s.edited >= first) {
+        for old in s.cache {
+            if old.index == first { lexer = old.before; resumed = true; break }
+            if old.index + 1 == first { lexer = old.after; resumed = true; break }
+        }
+    }
+    if !resumed && first > 1 && language != 0 && s.gallery.packs.languages[language-1].base != "plain" {
+        lexer = pack_resume(mut s.pack_starts,b,s.gallery.packs.languages[language-1],first-1)
     }
     let spans: Vec<syntax.Span> = []
     let scratch: Vec<u16> = []
@@ -152,7 +185,8 @@ fn Studio.paint(mut s: Studio) {
         let source = std.utf16.utf16_to_utf8_lossy(scratch)
         if same && source == old.source { lexer = old.after; continue }
         let before = lexer
-        syntax.lex_line(mut lexer, source, mut spans)
+        if language == 0 { syntax.lex_line(mut lexer, source, mut spans) }
+        else { s.gallery.packs.languages[language-1].lex(mut lexer, source, mut spans) }
         let row = PaintedRow { index: line, flags, source: move source, a: left, z: right, head, before, after: lexer }
         let classes = "line"
         if flags & 1u32 != 0 { classes.push(" active") }

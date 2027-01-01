@@ -126,3 +126,13 @@ fn LanguageSpec.lex(l: LanguageSpec, mut lexer: syntax.Lexer, text: str, mut spa
         spans[i].tone = l.classify(text[span.start..span.end], span.tone)
     }
 }
+
+// Advance through offscreen lines without producing any UI decorations.
+fn LanguageSpec.advance(l: LanguageSpec, mut lexer: syntax.Lexer, text: str, mut spans: Vec<syntax.Span>) {
+    let at = 0u64
+    while at < text.len() {
+        let last = std.text.find_byte_in(text, at, text.len(), '\n')
+        l.lex(mut lexer, text[at..last], mut spans)
+        at = last+1
+    }
+}

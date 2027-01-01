@@ -86,6 +86,7 @@ priv fn shortcut(mut wire: web.WireIn) -> str {
         return ""
     }
     if ctrl && shift {
+        if name == "x" && !alt { return if repeated { "handled" } else { "extensions" } }
         if name == "e" { return "files" }
         if name == "f" { return "search" }
         if name == "o" { return "symbols" }

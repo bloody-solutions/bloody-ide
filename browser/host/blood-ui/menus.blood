@@ -67,6 +67,7 @@ priv fn menu(mut wire: web.WireIn) -> str {
             v.leaf("hr")
             more_menu(mut v)
             v.leaf("hr")
+            item(mut v, "extensions", "Extensions", "Ctrl Shift X", "Box")
             item(mut v, "settings", "Settings", "Ctrl ,", "Settings")
         } else if name == "Help" {
             item(mut v, "help", "Keyboard shortcuts", "", "Keyboard")
@@ -95,6 +96,13 @@ priv fn dialog_title(mut wire: web.WireIn) -> str {
     web.render_html { v =>
         v.div(class: "topline") { v =>
             v.h2 { v => v.text(title) }
+            if title == "Editor settings" {
+                v.el("button", class: "settings-extensions", label: "Extensions", title: "Extensions (Ctrl+Shift+X)") { v =>
+                    v.attr("data-act", "extensions")
+                    icon(mut v, "Box", 15u32)
+                    v.text("Extensions")
+                }
+            }
             button(mut v, "dismiss", "X", "Close", 18u32)
         }
     }

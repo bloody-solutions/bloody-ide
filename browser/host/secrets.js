@@ -223,9 +223,9 @@ export function installSecrets(scene, read) {
   }
   function wind() {
     const prefs = read();
-    const active = prefs.colour === 'blood dracula' && prefs.motion && !reduce.matches &&
+    const active = document.body.dataset.colour === 'blood dracula' && prefs.motion && !reduce.matches &&
       !document.hidden && scene.getClientRects().length > 0;
-    if (prefs.colour === 'blood dracula' && scene.getClientRects().length) prepareHorns();
+    if (document.body.dataset.colour === 'blood dracula' && scene.getClientRects().length) prepareHorns();
     if (active && COUNTESS_FILMS) prepareOpenings();
     pennants(active && !ritual.active);
   }
@@ -235,7 +235,7 @@ export function installSecrets(scene, read) {
   function settings() {
     wind();
     const prefs = read();
-    if (prefs.colour !== 'blood dracula') clear();
+    if (document.body.dataset.colour !== 'blood dracula') clear();
     if (!prefs.buttonSounds) {
       voice?.pause();
       ritual.mute();
@@ -256,7 +256,7 @@ export function installSecrets(scene, read) {
   scene.addEventListener('click', (event) => {
     const button = event.target.closest('button');
     const prefs = read();
-    if (ritual.active || !button || prefs.colour !== 'blood dracula' || document.hidden || !scene.getClientRects().length) return;
+    if (ritual.active || !button || document.body.dataset.colour !== 'blood dracula' || document.hidden || !scene.getClientRects().length) return;
     const moving = prefs.motion && !reduce.matches;
     if (button.matches('.bat')) {
       if (strikes.has(button)) return;

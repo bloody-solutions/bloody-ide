@@ -10,5 +10,6 @@ Package {
         Dep { name: "formatter", allow_ffi: true }
         Dep { name: "syntax" }
         Dep { name: "zip" }
+        Dep { name: "web" }
     ]
 }

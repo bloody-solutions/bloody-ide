@@ -13,7 +13,6 @@ fn palette_items() -> Vec<PaletteItem> {
     source.push("\n")
     source.push("""
     native|settings|Editor settings|Ctrl ,
-    native|extensions|Extensions|Ctrl Shift X
     native|newfolder|New folder|
     native|save-all|Save all|Ctrl Shift S
     native|close-current|Close tab|Ctrl W

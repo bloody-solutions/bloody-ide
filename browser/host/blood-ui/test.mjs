@@ -39,6 +39,8 @@ for (const id of ['menubar', 'editor', 'rail', 'tabs', 'outline', 'console-strea
 }
 assert.equal(shell.match(/class="bat"/g).length, 3);
 assert.equal(shell.match(/class="sigil"/g).length, 10);
+assert.match(shell, /data-act="extensions"[^>]*><svg [^>]*data-glyph="Box"/);
+assert.match(shell, /class="sigil"[^>]*data-glyph="Settings"/);
 assert.match(shell, /blood run bloide\.launcher\.main -- --trust-projects/);
 assert.match(shell, /data-act="stepOver"/);
 assert.match(ui('side', 'files'), /id="tree"/);
@@ -55,6 +57,9 @@ assert.doesNotMatch(ui('consoleTools', false), /data-act="stop"/);
 assert.match(ui('inspector', 0, ['start', 'src/main.blood', 6], '', ['x', '<b>']),
   /class="frame selected".*main.blood:6.*&lt;b&gt;/);
 assert.match(ui('settings', 'light', 19, 8, true), /value="19" selected/);
+assert.match(ui('dialogTitle', 'Editor settings'), /data-act="extensions"/);
+assert.doesNotMatch(ui('dialogTitle', 'New project'), /data-act="extensions"/);
+assert.match(ui('menu', 'View', false), /data-act="extensions".*Ctrl Shift X/s);
 assert.match(ui('menu', 'File', true), /data-act="exportSite"/);
 assert.doesNotMatch(ui('menu', 'File', false), /data-act="exportSite"/);
 assert.match(ui('menu', 'editor', false, false, true, false, '', true, true, true, true, true, false, '', false, true),
@@ -94,6 +99,10 @@ function key(name, { code = '', ctrl, shift, alt, repeat, modal, editor, outline
 }
 assert.equal(key('s', { ctrl: true }), 'save');
 assert.equal(key('s', { ctrl: true, modal: true }), 'handled');
+assert.equal(key('x', { ctrl: true, shift: true, editor: true }), 'extensions');
+assert.equal(key('x', { ctrl: true, shift: true, repeat: true }), 'handled');
+assert.equal(key('x', { ctrl: true, shift: true, modal: true }), '');
+assert.equal(key('x', { ctrl: true }), '');
 assert.equal(key('f2'), ''); // let the text editor handle it
 assert.equal(key('f2', { outline: true }), 'renameOutline');
 assert.equal(key('f5'), 'debug');
@@ -136,6 +145,8 @@ const tabs = ui('tabs', list);
 assert.equal(tabs.match(/class="tab"/g).length, 300);
 assert.match(tabs, /data-close="299"/);
 assert.match(tabs, /😈 &amp; &quot;coeur&quot; &lt;img&gt;/);
+assert.match(tabs, /data-pack-file="src\/😈 &amp; &quot;coeur&quot; &lt;img&gt;\.blood"/);
+assert.match(ui('tabs', ['book.ink', 0]), /data-pack-file="book\.ink"/);
 assert.doesNotMatch(tabs, /<img>/);
 assert.match(ui('tree', 'Project', name, [0, name]), /class="node file active"/);
 assert.match(ui('crumbs', 'Bloide', name, 'function', 'read<T>'), /read&lt;T&gt;/);

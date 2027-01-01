@@ -7,6 +7,7 @@ import { analysis, Session } from './blood-editor/session.js';
 import { EditorView } from './blood-editor/view.js';
 import { snippet } from './blood-editor/popups.js';
 import { parse, unpack } from './wasm.js';
+import { draw as ui } from './blood-ui/bridge.js';
 
 export { analysis, EditorView };
 export { selectAll, undo, redo } from './blood-editor/session.js';
@@ -277,9 +278,13 @@ function assemble(src, {data, cuts, nested, lines, limit = false}) {
         message: ['Unexpected closing bracket', 'Mismatched bracket', 'Unclosed bracket'][tag - 40],
       });
   }
-  // Keep the compact triples returned by Blood. Materialise decorations only
-  // for visible lines, including any interpolation crossing the window.
-  const marks = {
+  return {src, data, nested, marks:tokenMarks(data,nested), outline, folds, pairs, errors, limit, cuts, lines,
+    symbols: outline.filter(item => item.kind !== 'namespace')};
+}
+// Keep the compact triples returned by Blood. Materialise decorations only
+// for visible lines, including any interpolation crossing the window.
+function tokenMarks(data,nested) {
+  return {
     between(a,b,add) {
       const emit = (tag,start,stop) => {
         if (start < b && stop > a) add(start,stop,styles[tag]);
@@ -289,14 +294,12 @@ function assemble(src, {data, cuts, nested, lines, limit = false}) {
         if (tag >= colourCount) continue;
         if (start >= b) break;
         if (stop <= a) continue;
-        const inner = tag === 13 && nested.get(start);
+        const inner = tag === 13 && nested?.get(start);
         if (!inner) emit(tag,start,stop);
         else for (let j = 0;j < inner.length;j+=3) emit(inner[j],inner[j+1],inner[j+2]);
       }
     },
   };
-  return {src, data, nested, marks, outline, folds, pairs, errors, limit, cuts, lines,
-    symbols: outline.filter(item => item.kind !== 'namespace')};
 }
 const styles = Array.from({length:colourCount},(_,i) => ({spec:{class:'tok'+i}}));
 const diagnostics = new WeakMap();
@@ -309,7 +312,7 @@ export function getFix(view, pos) {
 }
 export function check(view, path, project = [], entry = null) {
   const a = view.state.field(analysis, false);
-  if (!a) return { list: entry ? [entry] : project, kind: webLanguage(path) || 'Plain text' };
+  if (!a) return { list: entry ? [entry] : project, kind: packLanguage(path) || webLanguage(path) || 'Plain text' };
   const manifest = isManifest(path);
   let cached = diagnostics.get(a);
   if (!cached || cached.manifest !== manifest) {
@@ -365,12 +368,43 @@ export function reconfigure(view, prefs) {
   view.state.prefs = {...prefs};
   view.requestMeasure();
 }
+export function packLanguage(path) {
+  return isBlood(path) ? '' : ui('packLanguage',path);
+}
+// Resolve a scanner once per file or registry change. Selection changes
+// retain the same document. The minimap can reuse the editor's scan and
+// vice versa, even after scrolling to a different window of the same file.
+function packSyntax(file) {
+  const path = file.path;
+  if (file.binary || isBlood(path)) return;
+  const mode = ui('packLanguage',path,true);
+  if (!mode) return;
+  let last, tokens;
+  return (doc,start=0,stop=doc.length) => {
+    if (doc === last && tokens.start <= start && tokens.stop >= stop) return tokens;
+    if ((mode === 'document' ? stop : stop-start) > maxSource) return;
+    const prefix = mode === 'document' && start ? doc.sliceString(0,start) : '';
+    const data = JSON.parse(ui('packHighlight',path,doc.sliceString(start,stop),start,prefix));
+    tokens = {data,marks:tokenMarks(data),start,stop};
+    last = doc;
+    return tokens;
+  };
+}
+export function refreshPack(file,view) {
+  const state = view?.state || file.state;
+  if (!state) return;
+  const old = state.pack;
+  state.pack = packSyntax(file);
+  if (old || state.pack) view?.requestMeasure();
+}
 export function createState(file, prefs, update, host) {
   const enabled = isBlood(file.path);
   const web = webLanguage(file.path);
   const help = enabled ? languageHelp(file,host,analysis,snippets) : web ? webHelp(file,host,web) : null;
-  return new Session({file,prefs,help,inspect:enabled ? inspect : null,update,
+  const state = new Session({file,prefs,help,inspect:enabled ? inspect : null,update,
     debug:enabled && !isManifest(file.path),web});
+  state.pack = packSyntax(file);
+  return state;
 }
 // Standard library files are read-only, embedded and decompressed on demand.
 // These documents never enter the workspace, its autosave or its ZIP export.

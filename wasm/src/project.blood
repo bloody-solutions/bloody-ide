@@ -8,7 +8,7 @@ struct Snapshot {
     active: str
     files: Vec<SourceFile> = []
     size: u32 = 16
-    theme: str = "dracula"
+    theme: str = "blood dracula"
     tabs: Vec<str> = []
 }
 
@@ -57,7 +57,9 @@ fn Studio.restore(mut s: Studio, p: Snapshot) {
     s.pending_check = false
     s.jobs = Jobs {}
     s.size = std.num.max(11u32, std.num.min(p.size, 30u32))
-    s.theme = if p.theme == "midnight" { "midnight" } else { "dracula" }
+    // Older Studio snapshots used 'dracula'. The gallery resolves saved
+    // custom names after the browser has read the installed manifests.
+    s.theme = if p.theme.is_empty() || p.theme.len() > 48 { "blood dracula" } else { p.theme.clone() }
     for f in p.files {
         let b = Buffer { path: f.path.clone() }
         b.open(f.text.clone())

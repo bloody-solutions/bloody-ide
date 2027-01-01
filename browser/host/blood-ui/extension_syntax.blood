@@ -1,0 +1,80 @@
+namespace chrome
+
+// Only the plain scanner can start at any row. Other bases carry state
+// across newlines, e.g. a block comment opened above the visible window.
+fn pack_language(packs: Extensions, mut wire: web.WireIn) -> str {
+    let id = packs.language(read(mut wire))
+    if id == 0 { return "" }
+    let language = packs.languages[id-1]
+    if wire.remaining() >= 4u64 && flag(mut wire) {
+        return if language.base == "plain" { "line" } else { "document" }
+    }
+    language.name.clone()
+}
+
+// Same colour triples as the editor's built-in Blood scanner.
+priv fn pack_tone(t: syntax.Tone) -> u32 {
+    match t {
+        .Keyword => 1
+        .Type => 2
+        .Function => 3
+        .StringLit => 4
+        .Number => 5
+        .Comment => 6
+        .Property => 7
+        .Parameter => 8
+        .Constant => 9
+        .Operator => 10
+        .Punctuation => 11
+        .Variable => 14
+        _ => 0
+    }
+}
+
+// Desktop syntax spans use UTF-8 bytes. The browser buffer uses UTF-16.
+priv fn pack_units(word: str) -> u32 {
+    let size = 0u32
+    let i = 0u64
+    while i < word.len() {
+        let n = std.text.scalar_len(word.byte(i))
+        size += if n == 4 { 2 } else { 1 }
+        i += n
+    }
+    size
+}
+
+fn pack_highlight(packs: Extensions, mut wire: web.WireIn) -> str {
+    let id = packs.language(read(mut wire))
+    if id == 0 { return "[]" }
+    let language = packs.languages[id-1]
+    let source = read(mut wire)
+    let pos = counter(mut wire).to_u32()
+    let lexer = syntax.start(language.base)
+    let spans: Vec<syntax.Span> = []
+    // Restore multiline state above a scrolled window without creating or
+    // transferring decorations for that prefix. No suffix affects these rows.
+    if wire.remaining() >= 4u64 {
+        let prefix = read(mut wire)
+        language.advance(mut lexer, prefix, mut spans)
+    }
+    let result: Vec<u32> = []
+    let first = 0u64
+    while first < source.len() {
+        let last = std.text.find_byte_in(source, first, source.len(), '\n')
+        let line = source[first..last]
+        language.lex(mut lexer, line, mut spans)
+        for token in spans {
+            let begin = pos
+            pos += pack_units(line[token.start..token.end])
+            let tag = pack_tone(token.tone)
+            if tag != 0 && pos > begin {
+                result.push(tag)
+                result.push(begin)
+                result.push(pos)
+            }
+        }
+        pos += 1
+        first = last+1
+    }
+    std.json.encode(result)
+}

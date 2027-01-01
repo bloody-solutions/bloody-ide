@@ -1,4 +1,4 @@
 Workspace {
     toolchain: "0.0.26"
-    members: ["app", "editor", "engine", "formatter", "syntax", "zip"]
+    members: ["app", "editor", "engine", "formatter", "syntax", "zip", "pkg/web", "pkg/motion", "pkg/verify"]
 }

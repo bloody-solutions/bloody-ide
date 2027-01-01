@@ -1,0 +1,363 @@
+/* The Extensions button has one glyph in both Classic activity bar styles. */
+body[data-colour='blood dracula'] #rail button[data-act='extensions'] > svg:not(.sigil) {
+  display: block;
+}
+.topline .settings-extensions {
+  height: 28px;
+  margin: 0 8px 0 auto;
+  padding: 0 9px;
+  border: 1px solid var(--rule);
+  font: 600 12px var(--ui);
+}
+@media (max-width: 430px) {
+  .topline .settings-extensions {
+    font-size: 0;
+    padding: 0 6px;
+    gap: 0;
+  }
+}
+@media (max-height: 540px) {
+  #rail {
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  body[data-colour='blood dracula'] #rail {
+    gap: 2px;
+  }
+  body[data-colour='blood dracula'] #rail .grow {
+    background: none;
+    margin: 0;
+  }
+}
+
+/* The desktop panel fits a 716 by 464 window. Keep the two panes separately
+   scrollable so a long manifest never pushes the import button off screen. */
+#modal.extension-modal {
+  width: min(716px, 100vw - 24px);
+  height: min(464px, 100dvh - 20px);
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 5px;
+  line-height: 1.35;
+  letter-spacing: normal;
+  box-shadow: 0 9px 24px #000a;
+  --pack-label: var(--brass, var(--sub));
+  --pack-title: var(--bone, var(--text));
+
+  &[open] {
+    display: grid;
+    grid-template-rows: 63px minmax(0, 1fr) 54px;
+  }
+  &::backdrop {
+    background: #08080fc2;
+  }
+  & .pack-header,
+  & .pack-footer,
+  & .pack-intro,
+  & .pack-caption,
+  & .pack-theme,
+  & .pack-icon,
+  & .pack-controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  & .pack-header {
+    padding: 0 20px;
+    gap: 15px;
+    border-bottom: 1px solid var(--rule);
+  }
+  & h2, & h3, & h4 {
+    margin: 0;
+    font-weight: 600;
+    letter-spacing: normal;
+  }
+  & h2 {
+    color: var(--pack-title);
+    font-size: 18px;
+  }
+  & h3 {
+    font-size: 18px;
+  }
+  & h4, & .pack-caption {
+    font-size: 11.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+  & h4 {
+    color: var(--pack-label);
+    margin: 2px 0 9px;
+  }
+  & small {
+    font-size: 12px;
+  }
+  & .pack-action {
+    font: 600 12px var(--ui);
+    min-height: 29px;
+    padding: 6px 12px;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    flex: none;
+  }
+  & [data-pack=close] {
+    width: 29px;
+    height: 29px;
+    flex: none;
+    color: var(--sub);
+  }
+  & [data-pack=reload], & [data-pack=import] {
+    margin-left: auto;
+  }
+  & [data-pack=install] {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: white;
+  }
+  & [data-pack=install]:hover {
+    filter: brightness(1.12);
+  }
+  & [data-pack=remove]:hover {
+    color: var(--accent);
+    background: var(--redwash);
+  }
+  & .pack-content {
+    display: grid;
+    grid-template-columns: min(36%, 242px) minmax(0, 1fr);
+    min-height: 0;
+  }
+  & .pack-list {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    background: var(--side);
+    border-right: 1px solid var(--rule);
+  }
+  & .pack-caption {
+    justify-content: space-between;
+    color: var(--dim);
+    padding: 0 16px;
+    height: 41px;
+    flex: none;
+  }
+  & .pack-rows, & .pack-contributions {
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+  & .pack-row {
+    text-align: left;
+    width: 100%;
+    height: 59px;
+    padding: 0 12px;
+    gap: 12px;
+    justify-content: flex-start;
+    border-left: 3px solid transparent;
+    border-radius: 0;
+    color: var(--text);
+  }
+  & .pack-row[aria-pressed=true] {
+    border-left-color: var(--accent);
+    background: var(--redwash);
+  }
+  & .pack-row[aria-pressed=true]:hover {
+    background: var(--active);
+  }
+  & .pack-row:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+  & .pack-identity {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+  & .pack-identity > * {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & .pack-row .pack-identity > span {
+    font-size: 13.2px;
+    font-weight: 600;
+  }
+  & .pack-row small {
+    font-size: 11.5px;
+  }
+  & .pack-row svg, & [data-status=Bundled] small {
+    color: var(--pack-label);
+  }
+  & [data-status=Disabled] small {
+    color: var(--muted);
+  }
+  & :is([data-status=Invalid], [data-status=Partial], [data-status=Skipped]) small {
+    color: var(--accent);
+  }
+  & .pack-mark {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    flex: none;
+  }
+  & #pack-details {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    min-width: 0;
+    padding: 14px 23px;
+    overflow-wrap: anywhere;
+  }
+  & .pack-intro {
+    justify-content: space-between;
+    min-height: 68px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--rule);
+  }
+  & .pack-contributions {
+    flex: 1;
+    min-height: 0;
+  }
+  & .pack-contributions p {
+    margin: 5px 0 12px;
+  }
+  & .pack-theme {
+    min-height: 37px;
+    gap: 10px;
+    margin-bottom: 7px;
+  }
+  & .pack-swatches {
+    display: flex;
+    gap: 2px;
+    flex: none;
+  }
+  & .pack-swatches span {
+    width: 16px;
+    height: 18px;
+    border-radius: 2px;
+  }
+  & .pack-theme :is(strong, button) {
+    margin-left: auto;
+  }
+  & .pack-theme strong, & .pack-notice {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--pack-label);
+  }
+  & .pack-notice {
+    max-height: 3lh;
+    overflow: auto;
+  }
+  & .pack-language, & .pack-icon {
+    line-height: 25px;
+  }
+  & .pack-language:last-of-type {
+    margin-bottom: 6px;
+  }
+  & .pack-icon {
+    min-height: 34px;
+  }
+  & .pack-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+  & .pack-icon small {
+    flex: none;
+  }
+  & code {
+    color: var(--sub);
+    font-size: 12.5px;
+  }
+  & .pack-hint {
+    display: block;
+    margin-top: 6px;
+  }
+  & .pack-controls {
+    gap: 8px;
+  }
+  & .pack-footer {
+    border-top: 1px solid var(--rule);
+    color: var(--sub);
+    padding: 0 20px;
+    font: 12px var(--code);
+  }
+}
+body[data-colour='blood dracula'] #modal.extension-modal {
+  border-radius: 2px;
+  background: linear-gradient(112deg, #190e16, #100b12 40%, #0d090e);
+  & h2 {
+    font: 700 25px/1.1 Unifraktur, serif;
+    letter-spacing: 0.3px;
+  }
+}
+@media (max-width: 590px) {
+  #modal.extension-modal[open] {
+    height: min(620px, 100dvh - 16px);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    & .pack-header, & .pack-footer {
+      gap: 8px;
+      padding: 10px 12px;
+    }
+    & .pack-header small {
+      display: none;
+    }
+    & .pack-footer svg {
+      display: none;
+    }
+    & .pack-content {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+    & .pack-list {
+      border: 0;
+      border-bottom: 1px solid var(--rule);
+    }
+    & .pack-caption {
+      height: 28px;
+      padding: 0 12px;
+    }
+    & .pack-rows {
+      display: flex;
+    }
+    & .pack-row {
+      height: 52px;
+      width: auto;
+      max-width: 80%;
+      flex: none;
+      gap: 8px;
+      border-left: none;
+      border-bottom: 3px solid transparent;
+    }
+    & .pack-row[aria-pressed=true] {
+      border-bottom-color: var(--accent);
+    }
+    & #pack-details {
+      padding: 8px 12px 12px;
+    }
+    & .pack-theme {
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    & .pack-swatches span {
+      width: 10px;
+      height: 14px;
+    }
+    & .pack-action {
+      padding: 6px 9px;
+    }
+  }
+}
+@media (max-height: 430px) {
+  #modal.extension-modal[open] {
+    grid-template-rows: 46px minmax(0, 1fr) 43px;
+    & .pack-caption { display: none; }
+    & #pack-details {
+      display: block;
+      overflow: auto;
+      padding-block: 4px;
+    }
+    & .pack-intro { min-height: 48px; }
+    & .pack-controls, & .pack-notice { margin-block: 8px; }
+  }
+}

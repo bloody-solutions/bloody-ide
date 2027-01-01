@@ -10,6 +10,7 @@ Open the standalone HTML in a current Chromium browser. It works offline. On Pag
 | --- | --- |
 | Open a file in the project | Ctrl+P |
 | Search commands | Ctrl+Shift+P |
+| Extensions | Ctrl+Shift+X |
 | Find and replace | Ctrl+F |
 | Go to a line | Ctrl+G |
 | Complete a word | Ctrl+Space |
@@ -23,7 +24,9 @@ Open the standalone HTML in a current Chromium browser. It works offline. On Pag
 
 The browser handles some key combinations itself. The menus provide alternatives. The compiler accepts up to 256 source files and 1.5 million UTF-16 units. ZIP import allows up to 256 files, 6 MB per file and 12 MB of text overall. Browser storage can be smaller. The outline shows up to 300 declarations. Symbol lookup uses lexical scope and declines ambiguous renames. Undo applies to the current file. Formatting checks delimiters and token preservation. Use **Check** to run the compiler.
 
-On Pages, **Classic** opens the earlier editor and its original saved workspace. The two versions have separate storage keys. Transfer work with ZIP export and import. Classic retains the web preview tools, subset interpreter and exporter, multiple carets and Countess sequences. These features are outside the standalone Blood build.
+Use **View > Extensions** or the box in the activity bar. Install **Moonlit Ink** for its theme and .ink syntax highlighting or **Indigo Icons** for file and settings icons. **Import JSON** accepts desktop Bloide packs. Use **View > Switch colour theme** to search installed and built-in themes. Changes apply immediately. Export your packs separately from project ZIPs.
+
+On Pages, **Classic** opens the earlier editor and its original saved workspace. Both editors share installed packs on the same origin and keep separate workspaces. Transfer work with ZIP export and import. Classic retains the web preview tools, subset interpreter and exporter, multiple carets and Countess sequences. These features are outside the standalone Blood build.
 
 ## Package and test
 
@@ -45,7 +48,7 @@ The optional timing sample runs 20 warm-up edits and 100 measured edits at each 
 
 ## Rebuild the application
 
-Use Blood 0.0.26, Clang and wasm-ld. Set `BLOOD_SOURCE` to a matching upstream checkout to build offline. Otherwise the script downloads and verifies a pinned source archive for the Blood ZIP package. Run these steps before packaging a source change.
+Use Blood 0.0.26, Clang, wasm-ld, Node.js and unzip. Set `BLOOD_SOURCE` to a matching upstream checkout to build offline. Otherwise the script downloads and verifies a pinned source archive for the Blood ZIP package. The extension panel uses the pinned Blood web packages in `browser/host/blood-web/workspace.zip`. Run these steps before packaging a source change.
 
 ```sh
 bash wasm/build.sh check
@@ -61,4 +64,5 @@ The release uses optimisation level 3 and full link-time optimisation. Commit th
 - `src/studio.blood`, `actions.blood`, `commands.blood` and `project.blood` own application state, key bindings, editing policy, project validation, serialisation, imports and exports.
 - `src/paint.blood` keeps a visible row cache indexed by line number and lexer state. It updates only affected rows for ordinary typing. `shell.blood` produces the UI markup. `symbols.blood` and `format.blood` handle language tools.
 - `src/jobs.blood` owns entry selection, checks, test discovery, sequencing, diagnostics, breakpoints and debugger actions.
+- `extensions/` shares pack validation and highlighting with desktop. Both browser editors use the same Blood panel, controller and styles from `browser/host/blood-ui/extension_*.blood` and the browser adapter in `browser/host/extension-host.js`.
 - `host.js` adapts browser events, geometry, DOM, storage, timers, clipboard, file APIs and WebAssembly memory. `worker.js` loads isolated compiler instances and marshals the compiler ABI. No JS editor framework, parser, interpreter or application model ships in the new target.

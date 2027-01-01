@@ -18,8 +18,10 @@ struct Studio {
     pending_check: bool = false
     rows: u32 = 26
     size: u32 = 16
-    theme: str = "dracula"
+    theme: str = "blood dracula"
+    gallery: PackState = PackState { midnight: true }
     cache: Vec<PaintedRow> = []
+    pack_starts: Vec<syntax.Lexer> = []
     line_count: u32 = 0
     edited: u32 = 0
     recheck: bool = true
@@ -165,6 +167,20 @@ fn Studio.handle(mut s: Studio, op: str, data: str, x: u32, y: u32, flags: u32) 
     if s.files.is_empty() { return }
     let i = s.active
     match op {
+        "packs" => {
+            let reply = s.gallery.handle_pack(data)
+            s.fx.send("packs", "", std.json.encode(reply))
+            if reply.refreshed {
+                s.cache.clear()
+                s.recheck = true
+                s.tree()
+                s.paint()
+            }
+            if !reply.colour.is_empty() && s.theme != reply.colour {
+                s.theme = reply.colour.clone()
+                s.store()
+            }
+        }
         "viewport" => {
             let top = std.num.min(x / s.row_height(), s.files[i].meta[1] - 1)
             let rows = std.num.min(256u32, std.num.max(2u32, y / s.row_height()))

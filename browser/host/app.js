@@ -1,3 +1,4 @@
+import { extensionHost } from './extension-host.js';
 import { mountChrome } from './blood-ui/bridge.js';
 import { directories, planRename, remap, valid, validatePath } from './workspace-paths.js';
 import { installContextMenu, copyText } from './context-menu.js';
@@ -182,10 +183,9 @@ function cssSettings() {
   applyFont();
   style.setProperty('--indent', prefs.indent);
   style.setProperty('--sidebar', prefs.sidebar + 'px');
-  document.body.dataset.colour = prefs.colour;
   document.body.classList.toggle('haunted', prefs.motion);
   secrets.settings();
-  $('meta[name="theme-color"]').content = prefs.colour === 'light' ? '#f5f5f9' : '#0a0a0a';
+  $('meta[name="theme-color"]').content = document.body.dataset.colour === 'light' ? '#f5f5f9' : '#0a0a0a';
   document.body.classList.toggle('zen', zen);
   space.classList.toggle('noSide', !showSide);
   $('#minimap').hidden = !prefs.minimap || prefs.wrap;
@@ -521,7 +521,8 @@ function locationBar() {
 }
 function status() {
   updateHTML($('#status'), ui('status', showSide, result.list.length, result.kind, checkingTypes));
-  const lang = current && (E.isBlood(current.path) ? 'Blood' : E.webLanguage(current.path) || 'Plain text');
+  const lang = current && (E.isBlood(current.path) ? 'Blood' :
+    E.packLanguage(current.path) || E.webLanguage(current.path) || 'Plain text');
   updateHTML($('#location'), current ? ui('location', prefs.indent, current.eol || 'LF', lang) : '');
   storageNote();
   locationBar();
@@ -1029,12 +1030,11 @@ function configure() {
     prefs.formatOnSave, prefs.lines, prefs.wrap, prefs.minimap, prefs.motion, prefs.buttonSounds));
   for (const field of all('[data-pref]'))
     field.onchange = () => {
+      if (field.dataset.pref === 'colour') return packs.choose(field.value);
       prefs[field.dataset.pref] =
         field.type === 'checkbox'
           ? field.checked
-          : field.dataset.pref === 'colour'
-            ? field.value
-            : Number(field.value);
+          : Number(field.value);
       applySettings();
     };
 }
@@ -1093,7 +1093,7 @@ function changeFile(f, dir, duplicate) {
           release(f);
           delete f.state;
           if (current === f) current = null;
-        }
+        } else E.refreshPack(f, editors.get(f));
       }
       expandPath(parentDir(p));
       treeState = null;
@@ -1125,6 +1125,7 @@ function changeFolder(dir, rename = false) {
         if (parent) folders.add(parent);
         for (const [file, next] of plan.paths) {
           file.path = next;
+          E.refreshPack(file, editors.get(file));
           file.dirty = true;
         }
       } else {
@@ -1313,8 +1314,8 @@ async function loadFiles(input, folder) {
       total + blob.size > 16000000 ||
       added.length >= 500 ||
       (folder &&
-        (!/\.(blood|html?|css|txt|md|json|toml|lock|wasm|m?js|svg|webmanifest)$/i.test(path) ||
-          /(^|\/)(node_modules|\.git|\.blood)\//.test(path)))
+        (/(^|\/)(node_modules|\.git|\.blood)\//.test(path) ||
+          (!/\.(blood|html?|css|txt|md|json|toml|lock|wasm|m?js|svg|webmanifest)$/i.test(path) && !E.packLanguage(path))))
     ) {
       skipped++;
       continue;
@@ -1551,6 +1552,7 @@ const runner = installRunner({
   },
 });
 const actions = {
+  extensions: () => packs.open(),
   ...runner.actions,
   ...web.actions,
   webDocs: () => showWebGuide({ dialog, open: openDefinition, local }),
@@ -1742,7 +1744,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   const d = b.dataset;
-  if (d.act && prefs.buttonSounds && prefs.colour === 'blood dracula') playButton(b);
+  if (d.act && prefs.buttonSounds && document.body.dataset.colour === 'blood dracula') playButton(b);
   if (d.act) dispatch(d.act, b);
   if ('dir' in d) {
     if (collapsed.has(d.dir)) collapsed.delete(d.dir);
@@ -1850,6 +1852,19 @@ new MutationObserver(syncAltar).observe(pulseButton, {
   attributes: true,
   attributeFilter: ['aria-pressed', 'disabled'],
 });
+let starting = true;
+const packs = extensionHost(modal, raw => packs.apply(JSON.parse(ui('packEvent', raw))), reply => {
+  prefs.colour = reply.colour;
+  if (starting) return;
+  if (reply.refreshed) {
+    paintMap.reset();
+    for (const file of files) E.refreshPack(file, editors.get(file));
+    if (current && !E.isBlood(current.path)) checkNow();
+  }
+  applySettings();
+}, () => view?.focus());
+packs.start(prefs.colour);
+starting = false;
 cssSettings();
 drawSide();
 activate(fileBy(cached?.active) || fileBy(tabs[0]), false);

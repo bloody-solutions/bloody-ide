@@ -21,7 +21,7 @@ export function installMinimap(panel, read) {
       overlay.style.height = '0px';
       return;
     }
-    const doc = view.state.doc,
+    const { doc, pack } = view.state,
       w = canvas.clientWidth,
       h = canvas.clientHeight;
     if (w < 6 || h <= 12) return;
@@ -35,20 +35,21 @@ export function installMinimap(panel, read) {
     if (pending === doc) return;
     const ratio = window.devicePixelRatio || 1;
     const key = [w, h, ratio, colour].join('/');
-    if (displayed?.doc === doc && displayed.key === key) return;
+    if (displayed?.doc === doc && displayed.key === key && displayed.pack === pack) return;
     let entry = cache.get(doc);
     cache.delete(doc);
     const patch =
       damage?.doc === doc && damage.base === displayed && displayed.key === key ? damage : null;
     damage = null;
-    if (entry?.key !== key) {
+    if (entry?.key !== key || entry.pack !== pack) {
       const bitmap = patch ? displayed.bitmap : document.createElement('canvas');
       if (!patch) {
         bitmap.width = Math.round(w * ratio);
         bitmap.height = Math.round(h * ratio);
       }
-      draw(bitmap, doc, analysis?.data || [], ratio, rowH, Math.min(1.7, (w - 5) / 65), patch);
-      entry = { doc, key, bitmap };
+      const syntax = analysis || pack?.(doc);
+      draw(bitmap, doc, syntax?.data || [], ratio, rowH, Math.min(1.7, (w - 5) / 65), patch);
+      entry = { doc, key, pack, bitmap };
     }
     cache.set(doc, entry);
     if (cache.size > 3) cache.delete(cache.keys().next().value);
@@ -63,6 +64,12 @@ export function installMinimap(panel, read) {
   function schedule() {
     if (!frame) frame = requestAnimationFrame(paint);
   }
+  schedule.reset = () => {
+    cache.clear();
+    displayed = damage = pending = null;
+    clearTimeout(timer);
+    schedule();
+  };
   schedule.edited = (before) => {
     const { view, analysis } = read();
     const doc = view.state.doc,

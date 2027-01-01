@@ -473,6 +473,7 @@ export class EditorView {
     const marks = [];
     const add = (a,b,cls) => marks.push(a,b,token.get(cls));
     const colour = (a,b,style) => add(a,b,style.spec.class);
+    const syntax = analysis || this.state.pack?.(doc,plan[5],plan[(end-first)*4+6]);
     for (let n=first, i=5; n<=end; n++, i+=4) {
       const start = plan[i], stop = plan[i+1], flags = plan[i+2];
       if (flags & 16) continue;
@@ -510,7 +511,7 @@ export class EditorView {
         if (issue) element(el.err,'cm-lint-marker-error','span').title = issue.message;
       }
       marks.length = 0;
-      if (analysis) analysis.marks.between(start,stop,colour);
+      if (syntax) syntax.marks.between(start,stop,colour);
       else if (this.state.web) highlightWeb(this.state,start,stop,add);
       if (other != null) marks.push(match,match+1,16,other,other+1,16);
       for (const d of issues) marks.push(d.from,d.to,19);

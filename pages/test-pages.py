@@ -176,6 +176,49 @@ def exercise(browser, url):
         context.close()
 
 
+def check_extensions(browser, url):
+    """The two independent WASM apps share packs but keep separate workspaces."""
+    page = browser.new_page(accept_downloads=True)
+    pack = lambda action: page.locator(f'#modal [data-pack="{action}"]')
+    sample = b'{"name":"Fox <3","themes":[{"name":"Fox","base":"light","accent":"#713bc1"}],"languages":[{"name":"Fox","extensions":["fox"],"keywords":["den"]}]}'
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    try:
+        page.goto(url + "classic.html")
+        page.locator("#rail [data-act=settings]").click()
+        page.locator("#modal [data-act=extensions]").click()
+        expect(page.locator("#pack-title")).to_have_text("Extensions")
+        for data in (b"{}", sample):
+            with page.expect_file_chooser() as picker:
+                pack("import").click()
+            picker.value.set_files({"name": "fox.json", "mimeType": "application/json", "buffer": data})
+            if data != sample:
+                expect(page.locator(".pack-notice")).to_contain_text("Invalid")
+        expect(page.locator("#pack-details")).to_contain_text("Fox <3")
+        pack("theme").click()
+        expect(page.locator("body")).to_have_attribute("data-colour", "light")
+        page.keyboard.press("Escape")
+        page.locator("#openfiles").set_input_files({"name": "test.fox", "mimeType": "text/plain", "buffer": b"den"})
+        expect(page.locator("#location")).to_contain_text("Fox")
+        page.goto(url)
+        page.locator("#rail [data-act=extensions]").click()
+        expect(page.locator("#pack-details")).to_contain_text("Fox <3")
+        with page.expect_download() as downloaded:
+            pack("export").click()
+        assert downloaded.value.path().read_bytes() == sample
+        pack("toggle").click()
+        expect(pack("toggle")).to_have_text("Enable")
+        page.goto(url + "classic.html")
+        page.keyboard.press("Control+Shift+x")
+        expect(pack("toggle")).to_have_text("Enable")
+        page.once("dialog", lambda dialog: dialog.accept())
+        pack("remove").click()
+        expect(page.locator(".pack-header")).to_contain_text("0 installed")
+        assert not errors, errors
+    finally:
+        page.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="path to Bloide-Pages.zip")
@@ -197,6 +240,7 @@ def main():
                 assert len(requests) == 1 and requests[0].startswith(url), requests
             finally:
                 page.close()
+            check_extensions(browser, url)
             # Preserve the full suite for the previous editor.
             exercise(browser, url)
             check_touch_icons(browser, url + "classic.html")

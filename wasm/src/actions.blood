@@ -36,11 +36,30 @@ fn Studio.ask(mut s: Studio, mode: str, title: str, initial: str) {
     }
 }
 
+priv fn Studio.theme_names(s: Studio) -> Vec<str> {
+    let names: Vec<str> = ["blood dracula", "blood", "light", "midnight"]
+    for theme in s.gallery.packs.themes {
+        if !names.contains(theme.name) { names.push(theme.name.clone()) }
+    }
+    names
+}
+
 fn Studio.filter(mut s: Studio, query: str) {
     if s.modal == "palette" { s.fx.html("options", commands("palette", query, false)); return }
-    if s.modal != "files" { return }
+    if s.modal != "files" && s.modal != "theme" { return }
     let html = ""
     let needle = std.text.ascii_lower_str(query)
+    if s.modal == "theme" {
+        let names = s.theme_names()
+        for i in 0..names.len() {
+            let name = names[i]
+            if !std.text.ascii_lower_str(name).contains(needle) { continue }
+            let active = if name == s.theme { "<small>Active</small>" } else { "" }
+            html.push("<button data-act='choose-theme' data-n='$i'>${esc(name)}$active</button>")
+        }
+        s.fx.html("options", html)
+        return
+    }
     for i in 0..s.files.len() {
         let path = s.files[i].path
         if std.text.ascii_lower_str(path).contains(needle) {
@@ -86,6 +105,18 @@ fn Studio.answer(mut s: Studio, data: str) {
             let name = commands("palette", data, true)
             if name.is_empty() { s.note("No matching command"); return }
             s.action(name, 0, 0)
+        }
+        "theme" => {
+            let needle = std.text.ascii_lower_str(data)
+            let names = s.theme_names()
+            let first = names.len()
+            for i in 0..names.len() {
+                let name = std.text.ascii_lower_str(names[i])
+                if name == needle { first = i; break }
+                if first == names.len() && name.contains(needle) { first = i }
+            }
+            if first == names.len() { s.note("No matching theme"); return }
+            s.action("choose-theme", first, 0)
         }
         "example" => s.fx.send("read", "sample", "example")
         "import" => {
@@ -187,8 +218,13 @@ fn Studio.action(mut s: Studio, action: str, n: u64, pos: u32) {
             s.fx.show("console", s.panel)
             if s.panel { s.log("Output", s.jobs.output.clone()) }
         }
-        "theme" | "zoom-in" | "zoom-out" | "zoom-reset" => {
-            if action == "theme" { s.theme = if s.theme == "dracula" { "midnight" } else { "dracula" } }
+        "extensions" => s.fx.send("extensions", "", "")
+        "theme" => { s.ask("theme", "Colour theme", ""); s.filter("") }
+        "choose-theme" => {
+            let names = s.theme_names()
+            if n < names.len() { s.fx.send("theme", names[n], "${s.size}") }
+        }
+        "zoom-in" | "zoom-out" | "zoom-reset" => {
             if action == "zoom-in" && s.size < 30 { s.size += 1 }
             if action == "zoom-out" && s.size > 11 { s.size -= 1 }
             if action == "zoom-reset" { s.size = 16 }
@@ -218,7 +254,7 @@ fn Studio.action(mut s: Studio, action: str, n: u64, pos: u32) {
         }
         "complete" => { s.picks = completions(s.files, i, at); s.suggest() }
         "about" => s.log("Bloide", "Blood IDE  /  WebAssembly\nBuilt with Blood 0.0.26. Code and compiler run on this device.\nUse File > Download ZIP project to keep a backup.")
-        "help" => s.log("Shortcuts", "Ctrl P   Open file       Ctrl Shift P   Commands        Ctrl G   Go to line\nCtrl F   Find            Ctrl Space     Complete        Ctrl /   Comment\nF12      Definition      Shift F12      References      F2       Rename\nF5       Debug           Ctrl Enter     Run             Click a line number to toggle a breakpoint.")
+        "help" => s.log("Shortcuts", "Ctrl P   Open file       Ctrl Shift P   Commands        Ctrl G   Go to line\nCtrl F   Find            Ctrl Space     Complete        Ctrl /   Comment\nF12      Definition      Shift F12      References      F2       Rename\nF5       Debug           Ctrl Enter     Run             Click a line number to toggle a breakpoint.\nCtrl Shift X   Extensions")
         _ => s.edit(action)
     }
 }

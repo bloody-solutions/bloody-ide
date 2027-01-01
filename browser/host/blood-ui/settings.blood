@@ -19,7 +19,7 @@ priv fn option(mut v: web.View<()>, key: str, name: str, selected: str) {
     }
 }
 
-priv fn settings(mut wire: web.WireIn) -> str {
+priv fn settings(mut wire: web.WireIn, packs: Extensions) -> str {
     let colour = read(mut wire)
     let font = read(mut wire)
     let indent = read(mut wire)
@@ -32,6 +32,7 @@ priv fn settings(mut wire: web.WireIn) -> str {
                     option(mut v, "blood dracula", "Blood Dracula", colour)
                     option(mut v, "blood", "Blood", colour)
                     option(mut v, "light", "Light", colour)
+                    for item in packs.themes { option(mut v, item.name, item.name, colour) }
                 }
             }
             v.label { v =>
@@ -84,6 +85,7 @@ priv fn help(mut v: web.View<()>) {
         key(mut v, "Zoom in / out", "Ctrl + wheel down / up")
         key(mut v, "Find and replace", "Ctrl F")
         key(mut v, "Search files", "Ctrl Shift F")
+        key(mut v, "Extensions", "Ctrl Shift X")
         key(mut v, "Comment line", "Ctrl /")
         key(mut v, "Format document", "Shift Alt F")
         key(mut v, "Format selection", "Ctrl Alt F")

@@ -32,7 +32,7 @@ function post(request) {
   worker.postMessage(request);
 }
 
-let wasm, state;
+let wasm, state, packs, currentTheme;
 const input = { ptr: 0, cap: 0 }, output = { ptr: 0, cap: 0 };
 function reserve(buf, size) {
   if (buf.cap >= size) return;
@@ -101,9 +101,14 @@ function effect(kind, target, value, event) {
     case 'expose': byId(target).querySelector(value)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); break;
     case 'height': byId(target).style.height = value + 'px'; break;
     case 'theme':
-      document.documentElement.dataset.theme = target;
       document.documentElement.style.setProperty('--size', value + 'px');
+      if (currentTheme !== target) {
+        currentTheme = target;
+        packs?.choose(target);
+      }
       break;
+    case 'extensions': packs.open(); break;
+    case 'packs': packs.apply(JSON.parse(value)); break;
     case 'read': send(value, byId(target).textContent); break;
     case 'store':
       try { localStorage.setItem(target, value); }
@@ -143,7 +148,14 @@ function effect(kind, target, value, event) {
 
 const modifiers = e => (e.ctrlKey || e.metaKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0);
 function listen() {
-  const viewport = byId('viewport'), entry = byId('entry');
+  const viewport = byId('viewport'), entry = byId('entry'), modal = byId('modal');
+  packs = extensionHost(modal, raw => send('packs', raw), reply => {
+    if (reply.colour) {
+      currentTheme = reply.colour;
+      document.documentElement.dataset.theme = reply.base === 'blood dracula' ? 'dracula' : reply.base;
+    }
+  }, () => entry.focus({ preventScroll: true }));
+  packs.start(currentTheme);
   const update = () => {
     if (!viewport.hidden) send('viewport', '', Math.max(0, viewport.scrollTop), viewport.clientHeight);
   };
@@ -153,13 +165,14 @@ function listen() {
     if ((e.ctrlKey || e.metaKey) && e.deltaY) send('wheel', '', Number(e.deltaY > 0), 0, modifiers(e), e);
   }, { passive: false });
   document.addEventListener('click', e => {
+    if (modal.contains(e.target)) return;
     const item = e.target.closest('[data-act]');
     if (item) send('act', item.dataset.act, Number(item.dataset.n) || 0, Number(item.dataset.y) || 0, modifiers(e), e);
     else if (!e.target.closest('code[data-row], #menu, #dialog, #popup') &&
              ['menu', 'dialog', 'popup'].some(id => !byId(id).hidden)) send('act', 'cancel');
   });
   document.addEventListener('keydown', e => {
-    if (!e.isComposing && e.keyCode !== 229)
+    if (!modal.open && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229)
       send('key', e.key, 0, 0, modifiers(e) | (e.target === entry ? 8 : 0), e);
   });
   for (const name of ['copy', 'cut']) entry.addEventListener(name, e => send(name, '', 0, 0, 0, e));

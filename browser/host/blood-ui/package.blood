@@ -4,5 +4,5 @@ Package {
     entry: "chrome.render"
     caps: []
     ffi: Ffi { symbols: ["render"] }
-    deps: [Dep { name: "web" }]
+    deps: [Dep { name: "web" }, Dep { name: "syntax" }]
 }

@@ -1,0 +1,120 @@
+namespace chrome
+
+fn pack_hex(value: u32) -> str {
+    let digits = "0123456789abcdef"
+    let hex = "#"
+    for i in 0..6u32 {
+        let n = ((value >> (20-i*4)) & 15).to_u64()
+        hex.push(digits[n..n+1])
+    }
+    hex
+}
+
+// Generate SVG from decoded pixels only. Labels, file paths and arbitrary
+// manifest text never reach trusted markup, stylesheets or URLs.
+fn pack_svg(spec: IconSpec) -> str {
+    let pixels = icon_pixels(spec) ?? return ""
+    let svg = std.bytes.Bytes.new()
+    svg.push_str("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges' aria-hidden='true'>")
+    for y in 0..16u64 {
+        let x = 0u64
+        while x < 16 {
+            let start = x
+            let i = (y*16+x)*4
+            x += 1
+            if pixels[i+3] == 0 { continue }
+            while x < 16 {
+                let j = (y*16+x)*4
+                if pixels[j+3] == 0 || pixels[i] != pixels[j] || pixels[i+1] != pixels[j+1] || pixels[i+2] != pixels[j+2] { break }
+                x += 1
+            }
+            let rgb = pixels[i].to_u32()*65536 + pixels[i+1].to_u32()*256 + pixels[i+2].to_u32()
+            svg.push_str("<rect x='$start' y='$y' width='${x-start}' height='1' fill='${pack_hex(rgb)}'/>")
+        }
+    }
+    svg.push_str("</svg>")
+    std.text.from_utf8_slice(svg.view_of()) ?? ""
+}
+
+priv fn pack_palette(p: Palette) -> str {
+    let base = theme_name(p.id)
+    let css = std.bytes.Bytes.new()
+    css.push_str("body[data-colour]{")
+    css.push_str("--bg:${pack_hex(p.paper)};--black:var(--bg);--head:${pack_hex(p.head)};--rail:${pack_hex(p.rail)};")
+    css.push_str("--side:${pack_hex(p.side)};--pane:${pack_hex(p.panel)};--surface:var(--pane);--line:${pack_hex(p.line)};")
+    css.push_str("--rule:${pack_hex(p.rule)};--border:var(--line);--hover:${pack_hex(p.hover)};--text:${pack_hex(p.text)};")
+    css.push_str("--sub:${pack_hex(p.sub)};--dim:${pack_hex(p.dim)};--muted:${pack_hex(p.muted)};--accent:${pack_hex(p.accent)};")
+    css.push_str("--primary:${pack_hex(p.primary)};--ink-red:var(--primary);--redwash:${pack_hex(p.tint)};--tint:var(--redwash);")
+    css.push_str("--active:${pack_hex(p.active)};--selected:${pack_hex(p.selected)};--bone:${pack_hex(p.heading)};--cream:var(--bone);")
+    css.push_str("--brass:${pack_hex(p.brass)};--gold:var(--brass);")
+    let tokens = [syntax.Tone.Plain,syntax.Tone.Keyword,syntax.Tone.Type,syntax.Tone.Function,
+        syntax.Tone.StringLit,syntax.Tone.Number,syntax.Tone.Comment,syntax.Tone.Property,
+        syntax.Tone.Parameter,syntax.Tone.Constant,syntax.Tone.Operator,syntax.Tone.Punctuation,
+        syntax.Tone.Operator,syntax.Tone.Type,syntax.Tone.Variable,syntax.Tone.Property]
+    for i in 0..16u64 {
+        let t = tokens[i]
+        css.push_str("--t$i:${pack_hex(p.ink(t,tone(t,base)))};")
+    }
+    css.push_str("}")
+    std.text.from_utf8_slice(css.view_of()) ?? ""
+}
+
+// Context splits icons that use the same Lucide vector on the web.
+priv fn pack_selector(name: str) -> str {
+    let key = pack_glyph_key(name)
+    let glyph = ":is([data-glyph='$name'],[data-glyph='$key'])"
+    if name.ends_with("-hot") {
+        let plain = pack_glyph_key(name[0..name.len()-4].clone())
+        return "body button:hover [data-glyph='$plain']"
+    }
+    match name {
+        "folder" => "body :where(.folder) :is([data-glyph='Folder'],[data-glyph='FolderOpen'])"
+        "folder-open" => "body .folder $glyph"
+        "tests" => "body :is([data-dir='tests'],[data-pack-dir='tests']) :is([data-glyph='Folder'],[data-glyph='FolderOpen'])"
+        "tests-open" => "body .folder:is([data-dir='tests'],[data-pack-dir='tests']) $glyph"
+        "open" => "body [data-act='open'] $glyph"
+        "readme" => "body [data-pack-file$='.md' i]"
+        "book" => "body $glyph:where(:not([data-pack-file]))"
+        "tab-book" | "tab-package" => "body .tab $glyph"
+        "tab-book-active" | "tab-package-active" | "close-active" => "body .tab:is(.active,.current) $glyph"
+        "files-muted" => "body button:not(.selected):not(.current) $glyph"
+        "files-muted-hot" => "body button:not(.selected):not(.current):hover [data-glyph='Files']"
+        "braces-active" => "body button:is(.selected,.current) [data-glyph='Braces']"
+        "back-off" | "forward-off" => "body button:disabled $glyph"
+        "new-welcome" | "search-welcome" | "open-welcome" => "body #empty $glyph"
+        "quick" => "body header $glyph"
+        "shield" => "body :is([data-glyph='ShieldCheck'],[data-glyph='CircleAlert'])"
+        "panel" => "body :is([data-glyph='PanelLeftClose'],[data-glyph='PanelLeftOpen'],[data-glyph='PanelLeft'])"
+        "panel-open" => "body button $glyph"
+        _ => "body $glyph"
+    }
+}
+
+fn pack_styles(packs: Extensions, id: u32) -> str {
+    let css = std.bytes.Bytes.new()
+    if id >= 3 { css.push_str(pack_palette(packs.themes[id.to_u64()-3].colours)) }
+    // Emit suffix rules shortest first so compound suffixes win, regardless
+    // of installation order. Only validated ASCII keys can enter selectors.
+    let order: Vec<str> = []
+    for item in packs.icons {
+        if !item.name.starts_with("ext:") { order.push(item.name.clone()) }
+    }
+    for n in 5..65u64 {
+        for item in packs.icons {
+            if item.name.len() == n && item.name.starts_with("ext:") { order.push(item.name.clone()) }
+        }
+    }
+    for name in order {
+        let selector = if name.starts_with("ext:") {
+            "body[data-colour] [data-pack-file$='.${name[4..]}' i]"
+        } else { pack_selector(name) }
+        let blob = std.bytes.Bytes.new()
+        for spec in packs.icons {
+            if spec.name == name { blob.push_str(pack_svg(spec)); break }
+        }
+        let data = std.enc.base64_str(blob.view_of(),.Standard)
+        css.push_str("$selector{mask:none!important;background:transparent url(data:image/svg+xml;base64,$data) center/contain no-repeat!important;image-rendering:pixelated}")
+        css.push_str("$selector>*{visibility:hidden!important}")
+    }
+    std.text.from_utf8_slice(css.view_of()) ?? ""
+}

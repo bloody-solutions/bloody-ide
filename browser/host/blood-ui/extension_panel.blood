@@ -1,0 +1,198 @@
+namespace chrome
+
+// Both web hosts render this panel. Keep its controls independent of the
+// Classic shell's generated icon catalogue.
+priv fn pack_glyph(mut v: web.View<()>, key: str, size: u32) {
+    let d = match key {
+        "Box" => "M12 2 3 7v10l9 5 9-5V7L12 2ZM3 7l9 5 9-5M12 12v10"
+        "Braces" => "M8 3H7q-2 0-2 2v4q0 3-3 3 3 0 3 3v4q0 2 2 2h1M16 3h1q2 0 2 2v4q0 3 3 3-3 0-3 3v4q0 2-2 2h-1"
+        "FileText" => "M5 2h9l5 5v15H5ZM14 2v6h5M9 12h6M9 16h6"
+        "HardDrive" => "M2 13l4-9h12l4 9v7H2ZM2 13h20M6 16.5h.1M10 16.5h.1"
+        "TriangleAlert" => "M12 3 2 21h20ZM12 10v4M12 17.5v.1"
+        _ => "M6 6l12 12M18 6 6 18"
+    }
+    v.el("svg", decorative: true) { v =>
+        v.attr("data-glyph", key)
+        v.attr("viewBox", "0 0 24 24")
+        v.attr("width", "$size")
+        v.attr("height", "$size")
+        v.attr("fill", "none")
+        v.attr("stroke", "currentColor")
+        v.attr("stroke-width", "1.7")
+        v.attr("stroke-linecap", "round")
+        v.attr("stroke-linejoin", "round")
+        v.el("path") { v => v.attr("d", d) }
+    }
+}
+
+// The gallery previews the same validated palette and icon data the editor
+// uses. Pack labels and filenames are always escaped by the Blood HTML writer.
+priv fn extension_button(mut v: web.View<()>, action: str, text: str, value: str = "") {
+    v.el("button", class: "pack-action") { v =>
+        v.attr("type", "button")
+        v.attr("data-pack", action)
+        if !value.is_empty() { v.attr("data-value", value) }
+        v.text(text)
+    }
+}
+
+priv fn extension_row(mut v: web.View<()>, packs: Extensions, item: PackRecord, index: u64, selected: bool, bundled: bool) {
+    let status = if bundled { "Bundled" } else { item.status.clone() }
+    v.el("button", class: "pack-row", title: item.name) { v =>
+        v.attr("type", "button")
+        v.attr("data-pack", "select")
+        v.attr("data-value", "$index")
+        v.attr("data-status", status)
+        v.attr("aria-controls", "pack-details")
+        v.aria(.Pressed(selected))
+        if !selected { v.attr("tabindex", "-1") }
+        if !item.themes.is_empty() {
+            let slot = packs.theme_id(item.themes[0])
+            if slot >= 3 && slot.to_u64()-3 < packs.themes.len() {
+                let pal = packs.themes[slot.to_u64()-3].colours
+                v.el("span", class: "pack-mark", decorative: true) { v =>
+                    v.attr("style", "background:linear-gradient(90deg,${pack_hex(pal.accent)},${pack_hex(pal.primary)})")
+                }
+            }
+        } else {
+            let key = if !item.icons.is_empty() { "Box" } else if !item.languages.is_empty() { "Braces" } else { "FileText" }
+            pack_glyph(mut v, key, 18u32)
+        }
+        v.span(class: "pack-identity") { v =>
+            v.span { v => v.text(item.name) }
+            v.el("small") { v => v.text(status) }
+        }
+    }
+}
+
+priv fn extension_list(mut v: web.View<()>, state: PackState) {
+    let installed = state.packs.records.len()
+    let count = installed + state.samples.records.len()
+    v.div(class: "pack-list", role: "group", label: "Extension packs") { v =>
+        v.div(class: "pack-caption") { v =>
+            v.text("Packs")
+            if count > 0 { v.span { v => v.text("${state.selected+1} / $count") } }
+        }
+        v.div(class: "pack-rows") { v =>
+            for i in 0..installed {
+                extension_row(mut v, state.packs, state.packs.records[i], i, state.selected == i, false)
+            }
+            for i in 0..state.samples.records.len() {
+                extension_row(mut v, state.samples, state.samples.records[i], i+installed, state.selected == i+installed, true)
+            }
+        }
+    }
+}
+
+priv fn extension_theme(mut v: web.View<()>, packs: Extensions, name: str, colour: str, bundled: bool) {
+    let slot = packs.theme_id(name)
+    if slot < 3 || slot.to_u64()-3 >= packs.themes.len() { return }
+    let pal = packs.themes[slot.to_u64()-3].colours
+    let swatches = [pal.side, pal.primary, pal.accent, pal.ink(.Type,pal.brass), pal.ink(.StringLit,pal.text)]
+    v.div(class: "pack-theme") { v =>
+        v.el("span", class: "pack-swatches", decorative: true) { v =>
+            for n in swatches {
+                v.el("span") { v => v.attr("style", "background:${pack_hex(n)}") }
+            }
+        }
+        v.span { v => v.text(name) }
+        if !bundled {
+            if name == colour { v.el("strong") { v => v.text("Active") } }
+            else { extension_button(mut v, "theme", "Use theme", name) }
+        }
+    }
+}
+
+priv fn extension_icons(mut v: web.View<()>, packs: Extensions, item: PackRecord) {
+    v.el("h4") { v => v.text("Icons") }
+    for key in item.icons {
+        v.div(class: "pack-icon") { v =>
+            for spec in packs.icons {
+                if spec.name == key {
+                    v.html(web.Html.trusted(pack_svg(spec)))
+                    break
+                }
+            }
+            if key.starts_with("ext:") {
+                v.el("code") { v => v.text(".${key[4..]}") }
+                v.el("small") { v => v.text("File icon") }
+            } else {
+                v.el("code") { v => v.text(key) }
+            }
+        }
+    }
+}
+
+priv fn extension_details(mut v: web.View<()>, packs: Extensions, item: PackRecord, colour: str, bundled: bool) {
+    v.div(class: "pack-intro") { v =>
+        v.div(class: "pack-identity") { v =>
+            v.el("h3", title: item.name) { v => v.text(item.name) }
+            v.el("small", title: item.file) { v => v.text(item.file) }
+        }
+        if bundled { extension_button(mut v, "install", "Install") }
+        else if item.status != "Invalid" {
+            extension_button(mut v, "toggle", if item.status == "Disabled" { "Enable" } else { "Disable" })
+        }
+    }
+    v.div(class: "pack-contributions") { v =>
+        if !item.detail.is_empty() { v.p { v => v.text(item.detail) } }
+        if !item.themes.is_empty() {
+            v.el("h4") { v => v.text("Themes") }
+            for name in item.themes { extension_theme(mut v,packs,name,colour,bundled) }
+        }
+        if !item.languages.is_empty() {
+            v.el("h4") { v => v.text("Language highlighting") }
+            for language in item.languages {
+                v.div(class: "pack-language") { v => v.el("code") { v => v.text(language) } }
+            }
+        }
+        if !item.icons.is_empty() { extension_icons(mut v,packs,item) }
+        if bundled {
+            v.el("small", class: "pack-hint") { v => v.text("Install this bundled pack for all your Bloide projects in this browser.") }
+        }
+    }
+    if !bundled {
+        v.div(class: "pack-controls") { v =>
+            extension_button(mut v,"export","Export JSON")
+            extension_button(mut v,"remove","Remove")
+        }
+    }
+}
+
+fn extension_panel(state: PackState) -> str {
+    let installed = state.packs.records.len()
+    let available = state.samples.records.len()
+    let at = state.selected
+    web.render_html { v =>
+        v.div(class: "pack-header") { v =>
+            v.el("h2", id: "pack-title") { v => v.text("Extensions") }
+            v.el("small") { v => v.text("$installed installed  ·  $available available") }
+            extension_button(mut v,"reload","Reload")
+            v.el("button", label: "Close extensions", title: "Close extensions (Esc)") { v =>
+                v.attr("type","button")
+                v.attr("data-pack","close")
+                pack_glyph(mut v,"X",17u32)
+            }
+        }
+        v.div(class: "pack-content") { v =>
+            extension_list(mut v,state)
+            v.div(id: "pack-details") { v =>
+                if at < installed { extension_details(mut v,state.packs,state.packs.records[at],state.colour,false) }
+                else if at < installed + available {
+                    extension_details(mut v,state.samples,state.samples.records[at-installed],state.colour,true)
+                } else {
+                    v.el("h3") { v => v.text("No extensions installed") }
+                    v.p { v => v.text("Import a Bloide JSON pack to add themes, icons or language highlighting.") }
+                }
+                if !state.notice.is_empty() {
+                    v.div(class: "pack-notice", role: "status") { v => v.text(state.notice) }
+                }
+            }
+        }
+        v.div(class: "pack-footer") { v =>
+            pack_glyph(mut v,if state.persistent { "HardDrive" } else { "TriangleAlert" },17u32)
+            v.span { v => v.text(if state.persistent { "Stored in this browser" } else { "This session only" }) }
+            extension_button(mut v,"import","Import JSON")
+        }
+    }
+}

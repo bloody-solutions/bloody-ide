@@ -89,3 +89,24 @@ test "editor resolves the file extension before starting a lexer" {
     b.path = "LICENSE"
     assert b.lexer() == syntax.start("")
 }
+
+test "extension syntax survives jumping into and out of a long comment" {
+    let s = Studio {}
+    let text = "/*\n"
+    for _ in 0..300u32 { text.push("weave\n") }
+    text.push("*/\nweave\n")
+    s.add("sample.weave",text)
+    defer editor.destroy(s.files[0].handle)
+    let lang = LanguageSpec { name: "Weave", extensions: ["weave"], base: "generic", keywords: ["weave"] }
+    let lexer = pack_resume(mut s.pack_starts,s.files[0],lang,299)
+    assert s.pack_starts.len() == 2
+    let spans: Vec<syntax.Span> = []
+    lang.lex(mut lexer,"weave",mut spans)
+    assert spans[0].tone is .Comment
+    lexer = pack_resume(mut s.pack_starts,s.files[0],lang,302)
+    lang.lex(mut lexer,"weave",mut spans)
+    assert spans[0].tone is .Keyword
+    lexer = pack_resume(mut s.pack_starts,s.files[0],lang,128)
+    lang.lex(mut lexer,"weave",mut spans)
+    assert spans[0].tone is .Comment
+}

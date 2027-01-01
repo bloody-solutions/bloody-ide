@@ -34,6 +34,7 @@ fn Studio.key(mut s: Studio, key: str, flags: u32) {
             "o" | "O" => "open"
             "n" | "N" => "new"
             "p" | "P" => if shift { "palette" } else { "files" }
+            "x" | "X" => if shift { "extensions" } else { "" }
             "w" | "W" => "close-current"
             "f" | "F" | "h" | "H" => "find"
             "g" | "G" => "goto"

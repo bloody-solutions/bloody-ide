@@ -15,24 +15,30 @@ priv fn suffix(path: str, ext: str) -> bool {
     true
 }
 
-priv fn drop_icon(mut v: web.View<()>) {
-    v.html(web.Html.trusted("<svg viewBox=\"0 0 16 19\" class=\"drop\" width=\"13\" height=\"16\" aria-hidden=\"true\"><path fill=\"currentColor\" d=\"M8 0C6.5 3.2 1.5 8 1.5 11.6a6.5 6.5 0 0013 0C14.5 8 9.5 3.2 8 0Z\"/><path d=\"M4.2 11.4a3.7 3.7 0 002.7 3.7\" fill=\"none\" stroke=\"#ffd0d8\" stroke-linecap=\"round\" stroke-width=\"1.25\"/></svg>"))
+priv fn drop_icon(mut v: web.View<()>, path: str = "") {
+    v.el("svg", class: "drop", decorative: true) { v =>
+        v.attr("viewBox", "0 0 16 19")
+        v.attr("width", "13")
+        v.attr("height", "16")
+        if !path.is_empty() { v.attr("data-pack-file", path) }
+        v.html(web.Html.trusted("<path fill=\"currentColor\" d=\"M8 0C6.5 3.2 1.5 8 1.5 11.6a6.5 6.5 0 0013 0C14.5 8 9.5 3.2 8 0Z\"/><path d=\"M4.2 11.4a3.7 3.7 0 002.7 3.7\" fill=\"none\" stroke=\"#ffd0d8\" stroke-linecap=\"round\" stroke-width=\"1.25\"/>"))
+    }
 }
 
 priv fn file_icon(mut v: web.View<()>, path: str) {
     let filename = base(path)
     if web.eq_ci(filename, "package.blood") || web.eq_ci(filename, "workspace.blood") {
-        icon(mut v, "Package", 16u32, "pkg")
+        icon(mut v, "Package", 16u32, "pkg", path)
     } else if suffix(filename, ".blood") {
-        drop_icon(mut v)
+        drop_icon(mut v, path)
     } else if suffix(filename, ".html") || suffix(filename, ".htm") {
-        icon(mut v, "Code", 16u32, "web-html")
+        icon(mut v, "Code", 16u32, "web-html", path)
     } else if suffix(filename, ".css") {
-        icon(mut v, "Hash", 16u32, "web-css")
+        icon(mut v, "Hash", 16u32, "web-css", path)
     } else if suffix(filename, ".md") {
-        icon(mut v, "BookOpen", 16u32, "markdown")
+        icon(mut v, "BookOpen", 16u32, "markdown", path)
     } else {
-        icon(mut v, "FileText")
+        icon(mut v, "FileText", 16u32, "", path)
     }
 }
 
