@@ -1,0 +1,38 @@
+namespace wasm_build
+
+priv const BLOOD_REV: str = "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+priv const BLOOD_SHA: str = "36fb208d58bd6f8c749ca3d540fd16a3fa39a9d50f78456350c7fe72bf13f6ac"
+priv const WEB_SHA: str = "024eb61a8b911d560a6085c679893fa4424a59e69c721aa74f4e01720de5b498"
+
+priv fn verify(root: str, path: str, digest: str)
+    needs { std.sys.Process } fails { Failed, std.sys.IoError } {
+    let line = execute(root, "shasum", ["-a", "256", path.clone()], true)?
+    if !line.starts_with("$digest  ") { fail Failed { message: "Checksum mismatch for $path" } }
+}
+
+priv fn zip_package(root: str, stage: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Failed, std.sys.IoError } {
+    if std.sys.Env.var_non_empty("BLOOD_SOURCE") is .Some(source) {
+        run(root, "cp", ["-R", "--", "$source/pkg/zip", stage.clone()])?
+        return
+    }
+    let archive = ".build/blood-${BLOOD_REV}.tar.gz"
+    if !std.sys.Fs.exists("$root/$archive")? {
+        let url = "https://codeload.github.com/anomalyco/blood/tar.gz/$BLOOD_REV"
+        let part = "${archive}.wasm.part"
+        run(root, "curl", ["-fsSL", "--retry", "3", url.clone(), "-o", part.clone()])?
+        verify(root, part, BLOOD_SHA)?
+        std.sys.Fs.rename("$root/$part", "$root/$archive")?
+    } else {
+        verify(root, archive, BLOOD_SHA)?
+    }
+    run(root, "tar", ["-xzf", archive.clone(), "-C", stage.clone(),
+        "--strip-components=2", "blood-$BLOOD_REV/pkg/zip"])?
+}
+
+priv fn web_packages(root: str, stage: str)
+    needs { std.sys.Process } fails { Failed, std.sys.IoError } {
+    let web = "browser/host/blood-web/workspace.zip"
+    verify(root, web, WEB_SHA)?
+    run(root, "unzip", ["-q", web.clone(), "pkg/web/*", "pkg/motion/*", "pkg/verify/*", "-d", stage.clone()])?
+}

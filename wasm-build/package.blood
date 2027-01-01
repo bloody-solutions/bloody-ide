@@ -1,0 +1,7 @@
+Package {
+    name: "wasm_build"
+    entry: "wasm_build.main"
+    toolchain: "0.0.26"
+    src: "."
+    caps: [.Env, .Fs, .Process, .Stdio]
+}

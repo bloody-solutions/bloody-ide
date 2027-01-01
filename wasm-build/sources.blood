@@ -1,0 +1,63 @@
+namespace wasm_build
+
+priv fn copy_file(path: str, dest: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    std.sys.Fs.write_atomic(dest, bytes.view_of())?
+}
+
+priv fn read_source(path: str) -> str needs { std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    std.text.from_utf8(bytes) ?? fail Failed { message: "Expected UTF-8 in $path" }
+}
+
+// Only standalone lexer and formatter modules export their own Wasm API.
+priv fn embedded(source: str) -> str {
+    let out = ""
+    for line in source.lines() {
+        if line.starts_with("@export(") { continue }
+        out.push(line)
+        out.push("\n")
+    }
+    move out
+}
+
+priv fn sources(dir: str, dest: str, strip_exports: bool)
+    needs { std.sys.Fs } fails { Failed, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dest)?
+    for file in std.sys.Fs.list(dir)? {
+        if !file.name.ends_with(".blood") { continue }
+        let target = std.path.join(dest, file.name)
+        if std.sys.Fs.exists(target)? { fail Failed { message: "Duplicate source: $target" } }
+        let path = std.path.join(dir, file.name)
+        if strip_exports {
+            let code = embedded(read_source(path)?)
+            std.sys.Fs.write_atomic(target, code)?
+        } else { copy_file(path, target)? }
+    }
+}
+
+priv fn prepare(root: str, stage: str)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Failed, std.sys.IoError } {
+    if std.sys.Fs.exists(stage)? {
+        if std.sys.Fs.lstat(stage)?.kind != .Dir { fail Failed { message: "Expected directory: $stage" } }
+        std.sys.Fs.remove_tree(stage)?
+    }
+    let src = "$stage/app/src"
+    std.sys.Fs.make_dir_all(src)?
+    run(root, "make", ["-f", "editor/Makefile", "wasm"])?
+    zip_package(root, stage)?
+    web_packages(root, stage)?
+    copy_file("$root/wasm/workspace.blood", "$stage/workspace.blood")?
+    copy_file("$root/wasm/package.blood", "$stage/app/package.blood")?
+    copy_file("$root/desktop/src/buffer.blood", "$src/buffer.blood")?
+    sources("$root/extensions", src, false)?
+    sources("$root/wasm/src", src, false)?
+    stage_extensions(root, src)?
+    run(root, "cp", ["-R", "browser/syntax", stage.clone()])?
+    sources("$root/browser/host/blood-format", "$stage/formatter", true)?
+    sources("$root/browser/engine", "$stage/engine", true)?
+}
+
+test "only remove standalone export annotations" {
+    assert embedded("namespace example\n@export(\"foo\")\npub fn foo() {}\n") == "namespace example\npub fn foo() {}\n"
+}
