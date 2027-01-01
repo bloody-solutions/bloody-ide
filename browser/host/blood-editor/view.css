@@ -1,0 +1,79 @@
+.cm-editor {
+  display:flex;
+  flex-direction:column;
+  position:relative;
+  text-align:left;
+  min-height:0;
+}
+.cm-scroller {
+  display:flex;
+  flex:1;
+  min-height:0;
+  align-items:flex-start;
+  overflow:auto;
+  position:relative;
+  overflow-anchor:none;
+  font:14px/1.62 var(--code);
+  font-variant-ligatures:none;
+  cursor:text;
+}
+.cm-content {
+  flex:1 0 auto;
+  outline:none;
+  white-space:pre;
+  min-width:1px;
+  min-height:100%;
+  position:relative;
+  box-sizing:border-box;
+  overflow-wrap:normal;
+}
+.cm-content.bw-wrap {
+  flex:1 1 0;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+}
+.cm-line {
+  min-height:1lh;
+  box-sizing:border-box;
+  unicode-bidi:plaintext;
+}
+.cm-gutters {
+  display:flex;
+  flex:none;
+  position:sticky;
+  left:0;
+  z-index:2;
+  min-height:100%;
+  align-items:stretch;
+  white-space:nowrap;
+  user-select:none;
+  -webkit-user-select:none;
+  cursor:default;
+  text-align:right;
+  font-variant-numeric:tabular-nums;
+}
+.cm-gutterElement {
+  box-sizing:border-box;
+  height:var(--row-height);
+  line-height:var(--row-height);
+}
+.cm-lintGutter .cm-gutterElement {display:flex;align-items:center;justify-content:center}
+.cm-lint-marker-error {width:13px;height:13px;cursor:help}
+.cm-foldPlaceholder {cursor:pointer;padding:0 4px;margin:0 2px}
+#editor .cm-content::selection,#editor .cm-content ::selection {background-color:var(--selected)}
+.cm-tooltip {position:absolute;z-index:40;max-width:95vw}
+.cm-tooltip-autocomplete ul {list-style:none;padding:0;margin:0;overflow:auto;position:relative}
+.cm-tooltip-autocomplete li {cursor:pointer;white-space:nowrap;overflow:hidden}
+.cm-tooltip-autocomplete li .cm-completionIcon {font:13px var(--code);text-align:center}
+.cm-tooltip-autocomplete .cm-completionInfo {position:absolute;max-height:45vh;overflow:auto}
+.cm-tooltip-lint {max-height:38vh;overflow:auto}
+.cm-lintRange-error {background-repeat:repeat-x;background-position:bottom}
+.cm-gutter {flex:none}
+.cm-lineNumbers {cursor:pointer}
+.cm-line .extra-caret {box-shadow:inset 2px 0 var(--accent)}
+.cm-panels {flex:none;z-index:2;max-height:48%;overflow:auto}
+.cm-panels .cm-panel {display:flex;flex-wrap:wrap;gap:4px;padding:4px}
+.cm-panels [aria-pressed=true] {color:var(--accent)}
+#modal.source .cm-content {padding-block:10px 24px}
+#modal.source .cm-lineNumbers {padding-inline:7px}
+#editor .cm-content:focus-visible {outline:none}
