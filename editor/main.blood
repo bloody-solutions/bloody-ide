@@ -1,0 +1,80 @@
+namespace ide_editor
+
+priv const REPOSITORY: str = "https://github.com/bloody-solutions/bloody-editor.git"
+priv struct Invalid { priv message: str }
+
+priv fn pinned(value: str) -> bool {
+    if value.len() != 40 { return false }
+    for c in value.chars() {
+        if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+priv fn git(dir: str, args: Vec<str>) -> str
+    needs { std.sys.Process } fails { Invalid, std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = dir.clone()
+    cmd.args = args.clone()
+    cmd.stderr = .Inherit
+    let result = std.sys.Process.run_status(cmd)?
+    if result.status != (std.sys.Exit.Code { code: 0 }) {
+        fail Invalid { message: "Failed to run git ${args[0]} for Bloody Editor." }
+    }
+    result.stdout.clone()
+}
+
+priv fn checkout(dir: str, sha: str)
+    needs { std.sys.Fs, std.sys.Process } fails { Invalid, std.sys.IoError } {
+    if !std.sys.Fs.exists("$dir/.git")? {
+        std.sys.Fs.make_dir_all(dir)?
+        let _ = git(dir, ["init", "-q"])?
+    }
+    let head = std.text.from_utf8(std.sys.Fs.read("$dir/.git/HEAD")?) ?? ""
+    if head.trim() != sha {
+        let _ = git(dir, ["fetch", "--no-tags", "--depth=1", REPOSITORY, sha.clone()])?
+        let _ = git(dir, ["checkout", "--detach", sha.clone()])?
+    }
+    if git(dir, ["rev-parse", "HEAD"])?.trim() != sha {
+        fail Invalid { message: "Unexpected editor revision." }
+    }
+    let changed = git(dir, ["status", "--porcelain", "--untracked-files=all", "--", "core", "web", "build", "bindings", "Makefile", "workspace.blood"])?
+    if !changed.is_empty() { fail Invalid { message: "Unexpected changes in $dir. Check the cached files." } }
+}
+
+priv fn stage(target: str)
+    needs { std.sys.Fs, std.sys.Process } fails { Invalid, std.sys.IoError } {
+    let raw = std.text.from_utf8(std.sys.Fs.read("revision")?) ?? ""
+    let sha = raw.trim()
+    if !pinned(sha) { fail Invalid { message: "Expected a full commit in editor/revision." } }
+    let dir = "../.build/bloody-editor"
+    checkout(dir, sha)?
+    if target == "editor" { return }
+    let dest = "../.build/$target/editor"
+    std.sys.Fs.make_dir_all(dest)?
+    for file in std.sys.Fs.list("$dir/core")? {
+        if !file.name.ends_with(".blood") { continue }
+        let bytes = std.sys.Fs.read("$dir/core/${file.name}")?
+        std.sys.Fs.write_atomic("$dest/${file.name}", bytes.view_of())?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 1 || (args[0] != "editor" && args[0] != "desktop" && args[0] != "wasm") {
+        std.sys.Stdio.eprintln("Use editor, desktop or wasm.")
+        return 2
+    }
+    try {
+        stage(args[0])?
+        0
+    } catch {
+        Invalid { message } => { std.sys.Stdio.eprintln(message); 1 }
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("I/O error: $path ($kind)"); 1 }
+    }
+}
+
+test "accept a full pinned SHA and reject branches, options and extra lines" {
+    assert pinned("0123456789abcdef0123456789abcdef01234567")
+    for value in ["main", "--help", "deadbeef", "refs/heads/main", "a\nb"] { assert !pinned(value) }
+}
