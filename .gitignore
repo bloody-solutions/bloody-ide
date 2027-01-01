@@ -5,3 +5,13 @@
 node_modules/
 __pycache__/
 .venv/
+/wasm/studio.wasm.gz
+/browser/host/blood-editor/document.wasm
+/browser/host/blood-editor/document.js
+/browser/host/blood-editor/memory.js
+/browser/host/blood-editor/plans.js
+/browser/host/blood-editor/render.js
+/browser/host/blood-editor/state.js
+/browser/host/blood-editor/test-*.mjs
+/desktop-build/target/
+/wasm-build/target/
