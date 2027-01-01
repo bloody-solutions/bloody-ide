@@ -1,0 +1,243 @@
+namespace studio
+
+// In film space the centres of her eyes are 66 pixels apart. Retain the
+// last transform across a blink, as in browser/host/film.js.
+priv struct Pose {
+    x: f32 = 0.0
+    y: f32 = 0.0
+    a: f32 = 1.0
+    b: f32 = 0.0
+}
+
+struct Markings {
+    level: u64 = 0
+    pose: Pose = Pose {}
+    skin: std.bytes.Bytes = std.bytes.Bytes.new()
+    crown: std.bytes.Bytes = std.bytes.Bytes.new()
+    teeth: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+priv fn film_layer(dir: str, id: str, count: u64) -> std.bytes.Bytes needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(dir,"$id.rgba"), count) ?? return std.bytes.Bytes.new()
+    if bytes.len() == count { move bytes } else { std.bytes.Bytes.new() }
+}
+
+fn Markings.load(mut m: Markings, dir: str, rage: u64) needs { std.sys.Fs } {
+    m.level = std.num.min(5u64,(rage+1)/2)
+    m.skin = film_layer(dir,"blight-${m.level}",160*160*4)
+    if rage > 10 {
+        m.crown = film_layer(dir,"crown-$rage",260*180*4)
+        m.teeth = film_layer(dir,"teeth-$rage",19*80*40*4)
+    }
+}
+
+priv fn film_byte(n: f32) -> u8 { std.num.max(0.0f32,std.num.min(n+0.5,255.0)).to_u8() }
+
+priv fn iris(mut rgba: [u8], left: u64, level: f32) -> (f32,f32) {
+    let x = 0.0f32
+    let y = 0.0f32
+    let mass = 0.0f32
+    for j in 154u64..209 {
+        for i in left..left+61 {
+            let at = (j*392+i)*4
+            let red = rgba[at].to_f32() - std.num.max(rgba[at+1],rgba[at+2]).to_f32()
+            if red <= 30.0 { continue }
+            if red > 112.0 {
+                x += i.to_f32()*(red-112.0)
+                y += j.to_f32()*(red-112.0)
+                mass += red-112.0
+            }
+            let fire = (red-30.0)*level*0.21
+            rgba[at] = film_byte(rgba[at].to_f32()-fire*0.18)
+            rgba[at+1] = film_byte(rgba[at+1].to_f32()+fire*0.39)
+            rgba[at+2] = film_byte(rgba[at+2].to_f32()+fire*1.25)
+        }
+    }
+    if mass > 250.0 { (x/mass,y/mass) } else { (0.0,0.0) }
+}
+
+priv fn overlay(mut rgba: [u8], mask: [u8], w: u64, h: u64, ax: f32, ay: f32, pose: Pose, over: bool) {
+    if mask.len() != w*h*4 { return }
+    let factor = 1.0f32/(pose.a*pose.a+pose.b*pose.b)
+    let a = factor*pose.a
+    let b = factor*pose.b
+    let exposure = if over { rgba[(180*392+198)*4+3].to_f32()/255.0 } else { 1.0f32 }
+    let rx = (std.f32.abs(pose.a)*w.to_f32() + std.f32.abs(pose.b)*h.to_f32())*0.5 + 2.0
+    let ry = (std.f32.abs(pose.a)*h.to_f32() + std.f32.abs(pose.b)*w.to_f32())*0.5 + 2.0
+    let cx = pose.x+pose.a*(0.5*w.to_f32()-ax)-pose.b*(0.5*h.to_f32()-ay)
+    let cy = pose.y+pose.b*(0.5*w.to_f32()-ax)+pose.a*(0.5*h.to_f32()-ay)
+    let left = std.num.max(0.0f32,cx-rx).to_u64()
+    let right = std.num.min(392.0f32,cx+rx).to_u64()
+    let top = std.num.max(0.0f32,cy-ry).to_u64()
+    let bottom = std.num.min(326.0f32,cy+ry).to_u64()
+    for j in top..bottom {
+        let y = j.to_f32()+0.5-pose.y
+        for i in left..right {
+            let x = i.to_f32()+0.5-pose.x
+            let u = a*x+b*y+ax
+            let v = a*y-b*x+ay
+            if u < 0.0 || v < 0.0 || u >= w.to_f32() || v >= h.to_f32() { continue }
+            let at = (j*392+i)*4
+            let pix = (v.to_u64()*w+u.to_u64())*4
+            if mask[pix+3] == 0 { continue }
+            let alpha = mask[pix+3].to_f32()*exposure
+            let mix = alpha/255.0
+            if over {
+                let out = alpha + rgba[at+3].to_f32()*(1.0-mix)
+                if out <= 0.0 { continue }
+                rgba[at+3] = film_byte(out)
+                mix = alpha/out
+            }
+            for c in 0..3u64 {
+                rgba[at+c] = film_byte(rgba[at+c].to_f32()*(1.0-mix)+mask[pix+c].to_f32()*mix)
+            }
+        }
+    }
+}
+
+// Measure each canine below a dark lip. Without two reliable anchors
+// the teeth stay hidden on that frame.
+priv fn Pose.green(p: Pose, buf: [u8], x: f32, y: f32) -> f32 {
+    let u = p.a*x-p.b*y+p.x
+    let v = p.b*x+p.a*y+p.y
+    if u < 0.0 || u >= 391.0 || v < 0.0 || v >= 325.0 { return 0.0 }
+    let index = 4*(u.to_u64()+392*v.to_u64())+1
+    let dx = u-std.f32.floor(u)
+    let dy = v-std.f32.floor(v)
+    let upper = buf[index].to_f32()*(1.0-dx)+buf[index+4].to_f32()*dx
+    let lower = buf[index+1568].to_f32()*(1.0-dx)+buf[index+1572].to_f32()*dx
+    upper*(1.0-dy)+lower*dy
+}
+
+priv fn Pose.canine(p: Pose, buf: [u8], side: f32) -> (f32,f32,f32) {
+    let mass = 0.0f32
+    let cx = 0.0f32
+    let cy = 0.0f32
+    for i in 11u64..25 {
+        let x = i.to_f32()*side
+        for j in 65u64..78 {
+            let y = j.to_f32()
+            let edge = p.green(buf,x,y)+p.green(buf,x,y+1.0)-p.green(buf,x,y-2.0)-p.green(buf,x,y-3.0)
+            if edge <= 150.0 { continue }
+            let w = (edge-150.0)*(edge-150.0)
+            mass += w
+            cx += x*w
+            cy += y*w
+        }
+    }
+    if mass < 11000.0 { return (0.0,0.0,0.0) }
+    cx /= mass
+    cy /= mass
+    let length = 0.0f32
+    for j in 0..21u64 {
+        let light = 0.0f32
+        for i in 0..5u64 {
+            let green = p.green(buf,cx+i.to_f32()-2.0-j.to_f32()*side*0.09,cy+j.to_f32())
+            light += std.num.max(0.0f32,std.num.min(1.0f32,(green-60.0)/58.0))
+        }
+        length += std.num.min(1.0f32,light*0.51)
+        if j > 1 && light < 0.26 { break }
+    }
+    (cx,cy,length)
+}
+
+fn Markings.apply(mut m: Markings, mut rgba: [u8]) {
+    let l = iris(mut rgba,134,m.level.to_f32())
+    let r = iris(mut rgba,202,m.level.to_f32())
+    let a = (r.0-l.0)/66.0
+    let b = (r.1-l.1)/66.0
+    if l.0 != 0.0 && r.0 != 0.0 && a > 0.84 && a < 1.17 && std.f32.abs(b) < 0.24 {
+        m.pose = Pose { x: (l.0+r.0)*0.5, y: (l.1+r.1)*0.5, a, b }
+    }
+    if m.level > 2 {
+        let cold = (m.level-2).to_f32()*0.05
+        for i in 0..392u64*326 {
+            let at = i*4
+            if rgba[at+3] == 0 { continue }
+            let value = rgba[at+1].to_f32()*cold
+            rgba[at] = film_byte(rgba[at].to_f32()-value*0.6)
+            rgba[at+1] = film_byte(rgba[at+1].to_f32()-value)
+            rgba[at+2] = film_byte(rgba[at+2].to_f32()+value)
+        }
+    }
+    let p = m.pose
+    if p.x == 0.0 { return }
+    let mouth = Pose {}
+    let opening = 0u64
+    if m.teeth.len() != 0 {
+        let left = p.canine(rgba,-1.0)
+        let right = p.canine(rgba,1.0)
+        let dx = right.0-left.0
+        let dy = right.1-left.1
+        let size = std.num.min(left.2,right.2)
+        if size > 2.0 && dx >= 29.0 && dx <= 42.0 && std.f32.abs(dy) <= 5.0 {
+            let x = (left.0+right.0)*0.5
+            let y = (left.1+right.1)*0.5
+            mouth = Pose { x: p.x+p.a*x-p.b*y, y: p.y+p.b*x+p.a*y,
+                a: (p.a*dx-p.b*dy)/36.0, b: (p.b*dx+p.a*dy)/36.0 }
+            opening = std.num.max(3u64,std.num.min(21u64,(size+0.5).to_u64()))
+        }
+    }
+    overlay(mut rgba,m.skin.view_of(),160,160,80.0,80.0,p,false)
+    if opening != 0 {
+        let start = (opening-3)*12800
+        overlay(mut rgba,m.teeth.view_of()[start..start+12800],80,40,40.0,4.0,mouth,false)
+    }
+    overlay(mut rgba,m.crown.view_of(),260,180,130.0,150.0,p,true)
+}
+
+// Blur the matte at quarter resolution. Three box passes approximate the
+// stage 4/5 CSS shadow without a second full-size texture or GPU upload.
+fn film_shadow(mut rgba: [u8], mut scratch: [u8], level: u64) {
+    let count = 98u64*82
+    for j in 0..82u64 {
+        for i in 0..98u64 {
+            let at = (std.num.min(j*4+2,325u64)*392+i*4+2)*4
+            scratch[j*98+i] = rgba[at+3]
+        }
+    }
+    for pass in 0..3u64 {
+        let r = if level == 4 && pass < 2 { 1u64 } else { 2u64 }
+        let divisor = r*2+1
+        for j in 0..82u64 {
+            let sum = 0u64
+            let base = j*98
+            for i in 0..98+r {
+                if i < 98 { sum += scratch[base+i].to_u64() }
+                if i >= divisor { sum -= scratch[base+i-divisor].to_u64() }
+                if i >= r { scratch[count+base+i-r] = (sum/divisor).to_u8() }
+            }
+        }
+        for i in 0..98u64 {
+            let sum = 0u64
+            for j in 0..82+r {
+                if j < 82 { sum += scratch[count+j*98+i].to_u64() }
+                if j >= divisor { sum -= scratch[count+(j-divisor)*98+i].to_u64() }
+                if j >= r { scratch[(j-r)*98+i] = (sum/divisor).to_u8() }
+            }
+        }
+    }
+    let power = if level == 4 { 122u64 } else { 204u64 }
+    let hue = [145u64,35,222]
+    for j in 0..326u64 {
+        let y = if j >= 2 { j-2 } else { 0u64 }
+        let first = (y/4)*98
+        let second = std.num.min(first+98,count-98)
+        for i in 0..392u64 {
+            let at = (j*392+i)*4
+            let a = rgba[at+3].to_u64()
+            if a == 255 { continue }
+            let x = if i >= 2 { i-2 } else { 0u64 }
+            let ix = std.num.min(97u64,x/4)
+            let next = std.num.min(97u64,ix+1)
+            let upper = scratch[first+ix].to_u64()*(4-x%4)+scratch[first+next].to_u64()*(x%4)
+            let lower = scratch[second+ix].to_u64()*(4-x%4)+scratch[second+next].to_u64()*(x%4)
+            let b = (upper*(4-y%4)+lower*(y%4))*power*(255-a)/(255*255*16)
+            if b == 0 { continue }
+            for k in 0..3u64 {
+                rgba[at+k] = ((a*rgba[at+k].to_u64()+b*hue[k])/(a+b)).to_u8()
+            }
+            rgba[at+3] = (a+b).to_u8()
+        }
+    }
+}

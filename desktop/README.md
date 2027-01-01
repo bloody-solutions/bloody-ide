@@ -1,6 +1,6 @@
 # Bloide desktop
 
-On Linux x86-64, extract the complete archive. Open a terminal in the extracted `Bloide-v8` directory and run the launcher.
+On Linux x86-64, extract the complete archive. Open a terminal in the extracted `Bloide-v9` directory and run the launcher.
 
 ```sh
 ./bloide
@@ -31,6 +31,8 @@ Press `Ctrl+,` or select the settings icon in the sidebar. You can also choose *
 ## Editing
 
 Use **View** to toggle the sidebar, focus mode, wrapping, minimap, terminal or problems. Click the fold marks beside line numbers to collapse nested blocks. View also has Fold all and Unfold all. Editing the text clears its folds. Click the renderer in the bottom bar to see the full device details.
+
+Right-click a tab, file, folder, outline item or symbol for its commands. Shift+F10 opens the menu at the caret. In Explorer, **Rename** on a folder changes the directory on disk and refuses an occupied destination, symlinks or untracked contents. **Remove from workspace** hides a folder for the current session and leaves its files on disk. **Download folder as ZIP** writes a new archive containing the selected folder.
 
 Choose a file in Explorer. Each file keeps its own history, selection and scroll position. Sources load on first use. Opening an empty folder starts a new `main.blood` buffer. Saving creates it on disk. Use **File** to start a new Blood file or open a project. Enter a relative path under an existing project folder. Use the command palette to create folders. A folder is created immediately. New files are created on the first save.
 
@@ -63,7 +65,7 @@ Choose a file in Explorer. Each file keeps its own history, selection and scroll
 | Toggle a breakpoint | Click the line number or press F9 |
 | Step over, into or out | F10, F11 or Shift+F11 |
 
-Click a tab to switch files. Drag it to move it. Neighbouring tabs slide into place. Middle-click a tab to close it. Scroll over the strip to see hidden tabs. Drag the thin scrollbar to move through a file, or click the track to move one page. Closing a tab keeps unsaved changes in Explorer. Closing the final tab leaves the window open.
+Click a tab to switch files. Drag it to move it. Neighbouring tabs slide into place. Hold a drag at either edge to scroll through hidden tabs. Press Escape to cancel. Reordering an inactive tab keeps the current editor open. Middle-click a tab to close it. Scroll over the strip to see hidden tabs. Drag the thin scrollbar to move through a file, or click the track to move one page. Closing a tab keeps unsaved changes in Explorer. Closing the final tab leaves the window open.
 
 Hover over a Blood symbol or press F1 at the caret for its signature, documentation and source location when available. The packaged editor looks up declarations, fields, generic types, method chains, named options, keywords and attributes. Choose Go to definition on the card, press F12 or Ctrl+click a reference. Alt+Left takes you back. The standard library and web package open in a separate read-only source viewer. Escape also closes the viewer. On declarations, choose Find usages to list references. If the receiver type is ambiguous, a lookup can still miss. Above 262,144 UTF-16 units the editor scans a window near the pointer. The additional search for distant declarations is limited to 48 hits per file and 1.5 million UTF-16 units.
 
@@ -75,7 +77,7 @@ Save checks the previous contents before replacing a file. If another program ch
 
 ## Dracula surprises
 
-Close the last tab in Blood Dracula. Click a bat, then the castle. Let the Countess finish or interrupt her. The twentieth interruption triggers a 36-second horror sequence with sudden cuts and flashing imagery. Turn off Dracula animations for a short still instead. The button sounds setting also mutes dialogue. The desktop uses the web app's offline portraits, voices and shared Blood encounter script. The ending uses the original scene timings and artwork with native camera movement and no soundtrack. Streamed video variants are web-only.
+Close the last tab in Blood Dracula. Click a bat, then the castle. Let the Countess finish or interrupt her. The twentieth interruption triggers a 36-second horror sequence with sudden cuts and flashing imagery. Turn off Dracula animations for a short still instead. The button sounds setting also mutes dialogue. Linux includes all 64 filmed performances and their dialogue. Blood runs the same encounter script as the web app, composites the frames, tracks facial effects and handles playback. A bundled OpenH264 decoder loads on demand. Reduced motion or an unavailable decoder selects the illustrated version. The ending uses the original scene timings and artwork with native camera movement and no soundtrack.
 
 ## Sessions and recovery
 
@@ -116,6 +118,6 @@ For a reproducible editing benchmark, run `./bloide example --bench-editor` in t
 
 ### Package Linux x86-64
 
-After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-x86_64-v8.tar.gz`. Packaging requires a C11 compiler, xz, GNU tar, gzip, sha256sum, readelf, dpkg-deb, FFmpeg, Node.js 24 and Python 3 with fontTools and Brotli. Set `BLOIDE_PYTHON` to select the interpreter. Run `npm install --prefix browser/host --no-save --no-package-lock sharp@0.35.6` before packaging. This installs the browser project's dependencies and the SVG rasteriser for the packaging step. The native app uses the generated pixel art and fonts without JavaScript, Python or a browser. The packager generates `runtime/hover.idx` from `browser/catalogue/std.json`, `browser/host/reference.js` and `browser/host/web-catalogue.mjs`. It includes offline sources from `browser/catalogue/sources.json` and `browser/host/blood-web/workspace.zip`. It verifies Debian packages against `linux-runtime.lock` and `linux-audio.lock` and checks library resolution with the system loader cache disabled. Each lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
+After building the Linux release with `BLOIDE_FETCH_WGPU=1`, run `bash desktop/package-linux.sh` to create `.build/Bloide-Linux-x86_64-v9.tar.gz`. Packaging requires a C11 compiler, xz, GNU tar, gzip, sha256sum, readelf, dpkg-deb, FFmpeg including ffprobe, Node.js 24 and Python 3 with fontTools, Brotli and Playwright. Install Playwright's Chromium or set `BLOIDE_CHROMIUM` to an existing Chromium executable for offline rendering of the web artwork. Build from a full checkout with `browser/host/countess` or set `BLOIDE_FILM_CACHE` to a directory of the original MP4 files. The packager verifies these against `films.lock`, copies the H.264 frames without re-encoding and extracts dialogue as PCM. Set `BLOIDE_PYTHON` to select the interpreter. Run `npm install --prefix browser/host --no-save --no-package-lock sharp@0.35.6` before packaging. This installs the browser project's dependencies and the SVG rasteriser for the packaging step. The native app uses the generated pixel art and fonts without JavaScript, Python or a browser. The packager generates `runtime/hover.idx` from `browser/catalogue/std.json`, `browser/host/reference.js` and `browser/host/web-catalogue.mjs`. It includes offline sources from `browser/catalogue/sources.json` and `browser/host/blood-web/workspace.zip`. It verifies Debian packages against `linux-runtime.lock` and `linux-audio.lock` and checks library resolution with the system loader cache disabled. Each lock lists the SHA-256 digest, binary URL and corresponding source URL for each package. The extracted archive includes these records and the licences in `licences/`.
 
 The packager verifies the Wasmtime 36.0.2 C API archive, compiles the sealed Pages module for baseline x86-64 and checks the resulting code digest. Set `BLOIDE_COMPILER_WASM` and `BLOIDE_WASMTIME_ARCHIVE` to reuse verified local inputs. Run `bash desktop/test-linux.sh` with Xvfb, xauth and xdotool installed to test the packaged loader, worker, software fallback, hover catalogue, settings persistence and editing across restarts.

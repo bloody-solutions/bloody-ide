@@ -1,0 +1,124 @@
+namespace studio
+
+// The same ten templates as the browser's Snippets pane. Paired pipes
+// delimit editable fields and a doubled pipe is an empty tab stop.
+struct Snippet { name: str, label: str, text: str }
+struct SnippetRange { start: u32, end: u32 }
+struct SnippetStops {
+    handle: u64 = 0
+    index: u64 = 0
+    ranges: Vec<SnippetRange> = []
+}
+
+fn snippets_list() -> Vec<Snippet> {
+    [
+        Snippet { name: "fn", label: "Function", text: "fn |name|(|value|: |u64|) -> |u64| {\n\t|value|\n}" },
+        Snippet { name: "main", label: "Entry point", text: "pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {\n\tstd.sys.Stdio.write_out(\"|Hello, Blood!|\\n\")?\n}" },
+        Snippet { name: "struct", label: "Struct", text: "struct |Name| {\n\t|field|: |str|,\n}" },
+        Snippet { name: "enum", label: "Enum", text: "enum |Status| {\n\t|Ready|,\n\t|Waiting|,\n}" },
+        Snippet { name: "test", label: "Test case", text: "test \"|description|\" {\n\tassert |condition|\n}" },
+        Snippet { name: "for", label: "For loop", text: "for |i| in 0..|count| {\n\t||\n}" },
+        Snippet { name: "if", label: "If statement", text: "if |condition| {\n\t||\n}" },
+        Snippet { name: "match", label: "Match expression", text: "match |value| {\n\t.Some(|x|) => |x|\n\t.None => |0|\n}" },
+        Snippet { name: "write_out", label: "Write to stdout", text: "std.sys.Stdio.write_out(\"|text|\\n\")?" },
+        Snippet { name: "derive", label: "Derive traits", text: "@derive(|Copy, Eq|)" }
+    ]
+}
+
+fn State.insert_snippet(mut s: State, index: u64) {
+    if s.tabs.is_empty() || s.active >= s.files.len() { s.status = "Open a file first"; return }
+    let list = snippets_list()
+    if index >= list.len() { return }
+    let b = s.files[s.active]
+    let start = std.num.min(b.meta[2],b.meta[3])
+    let end = std.num.max(b.meta[2],b.meta[3])
+    let first = b.line(start,false)[1]
+    let prefix = b.slice(first,std.num.min(start,first+512))
+    let indent = 0u64
+    while indent < prefix.len() && (prefix.byte(indent) == ' ' || prefix.byte(indent) == 9) { indent += 1 }
+    let raw = list[index].text.replace("\t"," ".repeat(s.prefs.indent.to_u64())).replace("\n","\n${prefix[..indent]}")
+    let parts = raw.split("|")
+    let value = ""
+    let stops = SnippetStops { handle: b.handle }
+    // Templates and indentation contain ASCII only. Starting offsets are UTF-16.
+    for i in 0..parts.len() {
+        let at = start + value.len().to_u32()
+        value.push(parts[i])
+        if i%2 == 1 { stops.ranges.push(SnippetRange { start: at, end: start + value.len().to_u32() }) }
+    }
+    let chars = std.utf16.utf8_to_utf16(value)
+    s.files[s.active].change(start,end,chars,start+chars.len().to_u32())
+    let field = stops.ranges[0]
+    s.files[s.active].select(field.start,field.end)
+    s.stops = move stops
+    s.outline_due = std.perf.now_ns() + 260_000_000
+    s.explorer_rev += 1
+    s.reveal()
+}
+
+fn State.snippet_tab(mut s: State, back: bool) -> bool {
+    if s.stops.ranges.is_empty() { return false }
+    if s.active >= s.files.len() || s.stops.handle != s.files[s.active].handle ||
+        s.stops.ranges[s.stops.ranges.len()-1].end > s.files[s.active].meta[0] {
+        s.stops = SnippetStops {}
+        return false
+    }
+    let n = s.stops.index
+    if !back && n + 1 == s.stops.ranges.len() {
+        let pos = s.stops.ranges[n].end
+        s.files[s.active].select(pos,pos)
+        s.stops = SnippetStops {}
+        return true
+    }
+    s.stops.index = if back { n - std.num.min(n,1u64) } else { n + 1 }
+    let field = s.stops.ranges[s.stops.index]
+    s.files[s.active].select(field.start,field.end)
+    s.reveal()
+    true
+}
+
+fn State.update_stops(mut s: State, before: [u32;6], after: [u32;6]) {
+    if s.stops.ranges.is_empty() { return }
+    let i = s.stops.index
+    let field = s.stops.ranges[i]
+    if s.stops.handle != s.files[s.active].handle || after[0] + (field.end-field.start) < before[0] {
+        s.stops = SnippetStops {}
+        return
+    }
+    let added = after[0] - std.num.min(after[0],before[0])
+    let removed = before[0] - std.num.min(after[0],before[0])
+    let end = field.end + added - removed
+    if end > after[0] || std.num.min(after[2],after[3]) < field.start || std.num.max(after[2],after[3]) > end {
+        s.stops = SnippetStops {}
+        return
+    }
+    s.stops.ranges[i].end = end
+    for j in i+1..s.stops.ranges.len() {
+        s.stops.ranges[j].start = s.stops.ranges[j].start + added - removed
+        s.stops.ranges[j].end = s.stops.ranges[j].end + added - removed
+    }
+}
+
+fn snippets_panel(s: State, mut v: ui.View<Msg>, width: f32) {
+    let c = s.palette()
+    let h = label(mut v,c.heading,if s.dracula() { 18.0 } else { 12.0 },s.heading_face())
+    let normal = label(mut v,c.text,13.0,s.art.regular)
+    let hint = label(mut v,c.dim,11.0,s.art.mono)
+    let hover = v.style(ui.Style { hover_bg: .Some(rgb(c.hover)) })
+    v.col("snippets",ui.Box { w: .Fixed(width),h: .Fill,style: fill(mut v,c.side) }) { mut v =>
+        v.row("title",ui.Box { h: .Fixed(45.0), align: .Center, pad: ui.Insets.xy(12.0,0.0) }) { mut v =>
+            v.text("label",if s.dracula() { "Snippets" } else { "SNIPPETS" },h)
+        }
+        let list = snippets_list()
+        v.scroll("choices",ui.Box { h: .Fill }) { mut v =>
+            for i in 0..list.len() {
+                v.row_ix(i,ui.Box { h: .Fixed(34.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0,0.0),style: hover }) { mut v =>
+                    icon(mut v,s.art,"snippet","braces",15.0)
+                    v.text_box("label",list[i].label,.Fill,.Hug,normal)
+                    v.text("name",list[i].name,hint)
+                }
+                v.on_click(.InsertSnippet(i))
+            }
+        }
+    }
+}

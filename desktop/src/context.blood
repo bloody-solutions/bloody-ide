@@ -1,0 +1,254 @@
+namespace studio
+
+// A context command belongs to the item that was clicked. In particular,
+// closing or revealing a background tab must never switch the editor.
+struct Context {
+    kind: str = ""
+    file: u64 = 0
+    pos: u32 = 0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    path: str = ""
+    name: str = ""
+    qualified: str = ""
+    keyboard: bool = false
+    info: HoverInfo = HoverInfo {}
+}
+
+fn context_position(kind: str, file: u64, ev: ui.InputEvent, path: str = "") -> Context {
+    Context { kind: kind.clone(), file, x: ev.rect.x + ev.x, y: ev.rect.y + ev.y, path: path.clone() }
+}
+
+// Keyboard requests use the visible caret, including folded and wrapped rows.
+fn State.context_caret(mut s: State, rect: ui.Rect, cell: f32) -> Context {
+    s.reveal()
+    let b = s.files[s.active]
+    let pos = b.meta[3]
+    let line = b.line(pos,false)
+    let col = pos - std.num.min(pos,line[1] + b.left)
+    let row = b.visual_row(line[0]-1) - b.visual_row(b.top)
+    if s.prefs.wrap {
+        let r = b.first_visible(s.cols)
+        for k in 0..s.rows {
+            if r.contains(pos) { col = pos-r.start; row = k; break }
+            r = b.next_visual(r,s.cols)
+        }
+    }
+    Context { kind: "editor", file: s.active, pos, keyboard: true,
+        x: rect.x + s.input_state.gutter + col.to_f32()*cell,
+        y: rect.y + 8.0 + (row+1).to_f32()*s.row_height }
+}
+
+fn State.context_open(mut s: State, move ctx: Context) {
+    if ctx.file >= s.files.len() { return }
+    s.close_picker()
+    s.context = move ctx
+    s.menu = "context"
+    s.menu_pick = if s.context.keyboard { 1 } else { 0 }
+    s.dragging = false
+    if s.context.kind == "file" || s.context.kind == "tab" {
+        s.context.path = source_path(s.root, s.files[s.context.file].path)
+    }
+    if s.context.kind == "editor" || s.context.kind == "outline" {
+        s.request = "context-symbol"
+    }
+}
+
+fn State.context_symbol(mut s: State) needs { std.sys.Fs } {
+    let i = s.active
+    if i != s.context.file || i >= s.files.len() || s.menu != "context" { return }
+    let b = s.files[i]
+    let pos = s.context.pos
+    if pos >= b.meta[0] { return }
+    let range = symbol_range(b,pos)
+    if range.1 <= pos || range.1-range.0 > 512 { return }
+    let info = s.definition_info(pos)
+    if info.signature.is_empty() { return }
+    s.context.name = s.files[i].slice(range.0,range.1)
+    if info.target is .Some(loc) && loc.file < s.hover.index.len() && info.kind != "variable" && info.kind != "parameter" {
+        let path = s.hover.index[loc.file].space.clone()
+        if !info.owner.is_empty() {
+            if !path.is_empty() { path.push(".") }
+            path.push(info.owner)
+        }
+        if !path.is_empty() { s.context.qualified = "$path.${s.context.name}" }
+    }
+    s.context.info = move info
+}
+
+fn State.menu_entries(s: State) -> Vec<MenuItem> {
+    if s.menu != "context" { return menu_items(s.menu) }
+    let ctx = s.context
+    let list: Vec<MenuItem> = []
+    let menu = "context"
+    if ctx.file >= s.files.len() { return move list }
+    if ctx.kind == "editor" || ctx.kind == "outline" {
+        let outline = ctx.kind == "outline"
+        let b = s.files[ctx.file]
+        let selected = b.meta[2] != b.meta[3]
+        let symbol = !ctx.name.is_empty()
+        if symbol {
+            let at = symbol_range(b,ctx.pos).0
+            let here = !outline && ctx.info.target == .Some(Location { file: ctx.file, pos: at })
+            if here { menu_entry(mut list,menu,"references","Find usages","","search-file") }
+            else if ctx.info.target is .Some || library_location(ctx.info).1 != 0 {
+                menu_entry(mut list,menu,"definition","Go to definition","F12","symbols")
+            }
+            menu_entry(mut list,menu,"show-docs","Show documentation","F1","book")
+            if !here { menu_entry(mut list,menu,"references","Find usages","","search-file") }
+            if ctx.info.target is .Some { menu_entry(mut list,menu,"rename","Rename symbol","F2","pencil") }
+            menu_entry(mut list,menu,"copy-name","Copy symbol name","","copy")
+            if !ctx.qualified.is_empty() { menu_entry(mut list,menu,"copy-qualified","Copy qualified name","","qualified") }
+        }
+        let blood = b.path.ends_with(".blood")
+        if blood {
+            let line = b.line(ctx.pos,false)[0].to_u64()
+            let marked = s.jobs.marked(source_path(s.root,b.path),line)
+            menu_entry(mut list,menu,"breakpoint",if marked { "Remove breakpoint" } else { "Add breakpoint" },"F9","point")
+        }
+        if outline { return move list }
+        if blood {
+            if selected { menu_entry(mut list,menu,"format-selection","Format selection","Ctrl Alt F","select-code",true) }
+            menu_entry(mut list,menu,"format","Format document","Shift Alt F","code",!selected)
+            menu_entry(mut list,menu,"format-project","Format project","","folder")
+        }
+        if selected {
+            menu_entry(mut list,menu,"cut","Cut","Ctrl X","cut",blood || symbol)
+            menu_entry(mut list,menu,"copy","Copy","Ctrl C","copy")
+        }
+        menu_entry(mut list,menu,"paste","Paste","Ctrl V","paste",!selected && (blood || symbol))
+        menu_entry(mut list,menu,"select-all","Select all","Ctrl A","select-code")
+    } else if ctx.kind == "tab" || ctx.kind == "file" {
+        if ctx.kind == "tab" {
+            let others = s.tabs.len() > 1
+            menu_entry(mut list,menu,"close-one","Close tab",if s.active == ctx.file { "Alt W" } else { "" },"close-gold")
+            if others { menu_entry(mut list,menu,"close-others","Close other tabs","","files") }
+            if others && s.tabs[s.tabs.len()-1] != ctx.file { menu_entry(mut list,menu,"close-right","Close tabs to the right","","forward") }
+            if others { menu_entry(mut list,menu,"close-all","Close all tabs","","collapse") }
+            menu_entry(mut list,menu,"reveal","Reveal in Explorer","","folder-open",true)
+        } else {
+            menu_entry(mut list,menu,"open-one","Open","","text")
+            menu_entry(mut list,menu,"duplicate","Duplicate","","files")
+        }
+        menu_entry(mut list,menu,"rename-file","Rename","","pencil")
+        menu_entry(mut list,menu,"copy-path","Copy relative path","","copy")
+        menu_entry(mut list,menu,"download","Download","","download")
+        if ctx.kind == "file" { menu_entry(mut list,menu,"delete","Remove from workspace","","trash",true) }
+    } else if ctx.kind == "strip" {
+        menu_entry(mut list,menu,"new","New file","","new")
+        menu_entry(mut list,menu,"files","Go to file","Ctrl P","quick")
+        if !s.tabs.is_empty() { menu_entry(mut list,menu,"close-all","Close all tabs","","close-gold") }
+    } else {
+        menu_entry(mut list,menu,"new","New file","","new")
+        menu_entry(mut list,menu,"newfolder","New folder","","folder-add")
+        let shut = s.collapsed.contains(ctx.path)
+        menu_entry(mut list,menu,"toggle",if shut { "Expand folder" } else { "Collapse folder" },"",if shut { "right" } else { "down" },true)
+        if ctx.kind == "folder" {
+            menu_entry(mut list,menu,"search","Find in folder","","search-file")
+            menu_entry(mut list,menu,"rename-folder","Rename","","pencil")
+            menu_entry(mut list,menu,"copy-path","Copy relative path","","copy")
+            menu_entry(mut list,menu,"folder-zip","Download folder as ZIP","","archive")
+            menu_entry(mut list,menu,"remove-folder","Remove from workspace","","trash",true)
+        } else {
+            menu_entry(mut list,menu,"search","Search project","","search-file")
+            menu_entry(mut list,menu,"open-folder","Open folder","","folder-open")
+            menu_entry(mut list,menu,"format-project","Format project","","code")
+            menu_entry(mut list,menu,"export","Export project as ZIP","","archive")
+        }
+    }
+    move list
+}
+
+fn State.context_command(mut s: State, id: str, mut cmds: ui.Cmds<Msg>) {
+    let i = s.context.file
+    if i >= s.files.len() { return }
+    match id {
+        "close-one" => s.close_tab(i)
+        "close-all" | "close-right" | "close-others" => s.close_tabs(id,i)
+        "open-one" => cmds.send(.Open(i))
+        "reveal" => {
+            s.sidebar_hidden = false
+            s.snippets = false
+            s.expand_to(s.context.path)
+            s.explorer_rev += 1
+            s.status = s.context.path.clone()
+        }
+        "copy-name" | "copy-qualified" | "copy-path" => s.request = id.clone()
+        "rename-file" | "delete" | "download" | "duplicate" => {
+            s.open_index = .Some(i)
+            s.pick(.Show(id.clone()),mut cmds)
+            if id == "rename-file" || id == "duplicate" {
+                s.query = s.context.path.clone()
+                if id == "duplicate" {
+                    let name = s.query.clone()
+                    let at = name.rfind(".") ?? name.len()
+                    s.query = "${name[..at]}_copy${name[at..]}"
+                }
+                s.picker.field.set(s.query)
+                s.picker.field.select_all()
+            }
+        }
+        "rename-folder" | "folder-zip" | "remove-folder" => {
+            if s.context.kind != "folder" || s.context.path.is_empty() { return }
+            s.pick(.Show(id.clone()),mut cmds)
+            s.picker.scope = s.context.path.clone()
+            let leaf = std.path.file_name(s.context.path) ?? return
+            if id == "rename-folder" { s.query = leaf.clone() }
+            else if id == "folder-zip" { s.query = "$leaf.zip" }
+            s.picker.field.set(s.query)
+            s.picker.field.select_all()
+        }
+        "toggle" => cmds.send(.ToggleFolder(s.context.path.clone()))
+        "cut" => s.clip = 'x'
+        "copy" => s.clip = 'c'
+        "paste" => s.clip = 'v'
+        "new" | "newfolder" | "search" => {
+            let folder = if s.context.kind == "folder" { s.context.path.clone() } else { "" }
+            s.pick(.Show(id.clone()),mut cmds)
+            if !folder.is_empty() {
+                if id == "search" { s.picker.scope = folder.clone() }
+                else {
+                    let default_name = if id == "new" { "untitled.blood" } else { "untitled" }
+                    s.query = "$folder/$default_name"
+                    s.picker.field.set(s.query)
+                    s.picker.field.select_all()
+                }
+            }
+        }
+        "definition" | "references" | "rename" | "show-docs" | "breakpoint" => {
+            let pos = s.context.pos
+            if s.active != i || pos > s.files[i].meta[0] { return }
+            s.files[i].select(pos,pos)
+            s.reveal()
+            if id == "show-docs" { s.hover_caret() }
+            else { cmds.send(command_for(id)) }
+        }
+        _ => cmds.send(command_for(id))
+    }
+}
+
+fn Context.workspace(ctx: Context) -> bool { ctx.kind != "editor" && ctx.kind != "outline" }
+
+fn context_title(s: State, mut v: ui.View<Msg>) {
+    let c = s.palette()
+    let colour = if s.dracula() { s.cream() } else { c.dim }
+    let name = label(mut v,colour,13.0,s.art.mono)
+    let project = std.path.file_name(s.root) ?? "Bloide"
+    let path = if !s.context.path.is_empty() { s.context.path.clone() }
+        else if s.demo || project == "example" { "Bloide" } else { project.clone() }
+    let kind = match s.context.kind {
+        "folder" => "folder-open", "project" => "package", "strip" => "files", _ => "file"
+    }
+    v.col("target",ui.Box { h: .Fixed(35.0), pad: ui.Insets.xy(6.0,0.0) }) { mut v =>
+        v.row("path",ui.Box { h: .Fixed(29.0), align: .Center, pad: ui.Insets.xy(5.0,0.0), gap: 10.0 }) { mut v =>
+            if kind == "file" && path.ends_with(".blood") && !s.badge().is_none() {
+                v.image("vial", ui.Size { w: 13.0, h: 16.0 }, s.badge())
+            } else { icon(mut v,s.art,"glyph",kind,15.0) }
+            let at = std.text.floor_char_boundary(path,std.num.min(path.len(),21u64))
+            let title = if at < path.len() { "${path[..at]}…" } else { path.clone() }
+            v.text_box("name",title,.Fill,.Hug,name)
+            if s.dracula() { v.text("jewel","◆",label(mut v,c.accent,11.0,s.art.regular)) }
+        }
+        v.rect("rule",ui.Box { h: .Fixed(1.0),style: fill(mut v,if s.dracula() { 0x553137 } else { c.rule }) })
+    }
+}

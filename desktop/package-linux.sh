@@ -4,7 +4,7 @@ set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/.." && pwd)
 bin=${1:-"$root/.build"}
-out=${2:-"$root/.build/Bloide-Linux-x86_64-v8.tar.gz"}
+out=${2:-"$root/.build/Bloide-Linux-x86_64-v9.tar.gz"}
 cache=${BLOIDE_DEB_CACHE:-"$root/.build/debian"}
 [[ $(uname -sm) == 'Linux x86_64' && -x "$bin/bloide" && -f "$bin/libwgpu_native.so" ]] || {
     echo 'Build on Linux x86-64 with BLOIDE_FETCH_WGPU=1 bash desktop/build.sh release first.' >&2
@@ -13,7 +13,7 @@ cache=${BLOIDE_DEB_CACHE:-"$root/.build/debian"}
 mkdir -p "$cache" "$(dirname "$out")"
 tmp=$(mktemp -d "$(dirname "$out")/.bloide.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
-app=$tmp/Bloide-v8
+app=$tmp/Bloide-v9
 lib=$app/runtime
 notices=$app/licences
 mkdir -p "$lib" "$notices" "$tmp/sysroot"
@@ -36,6 +36,9 @@ PY
 node "$root/desktop/art.mjs" "$lib"
 node "$root/desktop/secrets.mjs" "$lib"
 bash "$root/desktop/voices.sh" "$lib"
+bash "$root/desktop/films.sh" "$lib/films"
+python3 "$root/desktop/films.py" "$lib/films"
+python3 "$root/desktop/film-art.py" "$lib/films"
 # Debian FreeType rejects these two webfont containers. Unpack the original
 # faces once, keeping the desktop free of font conversion dependencies.
 for face in openmono-kinky-400 openmono-kinky-400i; do
@@ -92,6 +95,8 @@ for driver in "${drivers[@]}"; do
 done
 mkdir "$lib/fonts"
 cp "$share"/fonts/truetype/dejavu/DejaVuSans{,Mono}{,-Bold}.ttf "$lib/fonts/"
+cp "$share/fonts/truetype/liberation/LiberationSerif-BoldItalic.ttf" "$lib/liberation-curse.ttf"
+cp "$share/fonts/truetype/liberation/LiberationSerif-Italic.ttf" "$lib/liberation-caption.ttf"
 cp "$share/fonts/truetype/liberation/LiberationSerif-Regular.ttf" "$lib/liberation-serif.ttf"
 cat > "$lib/fonts.conf" <<'FONTS'
 <?xml version="1.0"?>
@@ -137,6 +142,11 @@ copy_closure "$lib" "${queue[@]}"
 for driver in "${drivers[@]}"; do
     copy_closure "$lib/mesa" "libvulkan_${driver}.so"
 done
+# Keep the optional decoder and its C++ runtime outside the driver path.
+cp -L "$libs"/libopenh264.so.8 "$lib/films/"
+cp -L "$libs"/libstdc++.so.6 "$lib/films/"
+"${CC:-cc}" -std=c11 -O3 -fPIC -shared -I"$tmp/sysroot/usr/include" "$root/desktop/codec.c" \
+    -L"$libs" -lopenh264 -Wl,--disable-new-dtags,-rpath,'$ORIGIN' -o "$lib/films/decoder.so"
 chmod 755 "$lib/ld-linux-x86-64.so.2" "$lib/bloide"
 cp "$root/desktop/linux-launcher.sh" "$app/bloide"
 chmod 755 "$app/bloide"
@@ -145,13 +155,18 @@ chmod 755 "$app/bloide"
     env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path . --list ./bloide > ../links.tmp
     env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path . --list ./compiler-worker >> ../links.tmp
     env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path .:audio --list ./audio/libpulse-simple.so.0 >> ../links.tmp
+    env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path .:films --list ./films/decoder.so >> ../links.tmp
     for driver in "${drivers[@]}"; do
         env -i ./ld-linux-x86-64.so.2 --inhibit-cache --library-path .:mesa --list "./mesa/libvulkan_${driver}.so" >> ../links.tmp
     done
-    if grep '=> /' ../links.tmp; then echo 'Unbundled dependency' >&2; exit 1; fi
+    # The decoder's $ORIGIN rpath appears as an absolute local path.
+    if grep '=> /' ../links.tmp | grep -vF -e "=> $PWD/./films/" -e "=> $PWD/films/"; then
+        echo 'Unbundled dependency' >&2
+        exit 1
+    fi
     rm ../links.tmp
 )
-tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - Bloide-v8 |
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$tmp" -cf - Bloide-v9 |
     gzip -n > "$tmp/package.tar.gz"
 mv "$tmp/package.tar.gz" "$out"
 sha256sum "$out"

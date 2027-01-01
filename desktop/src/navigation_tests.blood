@@ -30,7 +30,7 @@ test "switches keep tab order, drag reorders by file and the last close keeps un
         let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
         assert w.wants_frame()
         w.input_with(mut s, .Up { x: 530.0, y: 77.0 }, draw, on)
-        assert !s.drag_tab.active && s.open_index is .Some(0)
+        assert !s.drag_tab.active && s.open_index is .None && s.active == 0
         s.open_index = .None
         s.files[0].insert("// draft\n")
         s.close_tab(2)
@@ -108,4 +108,97 @@ test "tab strip uses measured slots, follows the pointer and restores order on c
     ev.kind = .Cancel
     s.tab_drag(0, ev)
     assert !s.drag_tab.active && s.tabs[0] == 0 && s.tabs[1] == 1 && s.tabs[2] == 2
+}
+
+test "edge drag advances without pointer events, reverses and cancels without leaving a timer" {
+    let s = tab_example()
+    defer s.close()
+    s.input_state.tab_room = 355.0
+    let ev = ui.DragEvent {
+        kind: .Start, x: 345.0, y: 70.0, start_x: 345.0, start_y: 70.0, dx: 0.0, dy: 0.0,
+        rect: ui.Rect { x: 298.0, y: 57.0, w: 128.0, h: 41.0 },
+    }
+    s.tab_drag(0,ev)
+    ev.kind = .Move
+    ev.dx = 310.0
+    s.tab_drag(0,ev)
+    assert s.drag_tab.speed > 0.0 && s.tabs[1] == 0
+    let x = s.drag_tab.x
+    for i in 0..8u64 { let _ = s.advance_tabs(s.drag_tab.tick + 32_000_000) }
+    assert s.tabs[2] == 0 && s.drag_tab.scroll == s.drag_tab.limit
+    assert s.drag_tab.x == x && s.drag_tab.speed == 0.0
+    ev.dx = -48.0
+    s.tab_drag(0,ev)
+    assert s.drag_tab.speed < 0.0
+    for i in 0..8u64 { let _ = s.advance_tabs(s.drag_tab.tick + 32_000_000) }
+    assert s.tabs[0] == 0 && s.drag_tab.scroll == 0.0 && s.drag_tab.speed == 0.0
+    ev.dx = 310.0
+    s.tab_drag(0,ev)
+    assert s.advance_tabs(s.drag_tab.tick + 32_000_000)
+    ev.y = 220.0
+    s.tab_drag(0,ev)
+    assert !s.advance_tabs(s.drag_tab.tick + 32_000_000)
+    ev.kind = .End
+    s.tab_drag(0,ev)
+    assert !s.drag_tab.active && !s.manual_tabs && s.open_index is .None
+    assert s.tabs[0] == 0 && s.tabs[1] == 1 && s.tabs[2] == 2
+}
+
+test "Escape restores manually scrolled tabs and transfer across overflow survives release" {
+    let s = tab_example()
+    defer s.close()
+    s.input_state.tab_room = 342.0
+    s.manual_tabs = true
+    s.tab_offset = 1
+    let ev = ui.DragEvent {
+        kind: .Start, x: 520.0, y: 70.0, start_x: 520.0, start_y: 70.0, dx: 0.0, dy: 0.0,
+        rect: ui.Rect { x: 481.3, y: 57.0, w: 128.0, h: 41.0 },
+    }
+    for i in 0..2u64 {
+        ev.kind = .Start
+        ev.dx = 0.0
+        s.tab_drag(2,ev)
+        ev.kind = .Move
+        ev.dx = -224.0
+        s.tab_drag(2,ev)
+        for j in 0..8u64 { let _ = s.advance_tabs(s.drag_tab.tick + 32_000_000) }
+        assert s.tabs[0] == 2
+        if i == 0 {
+            let _ = on(mut s, .Cancel, ui.Cmds.new<Msg>())
+            assert s.tabs[2] == 2 && s.manual_tabs && s.tab_offset == 1
+        }
+        ev.kind = .End
+        s.tab_drag(2,ev)
+        assert !s.drag_tab.active && s.open_index is .None
+    }
+    assert s.tabs[0] == 2 && s.tab_offset == 0
+}
+
+test "the captured tab survives scrolling past multiple offscreen neighbours" {
+    let s = tab_example()
+    defer s.close()
+    for i in 3..8u64 {
+        let file = Buffer { path: "/project/file$i.blood" }
+        file.open("namespace demo")
+        s.tabs.push(s.files.len())
+        s.files.push(move file)
+    }
+    let w = ui.Scene.new<Msg>(960.0, 800.0)
+    let sh = ui.FakeShell {}
+    w.prefer(.Instant)
+    s.input_state.tab_room = 960.0 - sidebar_width(s,960.0) - 258.0
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    w.input_with(mut s, .Down { x: 310.0, y: 76.0 }, draw, on)
+    w.input_with(mut s, .Move { x: 703.0, y: 76.0 }, draw, on)
+    assert w.is_dragging() && s.drag_tab.speed > 0.0
+    for i in 0..34u64 {
+        if s.advance_tabs(s.drag_tab.tick + 32_000_000) {
+            w.invalidate()
+            let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+            assert w.is_dragging()
+        }
+    }
+    assert s.drag_tab.speed == 0.0 && s.tabs[7] == 0
+    w.input_with(mut s, .Up { x: 703.0, y: 76.0 }, draw, on)
+    assert !s.drag_tab.active && s.tabs[7] == 0 && s.manual_tabs && s.tab_offset > 0
 }

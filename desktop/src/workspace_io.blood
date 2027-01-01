@@ -21,14 +21,28 @@ priv fn publish_copy(path: str, data: [u8]) -> bool needs { std.sys.Fs } {
     true
 }
 
-priv fn export_zip(s: State, path: str) -> str needs { std.sys.Fs } {
-    if s.files.is_empty() || s.files.len() > 256 { return "ZIP projects support up to 256 files" }
+priv fn export_zip(s: State, path: str, folder: str = "") -> str needs { std.sys.Fs } {
+    let count = 0u64
     let prefix = if s.root.ends_with("/") { s.root.clone() } else { "${s.root}/" }
     let archive = zip.Archive.new()
     let remaining = ZIP_TOTAL
+    let offset = 0u64
+    if !folder.is_empty() {
+        let leaf = std.path.file_name(folder) ?? return "Invalid folder"
+        offset = folder.len()-leaf.len()
+        for dir in s.folders {
+            if dir != folder && !dir.starts_with("$folder/") { continue }
+            let name = dir[offset..].clone()
+            if !valid_project_name(name,true) { return "Unsupported ZIP folder $name" }
+            archive.put("$name/", "", .Stored) catch { _ => return "Cannot add $name to ZIP" }
+        }
+    }
     for b in s.files {
         if !b.path.starts_with(prefix) { return "Cannot export a file outside the project" }
-        let name = b.path[prefix.len()..].clone()
+        if !folder.is_empty() && !b.path.starts_with("$prefix$folder/") { continue }
+        count += 1
+        if count > 256 { return "ZIP projects support up to 256 files" }
+        let name = b.path[prefix.len()+offset..].clone()
         if !valid_project_name(name, false) { return "Unsupported ZIP entry $name" }
         let limit = std.num.min(ZIP_FILE, remaining)
         let text = ""
@@ -349,5 +363,140 @@ fn State.workspace_action(mut s: State, action: str) needs { std.sys.Fs } {
             if action == "rename-file" { s.rename_file(name) } else { s.trash_file(name) }
         }
         _ => {}
+    }
+}
+
+// A directory on disk can contain ignored files that are absent from the
+// workspace. Refuse to rename it if any entry is untracked or a symlink.
+priv fn tracked_directory(s: State, dir: str, depth: u32) -> bool needs { std.sys.Fs } {
+    if depth > 12 || !safe_creation_parent(dir) { return false }
+    let st = std.sys.Fs.lstat(dir) ?? return false
+    if !(st.kind is .Dir) { return false }
+    let entries = std.sys.Fs.list(dir) ?? return false
+    if entries.is_empty() { return s.folders.contains(source_path(s.root,dir)) }
+    for entry in entries {
+        let path = std.path.join(dir,entry.name)
+        if entry.kind is .Dir {
+            if !tracked_directory(s,path,depth+1) { return false }
+        } else if entry.kind is .File {
+            let tracked = false
+            for b in s.files {
+                if b.path == path && !b.fresh { tracked = true; break }
+            }
+            if !tracked { return false }
+        } else { return false }
+    }
+    true
+}
+
+priv fn State.rename_directory(mut s: State, folder: str, leaf: str) needs { std.sys.Fs } {
+    if leaf.contains("/") || !valid_project_name(leaf,true) { s.status = "Choose a new folder name"; return }
+    let old = std.path.join(s.root,folder)
+    let parent = std.path.parent(old) ?? return
+    let dest = std.path.join(parent,leaf)
+    if !tracked_directory(s,old,1) { s.status = "Cannot rename a folder with untracked or inaccessible entries"; return }
+    for file in s.files {
+        if file.path == dest || file.path.starts_with("$dest/") { s.status = "Name already in use"; return }
+    }
+    // Reserve the destination exclusively and exchange only with our empty
+    // placeholder. Use non-recursive removal for that directory alone.
+    std.sys.Fs.create_dir_mode(dest,448) catch { _ => { s.status = "Cannot create $leaf. Choose an unused name"; return } }
+    let placeholder = std.sys.Fs.lstat(dest) ?? return
+    let swapped = false
+    defer {
+        let empty = if swapped { old.clone() } else { dest.clone() }
+        match try std.sys.Fs.lstat(empty) {
+            .Ok(st) => {
+                if st.kind is .Dir && st.file_id() == placeholder.file_id() {
+                    std.sys.Fs.remove(empty) catch { _ => s.status = "Could not remove the empty folder $empty" }
+                }
+            }
+            _ => {}
+        }
+    }
+    std.sys.Fs.exchange(old,dest) catch { _ => { s.status = "This filesystem cannot safely rename the folder"; return } }
+    swapped = true
+    let relative = source_path(s.root,dest)
+    for i in 0..s.files.len() {
+        let path = s.files[i].path
+        if path.starts_with("$old/") { s.files[i].path = "$dest${path[old.len()..]}" }
+    }
+    for i in 0..s.folders.len() {
+        let path = s.folders[i]
+        if path == folder || path.starts_with("$folder/") { s.folders[i] = "$relative${path[folder.len()..]}" }
+    }
+    for i in 0..s.collapsed.len() {
+        let path = s.collapsed[i]
+        if path == folder || path.starts_with("$folder/") { s.collapsed[i] = "$relative${path[folder.len()..]}" }
+    }
+    s.status = "Renamed $folder to $relative"
+    s.refresh_outline()
+    s.edited()
+}
+
+// Removing a folder is a session-only workspace operation. Leave every
+// disk file in place, refuse unsaved buffers and remap surviving tabs.
+priv fn State.detach_folder(mut s: State, folder: str) needs { std.sys.Fs } {
+    let path = std.path.join(s.root,folder)
+    let keep: Vec<u64> = []
+    let survivor = s.active
+    let dropped: Vec<u64> = []
+    for i in 0..s.files.len() {
+        let b = s.files[i]
+        if b.path.starts_with("$path/") {
+            if b.dirty || b.fresh { s.status = "Save edits in $folder before removing it"; return }
+            dropped.push(i)
+        } else { keep.push(i) }
+    }
+    if keep.is_empty() { s.status = "Keep one file in the workspace"; return }
+    if !keep.contains(s.active) {
+        survivor = keep[0]
+        for tab in s.tabs { if keep.contains(tab) { survivor = tab; break } }
+        if !s.files[survivor].load() { s.status = "Open another file first"; return }
+    }
+    let tabs: Vec<u64> = []
+    for tab in s.tabs {
+        for j in 0..keep.len() { if keep[j] == tab { tabs.push(j); break } }
+    }
+    for j in 0..keep.len() { if keep[j] == survivor { s.active = j; break } }
+    if !s.tabs.is_empty() && !tabs.contains(s.active) { tabs.push(s.active) }
+    s.tabs = move tabs
+    while dropped.try_pop() is .Some(i) {
+        if s.files.try_remove(i) is .Some(b) && b.handle != 0 { editor.destroy(b.handle) }
+    }
+    let n = s.folders.len()
+    while n > 0 {
+        n -= 1
+        if s.folders[n] == folder || s.folders[n].starts_with("$folder/") { let _ = s.folders.try_remove(n) }
+    }
+    n = s.collapsed.len()
+    while n > 0 {
+        n -= 1
+        if s.collapsed[n] == folder || s.collapsed[n].starts_with("$folder/") { let _ = s.collapsed.try_remove(n) }
+    }
+    s.history.clear()
+    s.future.clear()
+    s.manual_tabs = false
+    s.hover.index.clear()
+    s.hover.count = 0
+    s.stops = SnippetStops {}
+    s.refresh_outline()
+    s.edited()
+    s.status = "Removed $folder for this session. Files kept on disk."
+}
+
+fn State.folder_action(mut s: State, action: str) needs { std.sys.Fs } {
+    let folder = s.picker.scope.clone()
+    let name = s.query.trim().clone()
+    if name.is_empty() || !valid_project_name(folder,true) { s.status = "Invalid folder or destination"; return }
+    if action == "folder-zip" {
+        let path = if name.starts_with("/") { name.clone() } else { std.path.join(s.root,name) }
+        if !path.ends_with(".zip") { path.push(".zip") }
+        s.status = export_zip(s,path,folder)
+    } else if s.running || s.background { s.status = "Wait for the current job to finish" }
+    else if action == "rename-folder" { s.rename_directory(folder,name) }
+    else if action == "remove-folder" {
+        if name != folder { s.status = "Type $folder to confirm"; return }
+        s.detach_folder(folder)
     }
 }

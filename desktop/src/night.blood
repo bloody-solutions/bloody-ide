@@ -1,0 +1,236 @@
+namespace studio
+
+// Match browser/host/inferno.js. Shot times come from the shared encounter
+// script. All lens coordinates use one viewport height as the unit.
+priv fn night_ease(x: f32) -> f32 {
+    let v = std.num.max(0.0f32, std.num.min(1.0f32,x))
+    v*v*(3.0-2.0*v)
+}
+
+priv fn night_roll(mut v: ui.View<Msg>, angle: f32, x: f32, y: f32) -> ui.StyleId {
+    v.style(ui.Style { rotation: angle*57.29578, anchor_x: x, anchor_y: y })
+}
+
+// Insets clamp negative padding. Scale about a point in the viewport
+// so oversized plates can pan beyond its top and left edges.
+priv fn Tale.night_plate(s: Tale, mut v: ui.View<Msg>, id: u64, x: f32, y: f32, w: f32, h: f32) {
+    if x >= 0.0 && y >= 0.0 { s.place(mut v,id,x,y,w,h); return }
+    let d = std.num.max(-x/v.width(),-y/v.height())
+    let zoom = 1.0+d
+    let shift = v.style(ui.Style { scale: zoom, anchor_x: -x/(d*v.width()), anchor_y: -y/(d*v.height()) })
+    v.stack("plate$id",ui.Box { h: .Fill,style: shift }) { mut v =>
+        s.place(mut v,id,std.num.max(0.0f32,x)/zoom,std.num.max(0.0f32,y)/zoom,w/zoom,h/zoom)
+    }
+}
+
+priv fn trail(s: Tale, mut v: ui.View<Msg>, scene: str, u: f32, t: f32, w: f32, h: f32) {
+    let aspect = w/h
+    let run = scene == "run"
+    let rush = scene == "rush"
+    let turn = scene == "turn"
+    let near = scene == "near"
+    let seeking = scene == "search" || scene == "far"
+    let steps = if run { (t-17.4)*(5.55+0.64*(t-17.4)) } else { t*9.8 }
+    let pace = if run { 1.0f32 } else if rush { 0.65 } else { 0.11 }
+    let travel = if run { (u*0.6+0.4*u*u)*10.0 } else if rush { night_ease(u*1.18)*3.2 }
+        else if near { u*0.36 } else { 0.0 }
+    let yaw = if seeking { -0.36*(1.0-night_ease((t-3.9)/1.7))+0.07*night_ease((t-6.0)/1.2) }
+        else if turn { 0.7*night_ease(u*1.6)-0.25 } else if near { 0.31*(1.0-night_ease(u*1.9)) } else { 0.0 }
+    let x = 0.088*std.f32.sin(steps)*pace+0.032*std.f32.sin(t*4.0)
+    let y = 1.51+0.045*pace*std.f32.cos(steps*2.0)+0.012*std.f32.sin(t*3.0)
+    let focal = 0.96*(1.0+(if near { 0.16*u } else if run { 0.25*u } else { 0.0 }))
+    let horizon = 0.41+0.04*pace*std.f32.sin(steps*2.0)+0.016*std.f32.sin(t*3.0)
+    let pan = yaw*std.num.min(1.0f32,aspect)+0.03*std.f32.sin(t*2.4)+0.06*pace*std.f32.sin(steps+0.5)
+    let roll = 0.015*std.f32.sin(t*3.4)+0.065*pace*std.f32.sin(steps)+
+        (if turn { -0.12*std.f32.sin(u*std.f32.PI) } else if rush { 0.23*u*u } else { 0.0 })
+    let cx = w*0.5-pan*h
+    let cy = h*horizon
+    let camera = night_roll(mut v,roll,cx/w,horizon)
+    v.stack("trail",ui.Box { h: .Fill, style: camera }) { mut v =>
+        let high = h*(std.num.max(1.43f32,aspect*0.78)+(if turn { 0.4f32 } else { 0.0 })+travel*0.035)
+        let wide = high*16.0/9.0
+        s.night_plate(mut v,20,cx-0.5*wide-x*h/35.0,cy-0.435*high,wide,high)
+        if !turn {
+            let distance = (if seeking { 10.4f32 } else if run { 14.6 } else if near { 4.65 } else { 3.95 })-travel
+            let k = h*focal/distance
+            let dh = 1.94*k
+            let dw = dh*404.0/1088.0
+            let px = cx+((if seeking { 0.45f32 } else if near { -0.35 } else { 0.08 })-x)*k
+            let py = cy+y*k
+            let shadow = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0,0.6)), radius: dw*0.1 })
+            v.col("pool",ui.Box { h: .Fill, pad: ui.Insets { left: px-dw*0.55, top: py-dw*0.08 } }) { mut v =>
+                v.rect("shade",ui.Box { w: .Fixed(dw*1.1), h: .Fixed(dw*0.16), style: shadow })
+            }
+            s.night_plate(mut v,21,px-dw*0.5,py-dh,dw,dh)
+        }
+        // Trees pass in front of the figure in descending depth order.
+        let count = if run { 9u64 } else { 2u64 }
+        for j in 0..count {
+            let i = count-1-j
+            let n = i.to_f32()
+            let z = (if run { 1.4+n*1.63 } else { 1.82+n*0.73 })-travel
+            if z < 0.28 { continue }
+            let right = i%2 == 1
+            let side = if right { 1.0f32 } else { -1.0 }
+            let gap = if run { 1.24+0.37*std.f32.sin(n*3.0) } else if i > 0 { 1.36 } else { 0.84 }
+            let dx = (side*gap-x)*focal/z
+            let width = (0.94+0.24*std.f32.sin(9.0*n))*focal/z
+            if std.f32.abs(dx-pan) > aspect*0.5+width { continue }
+            let th = h*std.num.max(1.75f32,width*2.2)
+            let tw = h*width
+            let left = cx+dx*h-tw*(if right { 0.67f32 } else { 0.33 })
+            v.stack_ix(i,ui.Box { h: .Fill }) { mut v =>
+                s.night_plate(mut v,if right { 28u64 } else { 25u64 },left,cy-0.46*th,tw,th)
+            }
+        }
+        v.canvas("dust",ui.Size { w,h }, |mut c,_| {
+            for i in 1u64..106u64 {
+                let n = i.to_f32()
+                let p = 19.0+n*3.8197-travel-t*0.056
+                let z = p-std.f32.floor(p/6.0)*6.0
+                if z < 0.12 { continue }
+                let k = h*focal/z
+                let dx = cx+(2.0*std.f32.sin(113.0*n)+0.16*std.f32.sin(t+n)-x)*k
+                let dy = cy+(1.3*std.f32.cos(31.0*n)-0.19*std.f32.sin(t*0.7+n)+y-1.46)*k
+                if dx < 0.0 || dx > w || dy < 0.0 || dy > h { continue }
+                let r = std.num.min(0.005*h,0.002*k)
+                let light = 0.09+0.24*std.f32.abs(std.f32.cos(n*6.1))
+                c.line(ui.canvas.Pt.new(dx-r*0.3,dy),ui.canvas.Pt.new(dx+r*0.3,dy),
+                    ui.canvas.StrokeStyle { width: 1.8*r, ink: ui.Color.from_rgb(0xd9e3d3,light*light) })
+            }
+        })
+    }
+}
+
+priv fn close_up(s: Tale, mut v: ui.View<Msg>, scene: str, u: f32, t: f32, w: f32, h: f32) {
+    let breath = scene == "breath"
+    let quiet = scene == "watch" || breath
+    let reach = scene == "grab"
+    let strike = scene == "strike"
+    let id = if breath { 26u64 } else if quiet { 22 } else if reach { 23 } else { 24 }
+    let force = if quiet { 0.08f32 } else if scene == "scream" { 0.42 } else { 1.0 }
+    let scale = if breath { 1.0+0.26*u+0.08*night_ease((u-0.61)*14.0) }
+        else if quiet { 1.12+0.22*night_ease(u) } else if reach { 1.05/(1.0-0.57*u) }
+        else if strike { 1.03+0.46*night_ease(u) } else { 1.49-0.34*std.f32.sin(u*std.f32.PI)+u*u*u*u*0.54 }
+    let high = h*scale
+    let wide = if id == 24 { high } else { high*16.0/9.0 }
+    let x = if breath { 0.515f32 } else if quiet { 0.447 } else if reach { 0.535 } else { 0.51 }
+    let y = if breath { 0.468f32 } else if quiet { 0.438 } else if reach { 0.303 } else if strike { 0.33+0.07*u } else { 0.4+u*0.126 }
+    let cx = w*0.5+h*(std.f32.sin(15.0*t)+0.59*std.f32.sin(29.0*t))*0.041*force
+    let cy = h*(0.5+std.f32.cos(23.0*t)*force*0.032+std.f32.sin(3.0*t)*0.009)
+    let angle = (if quiet { -0.03f32 } else { -0.08 })+0.056*std.f32.sin(21.0*t)*force+
+        (if reach { u*u*0.28 } else if strike { -0.41*(1.0-night_ease(u)) } else { 0.0 })
+    let camera = night_roll(mut v,angle,cx/w,cy/h)
+    v.stack("close",ui.Box { h: .Fill, style: camera }) { mut v =>
+        s.night_plate(mut v,id,cx-wide*x,cy-high*y,wide,high)
+        if breath || id == 24 {
+            v.canvas("hair",ui.Size { w,h }, |mut c,_| {
+                for i in 0..13u64 {
+                    let n = i.to_f32()
+                    let side = if i%2 == 1 { 1.0f32 } else { -1.0 }
+                    let root = side*(0.18+0.12*std.f32.sin(n*43.8))
+                    let bend = 0.054*std.f32.sin(5.0*t+n)+0.11*std.f32.sin(3.0*t+side)
+                    let width = h*(0.00055+0.0013*(i%3).to_f32())
+                    c.cubic_bezier(ui.canvas.Pt.new(cx+root*h,cy-0.65*h),
+                        ui.canvas.Pt.new(cx+(root+bend)*h,cy-0.21*h),
+                        ui.canvas.Pt.new(cx+(1.54*root-bend)*h,cy+0.2*h),
+                        ui.canvas.Pt.new(cx+(1.93*root+bend)*h,cy+0.7*h),
+                        ui.canvas.StrokeStyle { width,ink: ui.Color.from_rgb(0x010101,0.91) })
+                }
+            })
+        }
+        let clear = ui.Color.clear()
+        for i in 0..2u64 {
+            let depth = high*(if i == 0 { y } else { 1.0-y })
+            let top = if i == 0 { cy-depth } else { cy+0.68*depth }
+            let from = if i == 0 { rgb(0) } else { clear }
+            let to = if i == 0 { clear } else { rgb(0) }
+            let shade = v.style(ui.Style { gradient: .Some(ui.Gradient { from,to }) })
+            v.col_ix(i,ui.Box { h: .Fill,pad: ui.Insets { top } }) { mut v =>
+                v.rect("edge",ui.Box { h: .Fixed(0.32*depth),style: shade })
+            }
+        }
+    }
+}
+
+priv fn torch(s: Tale, mut v: ui.View<Msg>, scene: str, u: f32, t: f32, w: f32, h: f32) {
+    let travel = std.num.min(1.0f32,w/h)
+    let x = travel*(0.023*std.f32.sin(t*4.0)+0.011*std.f32.cos(t*7.4))
+    let y = 0.023*std.f32.cos(t*5.0)
+    let r = 0.6f32
+    let exposure = 0.93f32
+    match scene {
+        "search" => {
+            x += travel*(0.16-u*0.3)
+            y += 0.35*(1.0-u)
+            exposure = night_ease(u*3.0)*0.8
+        }
+        "far" => {
+            x -= travel*0.14*(1.0-night_ease(u*3.0))
+            exposure = (0.8+0.17*u)*(1.0-night_ease((u-0.88)*9.0))
+            r = 0.46
+        }
+        "turn" => {
+            x += travel*(0.33-0.71*night_ease(u*1.55))
+            exposure = 0.8*(1.0-night_ease((u-0.6)*2.5))
+        }
+        "near" => {
+            exposure = night_ease(u*4.0)*0.96
+            y += 0.31*(1.0-night_ease(u*1.6))-0.05
+            x -= travel*0.1
+        }
+        "run" => {
+            x += travel*(0.13*std.f32.sin((t-17.4)*(5.55+0.64*(t-17.4)))+0.08*std.f32.sin(t*5.0))
+            y += 0.1+0.15*std.f32.sin(t*19.6+0.4)
+            r = 0.49
+            exposure = 0.78+0.09*std.f32.cos(8.0*t)
+        }
+        "watch" => {
+            x += travel*(0.48-0.53*night_ease(u*1.28))
+            y += 0.34-0.4*night_ease(u*1.74)
+            r = 0.56
+            exposure = night_ease(u*3.4)
+        }
+        "breath" => {
+            r = 0.58
+            exposure = 0.76*night_ease(u*2.0)*(1.0-night_ease((u-0.83)*7.0))
+        }
+        "strike" => { r = 0.8; exposure = 1.0-0.22*u }
+        "scream" => { r = 0.84; exposure = 1.0-night_ease((u-0.65)*3.3) }
+        _ => { r = 0.85; exposure = 1.0 }
+    }
+    let k = h*r/108.0
+    s.night_plate(mut v,27,w*0.5+h*x-320.0*k,h*(0.5+y)-180.0*k,640.0*k,360.0*k)
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0,1.0-exposure*exposure)) })
+    v.rect("exposure",ui.Box { h: .Fill,style: shade })
+}
+
+fn night_view(s: State, mut v: ui.View<Msg>) {
+    let tale = s.tale
+    if !tale.film() || !s.empty_desktop() { return }
+    let ms = if s.prefs.motion { tale.elapsed } else { 12700u64 }
+    let start = 0u64
+    let scene = "black"
+    let u = 0.0f32
+    for shot in tale.state.shots {
+        if ms < shot.until {
+            scene = shot.scene.clone()
+            u = (ms-start).to_f32()/(shot.until-start).to_f32()
+            break
+        }
+        start = shot.until
+    }
+    let w = v.width()
+    let h = v.height()
+    let t = ms.to_f32()/1000.0
+    let dark = v.style(ui.Style { bg: .Some(rgb(0)), clip_children: true, overlay: true, blocks_input: true })
+    v.stack("film", ui.Box { h: .Fill,style: dark }) { mut v =>
+        if scene != "black" && w>0.0 && h>0.0 {
+            match scene {
+                "watch" | "breath" | "grab" | "strike" | "scream" => close_up(tale,mut v,scene,u,t,w,h)
+                _ => trail(tale,mut v,scene,u,t,w,h)
+            }
+            torch(tale,mut v,scene,u,t,w,h)
+        }
+    }
+}

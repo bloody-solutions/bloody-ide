@@ -153,3 +153,42 @@ test "example reset opens a new home copy and preserves edits and existing folde
         }?
     }
 }
+
+test "folder commands scope ZIP, refuse collisions and detach without deleting" {
+    provide { std.sys.Host } {
+        std.test.with_temp_dir("bloide-folder-actions") { dir =>
+            let src = std.path.join(dir,"src")
+            std.sys.Fs.create_dir(src)?
+            let other = std.path.join(dir,"src2")
+            std.sys.Fs.create_dir(other)?
+            std.sys.Fs.write_atomic(std.path.join(src,"main.blood"),"namespace demo")?
+            std.sys.Fs.write_atomic(std.path.join(other,"test.blood"),"namespace other")?
+            let .Some(s) = project(dir) else { assert false; return }
+            defer s.close()
+            s.picker.scope = "src"
+            s.query = "src2"
+            s.folder_action("rename-folder")
+            assert std.sys.Fs.read_text(std.path.join(other,"test.blood"))? == "namespace other"
+            let foreign = std.path.join(src,".hidden")
+            std.sys.Fs.write_atomic(foreign,"untouched")?
+            s.query = "lib"
+            s.folder_action("rename-folder")
+            assert std.sys.Fs.read_text(foreign)? == "untouched"
+            std.sys.Fs.remove(foreign)?
+            s.folder_action("rename-folder")
+            assert s.files[s.active].path.ends_with("/lib/main.blood")
+            assert !(std.sys.Fs.exists(src)?)
+            s.picker.scope = "lib"
+            s.query = "demo.zip"
+            s.folder_action("folder-zip")
+            let .Some(items) = read_zip(std.path.join(dir,"demo.zip")) else { assert false; return }
+            assert items.len() == 1 && items[0].name == "lib/main.blood"
+            s.folder_action("folder-zip")
+            assert s.status.starts_with("Cannot export")
+            s.query = "lib"
+            s.folder_action("remove-folder")
+            assert s.files.len() == 1 && s.active == 0 && s.files[0].path.ends_with("/src2/test.blood")
+            assert std.sys.Fs.read_text(std.path.join(dir,"lib/main.blood"))? == "namespace demo"
+        }?
+    }
+}

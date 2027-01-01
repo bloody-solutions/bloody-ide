@@ -12,7 +12,7 @@ struct MenuItem {
     divider: bool = false
 }
 
-priv fn menu_entry(mut out: Vec<MenuItem>, key: str, id: str, name: str, hint: str = "", icon: str = "", divider: bool = false) {
+fn menu_entry(mut out: Vec<MenuItem>, key: str, id: str, name: str, hint: str = "", icon: str = "", divider: bool = false) {
     out.push(MenuItem { menu: key.clone(), id: id.clone(), name: name.clone(), shortcut: hint.clone(), icon: icon.clone(), divider })
 }
 

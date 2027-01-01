@@ -1,17 +1,38 @@
 namespace studio
 
-priv const ICON_NAMES: [str; 69] = [
-    "files", "search", "braces", "shield", "terminal", "book", "settings", "open", "save", "play",
-    "check", "test", "debug", "new", "folder", "package", "text", "down", "right", "panel",
-    "back", "forward", "more", "plus", "close", "file", "newfolder", "archive", "drive", "code",
-    "files-purple", "files-muted", "folder-open", "readme", "outline", "outline-closed", "box",
-    "quick", "find", "stop", "shield-ok", "tab-package",
-    "tab-package-active", "tab-book", "tab-book-active", "close-active", "close-gold",
-    "pencil", "folder-add", "download", "undo", "redo", "search-file", "select-code", "focus", "problems", "goto", "symbols", "fold", "wrap", "map", "keys", "info", "point", "chevron", "run-chevron", "focus-tab", "back-off", "forward-off",
+priv const ICON_NAMES: [str; 68] = [
+    "files", "files-muted", "search", "braces", "shield", "terminal", "book",
+    "settings", "open", "save", "play", "debug", "new", "newfolder",
+    "collapse", "folder", "folder-open", "tests", "tests-open", "package", "text",
+    "down", "right", "panel", "panel-open", "back", "forward", "more",
+    "plus", "close", "file", "drive", "readme", "outline", "outline-closed",
+    "box", "quick", "find", "stop", "shield-ok", "shield-no", "tab-package",
+    "tab-package-active", "tab-book", "tab-book-active", "close-active", "close-gold", "chevron", "run-chevron",
+    "focus-tab", "back-off", "forward-off", "crumb", "shell", "new-welcome", "open-welcome",
+    "search-welcome", "files-muted-hot", "search-hot", "braces-hot", "shield-hot", "terminal-hot", "book-hot",
+    "settings-hot", "new-hot", "newfolder-hot", "collapse-hot", "braces-active",
+]
+priv const MENU_NAMES: [str; 53] = [
+    "package", "new", "folder-add", "open", "save", "download", "archive",
+    "pencil", "close-gold", "undo", "redo", "quick", "search-file", "code",
+    "select-code", "folder", "panel", "focus", "problems", "terminal", "goto",
+    "symbols", "fold", "wrap", "map", "settings", "keys", "book",
+    "debug", "info", "play", "point", "stop", "test", "shield",
+    "check", "copy", "cut", "paste", "trash", "duplicate", "go-symbol",
+    "qualified", "collapse", "preview", "text", "file", "back", "forward",
+    "folder-open", "files", "down", "right",
 ]
 
 struct Artwork {
     theme_id: u32 = 0
+    loaded_theme: u32 = 3
+    pool: ui.ImageId = ui.ImageId.none()
+    ribbon: ui.ImageId = ui.ImageId.none()
+    shrine: ui.ImageId = ui.ImageId.none()
+    file_blood: ui.ImageId = ui.ImageId.none()
+    file_light: ui.ImageId = ui.ImageId.none()
+    curse: u8 = ui.FACE_SEMIBOLD
+    caption: u8 = ui.FACE_REGULAR
     serif: u8 = ui.FACE_REGULAR
     regular: u8 = ui.FACE_REGULAR
     semibold: u8 = ui.FACE_SEMIBOLD
@@ -44,19 +65,22 @@ fn artwork(mut window: ui.Window) -> Artwork needs { ui.WindowHost, std.sys.Env,
         art.blood = sprite(mut window, dir, "drop-blood.rgba", 48, 64)
         art.light = sprite(mut window, dir, "drop-light.rgba", 48, 64)
         for i in 0..9u64 {
-            art.beats.push(sprite(mut window, dir, "beat-$i.rgba", 56, 56))
+            art.beats.push(sprite(mut window, dir, "beat-$i.rgba", 74, 74))
         }
-        art.heart = sprite(mut window, dir, "heart.rgba", 56, 56)
+        art.heart = sprite(mut window, dir, "heart.rgba", 74, 74)
         art.crest = sprite(mut window, dir, "crest.rgba", 64, 68)
-        art.vial = sprite(mut window, dir, "vial.rgba", 11, 14)
+        art.vial = sprite(mut window, dir, "vial.rgba", 13, 16)
         art.castle = sprite(mut window, dir, "castle.rgba", 452, 452)
         art.blade = sprite(mut window, dir, "blade.rgba", 80, 392)
         art.divider = sprite(mut window, dir, "divider.rgba", 352, 28)
-        for variant in ["icon", "blood", "light"] {
-            for name in ICON_NAMES {
-                art.icons.push(sprite(mut window, dir, "${variant}-${name}.rgba", 48, 48))
-            }
-        }
+        art.pool = sprite(mut window, dir, "pool.rgba", 344, 18)
+        art.ribbon = sprite(mut window, dir, "ribbon.rgba", 32, 96)
+        art.shrine = sprite(mut window, dir, "shrine.rgba", 84, 92)
+        art.file_blood = sprite(mut window, dir, "file-blood.rgba", 48, 57)
+        art.file_light = sprite(mut window, dir, "file-light.rgba", 48, 57)
+        let _ = art.update_theme(mut window, dir)
+        if window.font(ui.FACE_USER + 8, std.path.join(dir, "liberation-curse.ttf"), 3) { art.curse = ui.FACE_USER + 8 }
+        if window.font(ui.FACE_USER + 7, std.path.join(dir, "liberation-caption.ttf"), 1) { art.caption = ui.FACE_USER + 7 }
         if window.font(ui.FACE_USER + 6, std.path.join(dir, "liberation-serif.ttf"), 0) { art.serif = ui.FACE_USER + 6 }
         if window.font(ui.FACE_USER + 3, std.path.join(dir, "inter-400.ttf"), 0) { art.regular = ui.FACE_USER + 3 }
         if window.font(ui.FACE_USER + 4, std.path.join(dir, "inter-600.ttf"), 2) { art.semibold = ui.FACE_USER + 4 }
@@ -68,8 +92,30 @@ fn artwork(mut window: ui.Window) -> Artwork needs { ui.WindowHost, std.sys.Env,
     move art
 }
 
+// Only allocate image slots for the active theme. Keeping three sets live
+// would exhaust the host's 256 slots when the castle and film are loaded.
+fn Artwork.update_theme(mut art: Artwork, mut window: ui.Window, dir: str) -> bool needs { ui.WindowHost, std.sys.Fs } {
+    if art.theme_id == art.loaded_theme || dir.is_empty() { return false }
+    art.loaded_theme = art.theme_id
+    let count = ICON_NAMES.len() + MENU_NAMES.len() * 2
+    let stride = 48u64 * 48 * 4
+    let path = std.path.join(dir, "icons-${art.theme_id}.rgba")
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, count * stride) ?? return false
+    if data.len() != count * stride { return false }
+    for i in 0..count {
+        let bytes = data.view_of()[i*stride..(i+1)*stride]
+        if i >= art.icons.len() { art.icons.push(window.upload_image(bytes, 48, 48)) }
+        else { art.icons[i] = window.replace_image(art.icons[i], bytes, 48, 48) }
+    }
+    true
+}
+
+fn State.wordmark(s: State) -> ui.ImageId {
+    if s.art.theme_id == 2 { s.art.light } else { s.art.blood }
+}
+
 fn State.badge(s: State) -> ui.ImageId {
-    if s.dracula() { s.art.vial } else if s.art.theme_id == 2 { s.art.light } else { s.art.blood }
+    if s.dracula() { s.art.vial } else if s.art.theme_id == 2 { s.art.file_light } else { s.art.file_blood }
 }
 
 fn State.heart_frame(s: State) -> ui.ImageId {
@@ -79,9 +125,21 @@ fn State.heart_frame(s: State) -> ui.ImageId {
     s.art.heart
 }
 
-fn icon(mut v: ui.View<Msg>, art: Artwork, key: str, name: str, size: f32) {
+fn icon(mut v: ui.View<Msg>, art: Artwork, key: str, name: str, size: f32, menu: bool = false, hot: bool = false) {
+    if menu {
+        let offset = ICON_NAMES.len() + (if hot { MENU_NAMES.len() } else { 0u64 })
+        for i in 0..MENU_NAMES.len() {
+            if MENU_NAMES[i] != name { continue }
+            let at = offset + i
+            if at < art.icons.len() && !art.icons[at].is_none() {
+                v.image(key, ui.Size { w: size, h: size }, art.icons[at])
+                return
+            }
+            break
+        }
+    }
     for i in 0..ICON_NAMES.len() {
-        let index = i + art.theme_id.to_u64() * ICON_NAMES.len()
+        let index = i
         if ICON_NAMES[i] == name && index < art.icons.len() && !art.icons[index].is_none() {
             v.image(key, ui.Size { w: size, h: size }, art.icons[index])
             return

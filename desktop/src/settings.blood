@@ -20,7 +20,9 @@ priv fn settings_panel(s: State, mut v: ui.View<Msg>, h: f32, row: f32, select: 
     let normal = label(mut v, c.text, 13.0, s.art.regular)
     let small = label(mut v, c.dim, 11.45, s.art.regular)
     let title = label(mut v, c.heading, if gothic { 24.0 } else { 16.0 }, s.heading_face())
-    let close = label(mut v, c.dim, 19.0, s.art.regular)
+    let close = v.style(ui.Style { hover_bg: .Some(rgb(c.hover)), radius: 2.0,
+        border: if !s.settings.keyboard && !s.settings.expanded { .Some(rgb(c.accent)) } else { .None },
+        border_w: 1.5 })
     let top = if gothic { 70.0f32 } else { 60.0 }
     let labels = ["Theme", "Font size", "Indent size", "Format on save", "Line numbers",
         "Word wrap", "Minimap", "Dracula animations", "Dracula button sounds"]
@@ -29,8 +31,8 @@ priv fn settings_panel(s: State, mut v: ui.View<Msg>, h: f32, row: f32, select: 
         v.row("top", ui.Box { h: .Fixed(top - 14.0), align: .Center, pad: ui.Insets { top: 6.0 } }) { mut v =>
             v.text("title", "Editor settings", title)
             v.space()
-            v.row("dismiss", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: hover }) { mut v =>
-                v.text("icon", "×", close)
+            v.row("dismiss", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style: close }) { mut v =>
+                icon(mut v, s.art, "icon","close-active",16.0)
             }
             v.on_click(.Setting(.Dismiss))
             v.describe_click_label("Close settings")

@@ -20,7 +20,23 @@ const plates = async (name, image, w, h) => {
   if (dst.length !== w * h * 4) throw Error('Bad layer ' + name);
   save(name, dst);
 };
-await plates('castle', sharp(read('citadel.webp')), 1600, 666);
+// Bake the three sky masks from secrets.css so the moving bats do not
+// leave an extra set of stationary silhouettes in the painting.
+const sky = await sharp(read('citadel.webp')).resize(1600,666,{fit:'fill'}).ensureAlpha().raw().toBuffer();
+for (const [cx,cy,rx,ry,solid] of [[.263,.287,.032,.038,.71],[.681,.205,.046,.068,.78],[.741,.365,.021,.025,.70]]) {
+  for (let y=Math.floor((cy-ry)*666);y<(cy+ry)*666;y++) {
+    for (let x=Math.floor((cx-rx)*1600);x<(cx+rx)*1600;x++) {
+      const r=Math.hypot((x/1600-cx)/rx,(y/666-cy)/ry);
+      if (r>=1) continue;
+      const weight=Math.min(1,(1-r)/(1-solid));
+      for (let k=4*(y*1600+x);k<4*(y*1600+x)+3;k++) {
+        const sample=sky[k+408]*.6+sky[k+412]*.4;
+        sky[k]=Math.round(sky[k]+weight*(sample-sky[k]));
+      }
+    }
+  }
+}
+save('castle',sky);
 for (let i=0;i<8;i++) {
   await plates('bat'+i, sharp(decode(gothic.bat)).extract({left:0,top:80*i,width:100,height:80}), 100, 80);
 }
@@ -67,10 +83,18 @@ for(const [key,pose] of Object.entries(performances)){
 for (const [i,name] of ['wood','dress','watch','grab','face','bark','eye'].entries()) {
   await plates('night'+i,sharp(read('night-'+name+'.webp')), [1280,404,1280,1280,960,500,1280][i], [720,1088,720,720,960,750,720][i]);
 }
+// The trail alternates trees on either side of the camera. Bake the other
+// edge once, and use the exact torch stops from browser/host/inferno.js.
+await plates('night-mirror', sharp(read('night-bark.webp')).flop(), 500, 750);
 const data=Buffer.alloc(640*360*4);
+const stops=[[0,1],[.28,.93],[.56,.57],[.8,.14],[1,0]];
 for(let y=0;y<360;y++) for(let x=0;x<640;x++){
-  const r=Math.hypot((x-320)/208,(y-180)/190);
-  data[(y*640+x)*4+3]=Math.floor(Math.min(1,.04+.96*r**2.5)*255);
+  const r=Math.min(1,Math.hypot(x-319.5,y-179.5)/108);
+  const j=stops.findIndex(([stop])=>stop>=r);
+  const [a,lo]=stops[j-1], [b,hi]=stops[j];
+  const light=lo+(hi-lo)*(r-a)/(b-a);
+  // The GPU blends in linear light while Canvas uses sRGB.
+  data[(y*640+x)*4+3]=Math.round((1-light**2.2)*255);
 }
 save('beam',data);
 // The web worker stores a compressed source map. Only unpack trusted paths.

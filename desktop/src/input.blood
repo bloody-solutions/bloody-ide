@@ -2,6 +2,8 @@ namespace studio
 
 struct InputState {
     gutter: f32 = GUTTER
+    compact: bool = false
+    tab_room: f32 = 760.0
     gutter_line: u32 = 0
     clicked_from: Option<Location> = .None
     wheel_x: f32 = 0.0
@@ -58,6 +60,10 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
         _ => 8,
     }
     if direction < 8 {
+        if mods.opt && mods.shift && !ctrl && direction < 2 {
+            s.move_tab(direction == 0)
+            return
+        }
         if mods.opt && direction < 2 {
             cmds.send(.Action(if direction == 0 { "back" } else { "forward" }))
             return
@@ -75,6 +81,8 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
     match key {
         .Char { ch } => {
             let c = if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch }
+            if ctrl && mods.opt && (c == '[' || c == ']') { s.fold_all(c == '['); return }
+            if ctrl && mods.shift && (c == 'k') { s.delete_line(); return }
             if mods.opt && ctrl && c == 'n' { cmds.send(.Prompt("new")); return }
             if mods.opt && !ctrl && c == 'w' { cmds.send(.CloseTab(i)); return }
             if mods.opt && !ctrl && c == 'z' { cmds.send(.Action("wrap")); return }
@@ -131,6 +139,7 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
         .Enter => { if ctrl && mods.shift { cmds.send(.Action("focus")) } else if ctrl { cmds.send(.Start("run")) } else { s.files[i].command(3, s.prefs.indent) } }
         .Tab => {
             if ctrl { s.next_tab(mods.shift, mut cmds) }
+            else if s.snippet_tab(mods.shift) { return }
             else if mods.shift { s.request = "outdent" }
             else if s.files[i].meta[2] != s.files[i].meta[3] { s.request = "indent" }
             else { s.files[i].command(10, s.prefs.indent) }
@@ -144,7 +153,7 @@ fn State.key(mut s: State, key: ui.KeyIn, mods: ui.Mods, mut cmds: ui.Cmds<Msg>)
         .F { n: 10 } => cmds.send(.Action("over"))
         .F { n: 11 } => cmds.send(.Action(if mods.shift { "out" } else { "step" }))
         .F { n: 12 } => s.request = if mods.shift { "references" } else { "definition" }
-        .Escape => { if s.focus_mode && !s.picker.open { cmds.send(.Action("focus")) } else { cmds.send(.Cancel) } }
+        .Escape => { if s.drag_tab.active { s.abort_tab_drag() } else if !s.stops.ranges.is_empty() { s.stops = SnippetStops {} } else if s.focus_mode && !s.picker.open { cmds.send(.Action("focus")) } else { cmds.send(.Cancel) } }
         _ => {}
     }
 }
@@ -341,10 +350,27 @@ fn State.input(mut s: State, move ev: ui.InputEvent, cell: f32, mut cmds: ui.Cmd
             if s.mode == "references" { s.close_picker() }
             s.typed(text)
         }
-        .Key { key, .. } => s.key(key, ev.mods, mut cmds)
+        .Key { key, .. } => {
+            if ev.mods.shift && key is .F { n: 10 } {
+                cmds.send(.ContextAt(s.context_caret(ev.rect,cell)))
+                return
+            }
+            s.key(key, ev.mods, mut cmds)
+        }
         .Wheel { dx, dy, precise } => { s.wheel(dx, dy, precise, cell, ev.mods, mut cmds); return }
         .Down { button: .Left, clicks } => s.pointer_event(ev.x, ev.y, cell, ev.mods, std.num.max(1u32, clicks), mut cmds)
-        .Down { button: .Right, .. } => { s.close_picker(); cmds.send(.Panel("edit")); return }
+        .Down { button: .Right, .. } => {
+            let row = (std.num.max(0.0f32, ev.y - 8.0) / s.row_height).to_u32()
+            let col = (std.num.max(0.0f32, ev.x - s.input_state.gutter) / cell).to_u32()
+            let hit = s.hit_row(row,col)
+            s.files[i].pointer(hit.0,hit.1,false)
+            let pos = s.files[i].meta[3]
+            if pos >= std.num.min(before[2],before[3]) && pos <= std.num.max(before[2],before[3]) {
+                s.files[i].select(before[2],before[3])
+            }
+            cmds.send(.ContextAt(Context { kind: "editor", file: i, pos, x: ev.rect.x + ev.x, y: ev.rect.y + ev.y }))
+            return
+        }
         .Move => {
             if !s.dragging {
                 let number = s.gutter_at(ev.x, ev.y, ev.rect.h)
@@ -368,10 +394,22 @@ fn State.input(mut s: State, move ev: ui.InputEvent, cell: f32, mut cmds: ui.Cmd
         _ => return
     }
     let after = s.files[i].meta
+    if !s.stops.ranges.is_empty() { s.update_stops(before, after) }
     if before[0] != after[0] || before[4] != after[4] || before[5] != after[5] || was_dirty != s.files[i].dirty {
         s.outline_due = std.perf.now_ns() + 260_000_000
         if s.picker.open && s.mode == "complete" { s.update_completion() }
     }
     if was_dirty != s.files[i].dirty { s.explorer_rev += 1 }
     if before != after { s.reveal() }
+}
+
+fn State.delete_line(mut s: State) {
+    let b = s.files[s.active]
+    let a = std.num.min(b.meta[2],b.meta[3])
+    let z = std.num.max(b.meta[2],b.meta[3])
+    let start = b.line(a,false)[1]
+    let last = b.line(z,false)
+    let end = if z > a && z == last[1] { z } else { std.num.min(last[2]+1, b.meta[0]) }
+    if end == b.meta[0] && start > 0 && last[2] == end { start -= 1 }
+    s.files[s.active].change(start,end,[],start)
 }

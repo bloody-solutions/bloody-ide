@@ -1,7 +1,8 @@
 --- a/host/abi.blood
 +++ b/host/abi.blood
-@@ -470,0 +471,2 @@
+@@ -470,0 +471,3 @@
 +    fn bloide_audio(looping: u64, data: [f32]) -> u64 = "blood_ui_bloide_audio"
++    fn bloide_decode(op: u64, packet: [u8], mut dst: [u8]) -> u64 = "blood_ui_bloide_decode"
 +    fn bloide_voice(name: [u8]) -> u64 = "blood_ui_bloide_voice"
 --- a/linux/wayland_stubs.c
 +++ b/linux/wayland_stubs.c

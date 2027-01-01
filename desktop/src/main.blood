@@ -13,6 +13,8 @@ enum Msg {
     Follow(Location)
     Library(str, u32)
     Usages(Location)
+    ContextAt(Context)
+    InsertSnippet(u64)
     MenuCommand(str)
     MenuKey(ui.KeyIn)
     Open(u64)
@@ -62,17 +64,21 @@ fn code_id() -> ui.Id {
 
 fn State.menu_key(mut s: State, key: ui.KeyIn, mut cmds: ui.Cmds<Msg>) {
     if s.menu.is_empty() { return }
+    if s.menu == "context" && s.menu_pick == 0 && (key is .Enter || key is .Space) { s.menu_pick = 1 }
     let menus = ["file-menu", "edit-menu", "view-menu", "help-menu"]
     let index = 0u64
     for i in 0..menus.len() { if menus[i] == s.menu { index = i } }
     let count = 0u64
-    for item in menu_items(s.menu) {
+    for item in s.menu_entries() {
         if item.menu != s.menu { continue }
         count += 1
-        if key is .Enter && count == s.menu_pick { cmds.send(.MenuCommand(item.id.clone())); return }
+        if (key is .Enter || key is .Space) && count == s.menu_pick { cmds.send(.MenuCommand(item.id.clone())); return }
     }
     match key {
+        .Home => s.menu_pick = 1
+        .End => s.menu_pick = count
         .Left | .Right => {
+            if s.menu == "context" || s.menu == "run-menu" || s.menu == "save-menu" || s.menu == "more-menu" { return }
             s.menu = menus[(index + (if key is .Left { 3u64 } else { 1u64 })) % 4].clone()
             s.menu_pick = 0
         }
@@ -127,6 +133,7 @@ fn State.show_panel(mut s: State, name: str) {
 
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     let code = code_id()
+    if s.drag_tab.active && msg is .Cancel { s.abort_tab_drag(); return move cmds }
     if s.reader.line != 0 && !(msg is .Close) {
         if msg is .Input(e, _) { s.reference_input(e) }
         else { s.reader.clear(); cmds.focus(code) }
@@ -158,7 +165,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             }
             .Prompt(id) => {
                 if id == "find" || id == "search" { s.sound = "search" }
-                else if id == "palette" { s.sound = "snips" }
+                else if id == "palette" || id == "snippets" { s.sound = "snips" }
             }
             .Start(id) => s.sound = if id == "check" { "issues" } else if s.jobs.paused && id == "debug" { "continueRun" } else { id.clone() }
             _ => {}
@@ -206,10 +213,14 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .MenuHover(name) => {
             if !s.menu.is_empty() { s.menu = move name; s.menu_pick = 0 }
         }
+        .ContextAt(ctx) => { s.context_open(move ctx); cmds.focus(code) }
+        .InsertSnippet(index) => { s.insert_snippet(index); cmds.focus(code) }
         .MenuCommand(id) => {
+            let context = s.menu == "context"
             s.menu = ""
             cmds.focus(code)
-            cmds.send(command_for(id))
+            if context { s.context_command(id, mut cmds) }
+            else { cmds.send(command_for(id)) }
         }
         .MenuKey(key) => s.menu_key(key, mut cmds)
         .ScrollTabs(first, n, previous) => {
@@ -225,13 +236,27 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.tab_drag(i, ev)
             if ev.kind is .End { cmds.focus(code) }
         }
-        .ToggleSidebar => { s.sidebar_hidden = !s.sidebar_hidden; s.menu = "" }
+        .ToggleSidebar => {
+            s.sidebar_hidden = !s.sidebar_hidden && !s.snippets
+            s.snippets = false
+            s.explorer_rev += 1
+            s.menu = ""
+        }
         .ToggleFolder(folder) => s.toggle_folder(folder)
         .CloseTab(i) => { s.close_tab(i); s.close_picker(); cmds.focus(code) }
         .Open(i) => { s.menu = ""; s.close_picker(); s.open_index = .Some(i); cmds.focus(code) }
         .Save => { s.close_picker(); s.menu = ""; s.request = "save"; cmds.focus(code) }
         .Query(q) => s.pick(.Query(move q), mut cmds)
-        .Prompt(mode) => { s.menu = ""; s.pick(.Show(move mode), mut cmds) }
+        .Prompt(mode) => {
+            s.menu = ""
+            if mode == "snippets" {
+                s.close_picker()
+                s.snippets = !s.snippets || s.sidebar_hidden
+                s.sidebar_hidden = false
+                s.explorer_rev += 1
+                cmds.focus(code)
+            } else { s.pick(.Show(move mode), mut cmds) }
+        }
         .Submit => s.pick(.Submit, mut cmds)
         .Pick(event) => s.pick(move event, mut cmds)
         .Find => s.pick(.Next, mut cmds)
@@ -360,8 +385,10 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
             scene.invalidate()
         }
         let now = std.perf.now_ns()
+        if s.advance_tabs(now) { scene.invalidate() }
+        if s.art.update_theme(mut window, dir) { scene.invalidate() }
         if s.tale.update(mut window, dir, now, s.empty_desktop() && s.dracula(), s.prefs.motion, s.prefs.button_sounds) { scene.invalidate() }
-        if s.prefs_due != 0 && now >= s.prefs_due { s.store_session() }
+        if !s.drag_tab.active && s.prefs_due != 0 && now >= s.prefs_due { s.store_session() }
         if s.hover.due != 0 && now >= s.hover.due {
             s.resolve_hover()
             scene.invalidate()
@@ -397,6 +424,8 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
         if s.update_blink(now, scene.focused() == code_id()) { scene.invalidate() }
         let frame = scene.step_host_with(s, mut window, draw)
         s.input_state.gutter = s.gutter_width(scene.vp().w)
+        s.input_state.compact = scene.vp().w <= 880.0
+        s.input_state.tab_room = scene.vp().w - sidebar_width(s,scene.vp().w) - (if s.input_state.compact { 118.0f32 } else { 258.0 })
         let active = scene.wants_frame()
         if !(frame is .Idle) || window.has_pending_submit() || window.needs_active_disarm(active) {
             let _ = window.present(mut scene, frame, active)
@@ -412,9 +441,15 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
             else if (s.jobs.running && !s.jobs.paused) || runner.running { 16u64 }
             else if s.outline_due != 0 || s.hover.due != 0 || (s.check_due != 0 && !s.running) { 32u64 }
             else { 250u64 }
+        if s.drag_tab.speed != 0.0 { delay = std.num.min(delay, 12u64) }
         if s.hover.due > now { delay = std.num.min(delay, 1 + (s.hover.due - now) / 1_000_000) }
         if s.blink_due > now { delay = std.num.min(delay, 1 + (s.blink_due - now) / 1_000_000) }
-        if s.tale.due > now && s.tale.paused == 0 { delay = std.num.min(delay, 1 + (s.tale.due-now)/1_000_000) }
+        if s.tale.due != 0 && s.tale.paused == 0 {
+            // Account for decoding and presentation time before scheduling
+            // the next film frame, especially on software Vulkan.
+            let after = std.perf.now_ns()
+            delay = if s.tale.due <= after { 1u64 } else { std.num.min(delay,1+(s.tale.due-after)/1_000_000) }
+        }
         if s.map.due > now { delay = std.num.min(delay, 1 + (s.map.due - now) / 1_000_000) }
         if s.pulse_due > now { delay = std.num.min(delay, 1 + (s.pulse_due - now) / 1_000_000) }
         let n = window.poll_window(delay, mut events, mut scene, ui.OutlineText {})
@@ -423,6 +458,10 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
                 if s.ask_close() { return 0 }
                 scene.invalidate()
                 continue
+            }
+            if events[j].kind == ui.engine.EV_BLUR {
+                if s.drag_tab.active { s.abort_tab_drag(); scene.invalidate() }
+                if !s.menu.is_empty() { s.menu = ""; scene.invalidate() }
             }
             if events[j].kind == ui.engine.EV_BLUR || events[j].kind == ui.engine.EV_FOCUS {
                 s.tale.focus(events[j].kind == ui.engine.EV_FOCUS,std.perf.now_ns())
@@ -436,12 +475,15 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
                 !window.route_event_with(events[j], mut scene, mut s, draw, on) { return 0 }
             if s.open_index is .Some(i) {
                 s.visit(i)
+                if i != s.active { s.close_picker() }
                 s.open_index = .None
                 if s.mode == "file" { s.query = "" }
                 scene.invalidate()
             }
             if s.clip != 0 {
+                let before_clip = s.files[s.active].meta
                 s.clipboard(s.clip)
+                if !s.stops.ranges.is_empty() { s.update_stops(before_clip,s.files[s.active].meta) }
                 if s.clip != 'c' { s.outline_due = std.perf.now_ns() + 300_000_000 }
                 s.explorer_rev += 1
                 s.reveal()
@@ -450,7 +492,15 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
             }
             if !s.request.is_empty() {
                 let action = std.mem.replace(mut s.request, "")
-                if action == "library" {
+                if action == "context-symbol" { s.context_symbol() }
+                else if action.starts_with("copy-") {
+                    let text = if action == "copy-name" { s.context.name.clone() }
+                        else if action == "copy-qualified" { s.context.qualified.clone() }
+                        else { s.context.path.clone() }
+                    if !text.is_empty() {
+                        s.status = if ui.engine.host_clipboard_write(s.host,text) { "Copied $text" } else { "Clipboard unavailable" }
+                    }
+                } else if action == "library" {
                     if std.mem.replace(mut s.pending_source, .None) is .Some(target) { s.read_library(target.0,target.1) }
                 } else if action == "project" {
                     if s.background { tx.stop(); s.jobs.stop(); s.running = false; s.background = false }
@@ -461,9 +511,16 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
                     if s.save(action != "save") && action == "save-close" { return 0 }
                     s.closing = false
                     s.store_session()
-                } else if action == "new" || action == "newfolder" {
+                } else if action == "new" || action == "newfolder" || action == "duplicate" {
                     let before = s.files.len()
+                    let original = s.active
                     s.create_entry(action == "newfolder")
+                    if action == "duplicate" && before < s.files.len() {
+                        let data = s.files[original].slice(0,s.files[original].meta[0])
+                        s.files[s.active].paste(data)
+                        s.files[s.active].select(0,0)
+                        s.refresh_outline()
+                    }
                     s.mode = "file"
                     s.query = ""
                     if s.files.len() != before { s.edited() }
@@ -483,6 +540,11 @@ fn run(mut s: State, bench: bool) -> u8 needs { ui.WindowHost, std.sys.Process, 
                     s.mode = "file"
                     s.query = ""
                     if modifying && s.files[s.active].path != before { s.edited() }
+                } else if action == "rename-folder" || action == "remove-folder" || action == "folder-zip" {
+                    s.folder_action(action)
+                    s.mode = "file"
+                    s.query = ""
+                    s.picker.scope = ""
                 } else if action == "diagnostics" {
                     if !s.background {
                         s.output = s.jobs.output.clone()

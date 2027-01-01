@@ -10,6 +10,16 @@ struct TabDrag {
     x: f32 = 0.0
     moved: bool = false
     shifted: f32 = 0.0
+    compact: bool = false
+    // Coordinates are measured once, before any neighbours start moving.
+    left: f32 = 0.0
+    origin: f32 = 0.0
+    room: f32 = 0.0
+    scroll: f32 = 0.0
+    initial: f32 = 0.0
+    limit: f32 = 0.0
+    speed: f32 = 0.0
+    tick: u64 = 0
 }
 
 fn State.location(s: State) -> Location {
@@ -48,8 +58,10 @@ fn State.close_tab(mut s: State, file: u64) {
     for j in 0..s.tabs.len() {
         if s.tabs[j] != file { continue }
         s.drag_tab = TabDrag {}
+        if file == s.active { s.stops = SnippetStops {} }
         let _ = s.tabs.remove(j) ?? return
         s.arranged = true
+        s.manual_tabs = false
         if s.active == file && !s.tabs.is_empty() {
             s.open_index = .Some(s.tabs[std.num.min(j, s.tabs.len()-1)])
         }
@@ -60,11 +72,11 @@ fn State.close_tab(mut s: State, file: u64) {
 }
 
 // OpenMono has a 0.6 em advance. Use the same width for placement and
-// crossing a neighbour, including the dirty mark, padding and close target.
+// crossing a neighbour, including padding and the shared dirty/close target.
 fn tab_span(file: Buffer, compact: bool = false) -> f32 {
     let name = std.path.file_name(file.path) ?? file.path.clone()
-    let letters = std.text.char_count(name).to_f32() + (if file.dirty { 2.0f32 } else { 0.0 })
-    std.num.min(260.0f32, (if compact { 66.0f32 } else { 77.0 }) + letters * 8.1)
+    let letters = std.text.char_count(name).to_f32()
+    std.num.min(260.0f32, (if compact { 66.0f32 } else { 78.0 }) + letters * 8.1)
 }
 
 // The first index and number of completely visible tabs. Keep the active
@@ -96,46 +108,154 @@ fn tab_window(s: State, room: f32, compact: bool = false) -> [u64; 2] {
     [first, end - first]
 }
 
-fn State.tab_drag(mut s: State, file: u64, ev: ui.DragEvent) {
+// A stationary pointer near an edge keeps advancing the strip. Use the same
+// 60pt quadratic ramp, 1.05pt/ms maximum and 32ms cap as browser/host/tabs.js.
+priv fn edge_ramp(distance: f32, margin: f32) -> f32 {
+    let v = std.num.max(0.0f32, std.num.min(1.0f32, 1.0 - distance / margin))
+    v*v
+}
+
+priv fn State.place_dragged_tab(mut s: State) {
+    let file = s.drag_tab.file
     let current = 0u64
     while current < s.tabs.len() && s.tabs[current] != file { current += 1 }
     if current >= s.tabs.len() { s.drag_tab = TabDrag {}; return }
+    let dx = s.drag_tab.x - s.drag_tab.origin + s.drag_tab.scroll - s.drag_tab.initial
+    // The keyed tab retains pointer capture. Its neighbours change places
+    // when the moving edge crosses their centre, with 4pt hysteresis.
+    while current + 1 < s.tabs.len() {
+        let other = s.tabs[current + 1]
+        let span = tab_span(s.files[other], s.drag_tab.compact)
+        if dx - s.drag_tab.shifted < span / 2.0 + (if current < s.drag_tab.start { 4.0f32 } else { 0.0 }) { break }
+        s.drag_tab.shifted += span
+        s.tabs[current + 1] = file
+        s.tabs[current] = other
+        current += 1
+    }
+    while current > 0 {
+        let other = s.tabs[current - 1]
+        let span = tab_span(s.files[other], s.drag_tab.compact)
+        if s.drag_tab.shifted - dx < span / 2.0 + (if current > s.drag_tab.start { 4.0f32 } else { 0.0 }) { break }
+        s.drag_tab.shifted -= span
+        s.tabs[current - 1] = file
+        s.tabs[current] = other
+        current -= 1
+    }
+}
+
+fn State.advance_tabs(mut s: State, now: u64) -> bool {
+    if !s.drag_tab.moved || s.drag_tab.speed == 0.0 || now <= s.drag_tab.tick { return false }
+    let dt = std.num.min(32_000_000u64, now - s.drag_tab.tick).to_f32() / 1_000_000.0
+    s.drag_tab.tick = now
+    let before = s.drag_tab.scroll
+    let x = before + s.drag_tab.speed * dt * 1.05
+    s.drag_tab.scroll = std.num.min(s.drag_tab.limit, std.num.max(0.0f32, x))
+    if x <= 0.0 || x >= s.drag_tab.limit { s.drag_tab.speed = 0.0 }
+    if s.drag_tab.scroll == before { return false }
+    s.place_dragged_tab()
+    true
+}
+
+fn State.tab_drag(mut s: State, file: u64, ev: ui.DragEvent) {
     if ev.kind is .Start {
-        s.drag_tab = TabDrag { file, active: true, start: current, x: ev.rect.x }
+        let compact = s.input_state.compact
+        let room = std.num.max(1.0f32,s.input_state.tab_room)
+        let window = tab_window(s,room,compact)
+        let pos = 0.0f32
+        let start = s.tabs.len()
+        let left = ev.rect.x
+        let scroll = 0.0f32
+        for j in 0..s.tabs.len() {
+            if j == window[0] { scroll = pos }
+            if s.tabs[j] == file { start = j; left -= pos - scroll }
+            pos += tab_span(s.files[s.tabs[j]],compact)
+        }
+        if start >= s.tabs.len() { return }
+        // The overflow counter is only visible when the strip needs it.
+        let visible = if pos <= room + 42.0 { pos } else { room }
+        let limit = std.num.max(0.0f32,pos-visible)
+        scroll = std.num.min(scroll,limit)
+        s.drag_tab = TabDrag { file, active: true, start, x: ev.rect.x, compact, left,
+            origin: ev.rect.x, room: visible, initial: scroll, scroll, limit }
         return
     }
     if !s.drag_tab.active || s.drag_tab.file != file { return }
-    if ev.kind is .Move || ev.kind is .Cancel {
-        let cancel = ev.kind is .Cancel
-        s.drag_tab.x = ev.rect.x + ev.dx
-        if ev.dx >= 3.0 || ev.dx <= -3.0 { s.drag_tab.moved = true }
-        // The dragged face is painted under the pointer. The real keyed
-        // controls stay in the strip so capture survives each rearrangement.
-        while current + 1 < s.tabs.len() {
-            let other = s.tabs[current + 1]
-            let span = tab_span(s.files[other], s.input_state.gutter != GUTTER)
-            if cancel { if current >= s.drag_tab.start { break } }
-            else if ev.dx - s.drag_tab.shifted <= span / 2.0 { break }
-            s.drag_tab.shifted += span
-            s.tabs[current + 1] = file
-            s.tabs[current] = other
-            current += 1
-        }
-        while current > 0 {
-            let other = s.tabs[current - 1]
-            let span = tab_span(s.files[other], s.input_state.gutter != GUTTER)
-            if cancel { if current <= s.drag_tab.start { break } }
-            else if s.drag_tab.shifted - ev.dx <= span / 2.0 { break }
-            s.drag_tab.shifted -= span
-            s.tabs[current - 1] = file
-            s.tabs[current] = other
-            current -= 1
-        }
-        if cancel { s.drag_tab = TabDrag {} }
+    let valid = ev.y >= ev.rect.y - 80.0 && ev.y <= ev.rect.bottom() + 80.0
+    if ev.kind is .Cancel || (ev.kind is .End && !valid) {
+        s.abort_tab_drag()
         return
     }
+    if std.f32.abs(ev.dx) >= 4.0 && s.tabs.len() >= 2 { s.drag_tab.moved = true }
+    if s.drag_tab.moved {
+        let room = s.drag_tab.room
+        let left = s.drag_tab.left
+        let last = left + room - tab_span(s.files[file],s.drag_tab.compact)
+        s.drag_tab.x = std.num.max(left,std.num.min(ev.rect.x + ev.dx,last))
+        let x = ev.start_x + ev.dx - left
+        let margin = std.num.min(60.0f32,room/4.0)
+        let speed = if valid && margin > 0.0 { edge_ramp(room-x,margin) - edge_ramp(x,margin) } else { 0.0f32 }
+        if s.drag_tab.speed == 0.0 { s.drag_tab.tick = std.perf.now_ns() }
+        s.drag_tab.speed = if (speed > 0.0 && s.drag_tab.scroll < s.drag_tab.limit) ||
+            (speed < 0.0 && s.drag_tab.scroll > 0.0) { speed } else { 0.0f32 }
+        s.place_dragged_tab()
+    }
     if ev.kind is .End {
-        s.open_index = .Some(file)
+        if !s.drag_tab.moved { s.open_index = .Some(file) }
+        else if s.tabs[s.drag_tab.start] != file {
+            s.tab_offset = tab_window(s,s.drag_tab.room,s.drag_tab.compact)[0]
+            s.manual_tabs = true
+            s.prefs_due = std.perf.now_ns() + 420_000_000
+        }
         s.drag_tab = TabDrag {}
     }
+}
+
+// Escape restores the original order even if the pointer is still held.
+fn State.abort_tab_drag(mut s: State) {
+    if !s.drag_tab.active { return }
+    let from = s.drag_tab.start
+    if from < s.tabs.len() {
+        for j in 0..s.tabs.len() {
+            if s.tabs[j] != s.drag_tab.file { continue }
+            let at = j
+            while at > from { s.tabs[at] = s.tabs[at-1]; at -= 1 }
+            while at < from { s.tabs[at] = s.tabs[at+1]; at += 1 }
+            s.tabs[from] = s.drag_tab.file
+            break
+        }
+    }
+    s.drag_tab = TabDrag {}
+}
+
+fn State.move_tab(mut s: State, left: bool) {
+    if s.drag_tab.active || s.tabs.len() < 2 { return }
+    for j in 0..s.tabs.len() {
+        if s.tabs[j] != s.active { continue }
+        if (left && j == 0) || (!left && j+1 == s.tabs.len()) { return }
+        let k = if left { j-1 } else { j+1 }
+        s.tabs[j] = s.tabs[k]
+        s.tabs[k] = s.active
+        s.manual_tabs = false
+        s.prefs_due = std.perf.now_ns() + 420_000_000
+        return
+    }
+}
+
+fn State.close_tabs(mut s: State, id: str, file: u64) {
+    if id != "close-all" && !s.tabs.contains(file) { return }
+    s.abort_tab_drag()
+    if id == "close-all" { s.tabs.clear() }
+    else if id == "close-others" { s.tabs.clear(); s.tabs.push(file) }
+    else {
+        while !s.tabs.is_empty() && s.tabs[s.tabs.len()-1] != file { let _ = s.tabs.try_pop() }
+    }
+    s.open_index = .None
+    if !s.tabs.contains(s.active) {
+        s.stops = SnippetStops {}
+        if !s.tabs.is_empty() { s.open_index = .Some(file) }
+    }
+    s.arranged = true
+    s.manual_tabs = false
+    s.explorer_rev += 1
+    s.prefs_due = std.perf.now_ns() + 420_000_000
 }

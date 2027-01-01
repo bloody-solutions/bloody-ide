@@ -53,3 +53,5 @@ caf2f7d296b7522efe74e40a74bce762a3ce84c33b53b5e54e1248ac2e0a13a5 https://deb.deb
 c54f87069888f80ba4da586da6147d74c7598ccdd8b90906dbc4271fa414c738 https://deb.debian.org/debian/pool/main/libx/libx11/libx11-data_1.8.12-1_all.deb https://snapshot.debian.org/package/libx11/2:1.8.12-1/
 c1d97a5e32e2bc68e833b8abeae026b6306198e87ee4396a7ffecd4779caefbf https://deb.debian.org/debian/pool/main/libd/libdrm/libdrm-amdgpu1_2.4.124-2_amd64.deb https://snapshot.debian.org/package/libdrm/2.4.124-2/
 94497b7e17b6f574a0605b380d454e20d3f01a9c63b70c2a2263f679d30053e1 https://deb.debian.org/debian/pool/main/e/elfutils/libelf1t64_0.192-4_amd64.deb https://snapshot.debian.org/package/elfutils/0.192-4/
+d1ced361cc6053f8b1eaf1cb3095085a1645491819131919d900ad1e1922643b https://deb.debian.org/debian/pool/main/o/openh264/libopenh264-8_2.6.0+dfsg-2_amd64.deb https://snapshot.debian.org/package/openh264/2.6.0%2Bdfsg-2/
+1a4826665be6971c5a0d347ec11bb4bd25ee2a46f9f98a1431d247178a39f5a5 https://deb.debian.org/debian/pool/main/o/openh264/libopenh264-dev_2.6.0+dfsg-2_amd64.deb https://snapshot.debian.org/package/openh264/2.6.0%2Bdfsg-2/

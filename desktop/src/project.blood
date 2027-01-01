@@ -2,6 +2,9 @@ namespace studio
 
 struct State {
     root: str
+    context: Context = Context {}
+    snippets: bool = false
+    stops: SnippetStops = SnippetStops {}
     reader: Reader = Reader {}
     pending_source: Option<(str, u32)> = .None
     tale: Tale = Tale {}
@@ -164,6 +167,7 @@ fn project(input: str) -> Option<State> needs { std.sys.Fs } {
             }
         }
         if s.demo {
+            s.collapsed.push("tests")
             for i in 0..s.files.len() {
                 if s.files[i].path.ends_with("/src/math.blood") { s.tabs.push(i); break }
             }
@@ -175,6 +179,7 @@ fn project(input: str) -> Option<State> needs { std.sys.Fs } {
 fn State.switch_to(mut s: State, i: u64) needs { std.sys.Fs } {
     if i >= s.files.len() { return }
     if s.files[i].load() {
+        if i != s.active { s.stops = SnippetStops {} }
         s.explorer_rev += 1
         s.active = i
         s.remember_tab()

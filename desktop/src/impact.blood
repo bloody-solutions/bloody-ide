@@ -1,0 +1,111 @@
+namespace studio
+
+// Only allocate this transient layer during a castle interruption. The
+// geometry, spray density and timing follow browser/host/rupture.js.
+struct Impact {
+    pixels: Vec<u8> = []
+    image: ui.ImageId = ui.ImageId.none()
+    seed: u64 = 1
+}
+
+fn Impact.stop(mut b: Impact, mut win: ui.Window) needs { ui.WindowHost } {
+    if !b.image.is_none() { win.release_image(b.image) }
+    b = Impact {}
+}
+
+priv fn random_unit(mut seed: u64) -> f64 {
+    seed = (seed*48271)%2147483647
+    seed.to_f64()/2147483647.0
+}
+
+priv fn bead(mut dst: [u8], x: f64, y: f64, r: f64, colour: u32, opacity: f64) {
+    let edge = r + 0.5
+    if x < -edge || x >= 960.0+edge || y < -edge || y >= 400.0+edge { return }
+    let left = std.num.max(0.0f64,x-edge).to_u64()
+    let top = std.num.max(0.0f64,y-edge).to_u64()
+    let right = std.num.min(960.0f64,x+edge+1.0).to_u64()
+    let bottom = std.num.min(400.0f64,y+edge+1.0).to_u64()
+    for j in top..bottom {
+        let dy = j.to_f64()-y
+        for i in left..right {
+            let dx = i.to_f64()-x
+            let d = dx*dx+dy*dy
+            if d >= edge*edge { continue }
+            let at = (960*j+i)*4
+            let alpha = (255.0*opacity*std.num.min(1.0f64,edge-std.f64.sqrt(d))).to_u8()
+            if alpha < dst[at+3] { continue }
+            dst[at] = (colour>>16).to_u8()
+            dst[at+1] = ((colour>>8)&255).to_u8()
+            dst[at+2] = (colour&255).to_u8()
+            dst[at+3] = alpha
+        }
+    }
+}
+
+fn impact_paint(mut dst: [u8], seed: u64, t: f64, level: u64) {
+    let colours = [0x450011u32,0x680009,0x950016,0xba031b,0xef1135]
+    // RGB values of fully transparent pixels are ignored.
+    for i in 0..960u64*400 { dst[i*4+3] = 0 }
+    if t < 0.43 {
+        let opacity = (1.0-t/0.43)*(1.0-t/0.43)
+        for j in 0..400u64 {
+            let y = (j.to_f64()-150.0-150.0*t*t)/(135.0+t*180.0)
+            for i in 0..960u64 {
+                let x = (i.to_f64()-480.0)/(135.0+t*610.0)
+                if x*x+y*y >= 1.0 { continue }
+                let at = (960*j+i)*4
+                dst[at] = 145
+                dst[at+1] = 4
+                dst[at+2] = 26
+                dst[at+3] = ((1.0-x*x-y*y)*opacity*255.0).to_u8()
+            }
+        }
+    }
+    let state = seed%2147483646+1
+    for i in 0..17+level*3 {
+        let angle = 2.4*i.to_f64()+random_unit(mut state)*0.62
+        let speed = (450.0+random_unit(mut state)*820.0)*(0.8+0.07*level.to_f64())
+        let ox = 480.0+(random_unit(mut state)-0.5)*132.0
+        let oy = 151.0+(random_unit(mut state)-0.5)*123.0
+        let thickness = 3.8+random_unit(mut state)*6.4
+        let bend = random_unit(mut state)-0.5
+        for j in 0..26u64 {
+            let mist = j > 10
+            let fraction = if mist { 0.3+random_unit(mut state)*2.45 } else { 0.16+0.089*j.to_f64() }
+            let a = angle+bend*fraction+(random_unit(mut state)-0.5)*(if mist { 0.9f64 } else { 0.12 })
+            let z = random_unit(mut state)
+            let size = if mist { 0.46+z*z*1.8 } else { thickness*(0.26+z*z) }
+            let drag = 1.8+random_unit(mut state)+1.7/size
+            let life = 0.4+random_unit(mut state)*0.77
+            let colour = colours[(random_unit(mut state)*5.0).to_u64()]
+            if t >= life { continue }
+            let vx = std.f64.cos(a)*speed*fraction
+            let vy = std.f64.sin(a)*0.68*speed*fraction-115.0
+            let decay = std.f64.exp(-drag*t)
+            let distance = (1.0-decay)/drag
+            let x = ox+vx*distance
+            let y = oy+vy*distance+480.0*t*t
+            if x < -40.0 || x > 1000.0 || y < -40.0 || y > 440.0 { continue }
+            let r = size*(1.0-0.63*t/life)
+            let opacity = std.num.min(1.0f64,(life-t)*5.0)
+            let dx = vx*decay
+            let dy = vy*decay+t*960.0
+            let length = std.f64.sqrt(dx*dx+dy*dy)
+            let tail = std.num.min(7.0*r/std.num.max(1.0f64,length),0.005+0.046*std.num.max(0.0f64,1.0-t*2.5))
+            let steps = if r < 1.4 { 2u64 } else { 7u64 }
+            for k in 0..steps {
+                let u = k.to_f64()/steps.to_f64()
+                bead(mut dst,x-dx*tail*u,y-dy*tail*u,r*(1.0-u*0.83),colour,opacity)
+            }
+        }
+    }
+}
+
+fn Impact.paint(mut b: Impact, mut win: ui.Window, start: u64, ms: u64, level: u64, moving: bool) needs { ui.WindowHost } {
+    if moving && ms >= 1184 || ms >= 1850 { b.stop(mut win); return }
+    if !moving && b.seed == start && !b.image.is_none() { return }
+    if b.pixels.is_empty() { b.pixels = Vec.filled<u8>(960*400*4,0) }
+    b.seed = start
+    impact_paint(mut b.pixels.view_of_mut(),start,if moving { ms.to_f64()/1000.0+0.026 } else { 0.17 },level)
+    b.image = win.replace_image(b.image,b.pixels.view_of(),960,400)
+}

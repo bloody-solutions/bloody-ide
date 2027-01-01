@@ -9,6 +9,26 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+// The optional Linux codec is loaded only for a filmed encounter. It is
+// independent of the audio connection, so muted visits still use video.
+uint64_t blood_ui_bloide_decode(uint64_t op, const uint8_t *packet, uint64_t len,
+                                uint8_t *dst, uint64_t cap) {
+    typedef uint64_t Decode(uint64_t, const uint8_t *, uint64_t, uint8_t *, uint64_t);
+    static Decode *decode;
+    if (!decode) {
+        const char *root = getenv("BLOIDE_ASSETS");
+        if (op != 1 || !root || root[0] != '/') return 0;
+        char path[4096];
+        int n = snprintf(path, sizeof path, "%s/films/decoder.so", root);
+        if (n <= 0 || (size_t)n >= sizeof path) return 0;
+        void *lib = dlopen(path, RTLD_LOCAL | RTLD_NOW);
+        if (!lib) return 0;
+        decode = (Decode *)dlsym(lib, "bloide_h264");
+        if (!decode) { dlclose(lib); return 0; }
+    }
+    return decode(op, packet, len, dst, cap);
+}
+
 enum { BLOIDE_HZ = 24000, BLOIDE_FRAME = BLOIDE_HZ / 100 };
 static pthread_mutex_t audio_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
@@ -154,6 +174,11 @@ uint64_t blood_ui_bloide_audio(uint64_t loop, const float *data, uint64_t count)
 #else
 uint64_t blood_ui_bloide_voice(const uint8_t *id, uint64_t n) {
     (void)id; (void)n;
+    return 0;
+}
+uint64_t blood_ui_bloide_decode(uint64_t op, const uint8_t *packet, uint64_t len,
+                                uint8_t *dst, uint64_t cap) {
+    (void)op; (void)packet; (void)len; (void)dst; (void)cap;
     return 0;
 }
 uint64_t blood_ui_bloide_audio(uint64_t loop, const float *data, uint64_t count) {

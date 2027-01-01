@@ -145,7 +145,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                         let action = v.style(ui.Style { hover_bg: .Some(rgb(c.hover)), color: .Some(rgb(c.brass)), font: ui.Font.sized(13.0, s.art.regular), pad: ui.Insets.xy(6.0, 4.0) })
                         v.col("output", ui.Box { h: .Fixed(console_height), pad: ui.Insets.xy(16.0, 6.0), gap: 4.0, style: panel }) { mut v =>
                             v.row("head", ui.Box { h: .Fixed(31.0), align: .Center, gap: 7.0 }) { mut v =>
-                                icon(mut v, s.art, "shell", "terminal", 16.0)
+                                icon(mut v, s.art, "shell", "shell", 16.0)
                                 v.text("title", s.output_title, muted)
                                 v.space()
                                 if s.jobs.paused {
@@ -171,13 +171,13 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             let info = label(mut v, s.cream(), 11.5, s.art.mono)
             let adapter = label(mut v, if s.renderer.starts_with("GPU") { if c.id == 2 { 0x007552 } else { 0x4eff99 } } else { if c.id == 2 { c.accent } else { 0xff748c } }, 11.5, s.art.mono)
             if !s.focus_mode { v.row("status", ui.Box { h: .Fixed(29.0), style: bar, align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 11.0 }) { mut v =>
-                icon(mut v, s.art, "sidebar", "panel", 15.0)
+                icon(mut v, s.art, "sidebar", if s.sidebar_hidden { "panel-open" } else { "panel" }, 16.0)
                 v.on_click(.ToggleSidebar)
-                icon(mut v, s.art, "shield", if s.health == "Ready" { "shield-ok" } else { "shield" }, 16.0)
+                icon(mut v, s.art, "shield", if s.health == "Ready" { "shield-ok" } else { "shield-no" }, 14.0)
                 v.on_click(.Start("check"))
                 v.text("health", if empty { "No file" } else if s.reader.line != 0 { "Read only" } else { s.health.clone() }, gothic)
                 v.on_click(.Start("check"))
-                icon(mut v, s.art, "disk", "drive", 16.0)
+                icon(mut v, s.art, "disk", "drive", 14.0)
                 v.on_click(.Save)
                 let note = if s.status == "Ready" { if b.fresh || b.dirty { "Unsaved changes" } else { "Saved locally" } } else if s.status == "Saved" { "Saved locally" } else { s.status.clone() }
                 v.text_box("status", note, .Fill, .Hug, if note.len() < 22 { gold } else { info })

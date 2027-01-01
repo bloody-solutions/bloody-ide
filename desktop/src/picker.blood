@@ -32,6 +32,7 @@ struct PickRow {
 }
 
 struct Picker {
+    scope: str = ""
     open: bool = false
     field: ui.TextField = ui.TextField {}
     rows: Vec<PickRow> = []
@@ -107,6 +108,7 @@ priv fn State.prompt_picker(mut s: State, mode: str) {
     s.menu = ""
     s.mode = if mode == "replace" { "find" } else { mode.clone() }
     s.picker.open = true
+    s.picker.scope = ""
     s.query = ""
     if s.mode == "project" { s.query = std.path.join(std.path.parent(s.root) ?? s.root.clone(), "hello") }
     if s.mode == "new" { s.query = "src/untitled.blood" }
@@ -246,6 +248,7 @@ priv fn State.search_project(mut s: State) needs { std.sys.Fs } {
     s.picker.searched = true
     let remaining = 8u64 * 1024 * 1024
     for i in 0..s.files.len() {
+        if !s.picker.scope.is_empty() && !s.picker_path(i).starts_with("${s.picker.scope}/") { continue }
         if i >= 256 || s.picker.rows.len() >= 512 { s.picker.truncated = true; break }
         if s.files[i].handle == 0 {
             let path = s.files[i].path
@@ -483,12 +486,16 @@ priv fn picker_title(s: State) -> str {
         "file" => "Go to file"
         "symbols" => "Go to symbol"
         "palette" => "Commands"
-        "search" => "Search project"
+        "search" => if s.picker.scope.is_empty() { "Search project" } else { "Find in ${s.picker.scope}" }
         "find" => "Find and replace"
         "references" => "References"
         "go-line" => "Go to line"
         "project" => "New Blood project"
         "new" => "New file"
+        "duplicate" => "Duplicate file"
+        "rename-folder" => "Rename folder on disk"
+        "folder-zip" => "Download folder as ZIP"
+        "remove-folder" => "Remove from workspace · Keep files on disk"
         "newfolder" => "New folder"
         "rename" => "Rename symbol"
         "open" => "Open file or folder"
@@ -509,7 +516,9 @@ priv fn picker_hint(s: State) -> str {
         "go-line" => "Line number"
         "project" => "New project folder, e.g. hello_world"
         "new" => "src/untitled.blood"
-        "newfolder" => "Folder name"
+        "newfolder" | "rename-folder" => "Folder name"
+        "remove-folder" => "Type ${s.picker.scope} to confirm"
+        "folder-zip" => "New .zip destination path"
         "rename" => "New symbol name"
         "open" => "Absolute or project-relative path"
         "import" => "Path to a .zip project"
@@ -548,6 +557,8 @@ priv fn picker_prompt(s: State, mut v: ui.View<Msg>) {
         "search" => if s.picker.searched { "Open" } else { "Search" }
         "project" => "Create"
         "delete" => "Move to trash"
+        "remove-folder" => "Remove"
+        "rename-folder" => "Rename"
         _ => "OK"
     }
     v.spacer("before", .Hug, .Fixed(8.0))
