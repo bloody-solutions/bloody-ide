@@ -19,13 +19,20 @@ Run `node test-document.mjs` and `node ../../test_incremental.mjs` to test witho
 
 ## Compare document operations
 
-Use a separate temporary directory to measure the old dependencies. The editor build has no CodeMirror runtime dependency.
+Run `make benchmark` from the repository root. It installs CodeMirror
+`@codemirror/state@6.7.6` and `@codemirror/commands@6.11.2` in a temporary
+directory and removes it on exit. Neither package ships with the editor.
 
-```sh
-baseline=$(mktemp -d)
-npm install --prefix "$baseline" --ignore-scripts --no-audit --no-fund @codemirror/state@6.7.6 @codemirror/commands@6.11.2
-node benchmark.mjs "$baseline"
-```
+[CI run on 1 January 2027](https://github.com/bloody-solutions/bloody-ide/actions/runs/53167914181/job/164643089987)
+used Ubuntu 24.04 x64, Node.js 24.22.3, four AMD EPYC 9V74 vCPUs and 15 GiB RAM.
+Each cell shows median milliseconds for 12,000 edits / 12,000 line reads.
+Lower is faster.
+
+| Workload | Blood with history | CodeMirror Text | CodeMirror EditorState with history |
+| --- | ---: | ---: | ---: |
+| Overwrite | 7.24 / 3.50 | 16.32 / 5.33 | 43.67 / 4.98 |
+| Typing | 4.97 / 0.27 | 11.87 / 1.73 | 31.82 / 1.72 |
+| Insert | 7.30 / 3.54 | 17.06 / 4.18 | 39.67 / 3.91 |
 
 The benchmark uses Node.js, a 960,000-code-unit document, 12,000 edits per trial, two warm-ups and nine timed trials with rotating order. It compares document operations against CodeMirror Text and EditorState with history. It verifies the final text and lookup checksums. Line reads use the current source snapshot with the Blood line index. It excludes initial construction, snapshot generation, parsing, browser input, layout and painting. The results describe these workloads only.
 
