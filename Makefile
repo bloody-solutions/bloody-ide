@@ -1,5 +1,12 @@
 .PHONY: check check-web check-desktop benchmark editor classic wasm desktop
 
+ifneq ($(wildcard /usr/bin/clang-19),)
+export BLOOD_CC ?= /usr/bin/clang-19
+endif
+ifneq ($(wildcard /usr/bin/wasm-ld-19),)
+export BLOOD_WASM_LD ?= /usr/bin/wasm-ld-19
+endif
+
 check: check-web check-desktop
 
 editor:
@@ -20,6 +27,7 @@ check-web: classic wasm
 
 check-desktop: export BLOIDE_FETCH_WGPU := 1
 check-desktop: editor
+	$(MAKE) -C editor test
 	$(MAKE) -C desktop-build check
 	$(MAKE) -C desktop-build test
 	$(MAKE) -C desktop-build release
