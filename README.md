@@ -2,6 +2,8 @@
 
 Write, check and debug Blood on desktop or in a browser. Try the solar system project in [example](example/).
 
+[Open the WASM playground](https://bloody-solutions.github.io/bloody-ide/play/). Edit `main.blood` and press **Run** to try the solar system example. Export a ZIP to keep a copy.
+
 ## One document engine
 
 - [Bloody Editor](https://github.com/bloody-solutions/bloody-editor) handles text, history, search, navigation and visible row planning.
