@@ -1,9 +1,6 @@
 name: Documentation
 on:
-  pull_request:
-  push:
-    branches: [main]
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -14,7 +11,9 @@ concurrency:
 
 jobs:
   build:
-    uses: bloody-solutions/.github/.github/workflows/publish-docs.yml@7e347553014cbedb5db5d6a051725add1139b98b
+    uses: bloody-solutions/.github/.github/workflows/publish-docs.yml@b3fa53518b3e3a2351195d3a6163f530e0adffaf
+    with:
+      playground: true
 
   deploy:
     if: github.event.repository.private == false && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
